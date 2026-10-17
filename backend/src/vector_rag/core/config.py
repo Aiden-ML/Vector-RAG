@@ -1,0 +1,121 @@
+"""Validate process configuration before serving requests or taking leases."""
+
+from functools import lru_cache
+from ipaddress import ip_network
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from cryptography.fernet import Fernet
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+
+class Settings(BaseSettings):
+    """Settings for API and worker. Secrets stay masked."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="VRAG_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
+
+    environment: Literal["development", "test", "production"] = "production"
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    allow_debug_header: bool = False
+    database_url: SecretStr
+    qdrant_url: str
+    qdrant_api_key: SecretStr | None = None
+    fernet_key: SecretStr
+    jwt_secret: SecretStr | None = None
+    jwt_issuer: str = "vector"
+    jwt_audience: str = "vector-data"
+    embedding_base_url: str
+    embedding_api_key: SecretStr
+    embedding_model: str = "BAAI/bge-m3"
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
+    llm_max_tokens: int = Field(default=2048, ge=128, le=8192)
+    rerank_base_url: str | None = None
+    rerank_api_key: SecretStr | None = None
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+    originals_path: Path = Path("./data/originals")
+    external_db_cidrs: str = ""
+    max_upload_bytes: int = Field(default=16 * 1024**2, ge=1024, le=100 * 1024**2)
+    max_text_chars: int = Field(default=1_000_000, ge=1000, le=5_000_000)
+    max_pdf_pages: int = Field(default=300, ge=1, le=1000)
+    exact_deduplication: bool = True
+    evaluation_enabled: bool = False
+    evaluation_token: SecretStr | None = None
+    metrics_token: SecretStr | None = None
+    lease_seconds: int = Field(default=90, ge=15, le=900)
+    max_attempts: int = Field(default=4, ge=1, le=12)
+    embedding_batch_size: int = Field(default=32, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_contract(self):
+        """Reject unsafe authentication settings and malformed service URLs."""
+        try:
+            database = make_url(self.database_url.get_secret_value())
+            if database.drivername != "postgresql+psycopg" or database.database != "vector_rag":
+                raise ValueError
+            Fernet(self.fernet_key.get_secret_value().encode())
+            for cidr in self.external_db_cidrs.split(","):
+                if cidr.strip():
+                    ip_network(cidr.strip())
+            for service_url in (
+                self.embedding_base_url,
+                self.qdrant_url,
+                *(u for u in (self.llm_base_url, self.rerank_base_url) if u is not None),
+            ):
+                parsed = urlsplit(service_url)
+                if (
+                    parsed.scheme not in {"http", "https"}
+                    or not parsed.hostname
+                    or parsed.username is not None
+                    or parsed.query
+                    or parsed.fragment
+                ):
+                    raise ValueError
+            if not self.embedding_api_key.get_secret_value().strip() or not self.embedding_model:
+                raise ValueError
+            if bool(self.llm_base_url) != bool(self.llm_api_key):
+                raise ValueError
+            if self.llm_api_key and (
+                not self.llm_api_key.get_secret_value().strip() or not self.llm_model.strip()
+            ):
+                raise ValueError
+            if bool(self.rerank_base_url) != bool(self.rerank_api_key):
+                raise ValueError
+            if self.rerank_api_key and (
+                not self.rerank_api_key.get_secret_value().strip() or not self.rerank_model.strip()
+            ):
+                raise ValueError
+        except (ValueError, TypeError, ArgumentError):
+            raise ValueError(
+                "Invalid database, Fernet key, service URL, embedding, LLM, or rerank settings"
+            ) from None
+        if self.environment == "production" and self.allow_debug_header:
+            raise ValueError("Debug authentication requires development or test")
+        if not self.allow_debug_header and (
+            not self.jwt_secret or len(self.jwt_secret.get_secret_value().encode()) < 32
+        ):
+            raise ValueError("JWT authentication requires a secret of at least 32 bytes")
+        if self.jwt_secret and len(self.jwt_secret.get_secret_value().encode()) < 32:
+            raise ValueError("JWT secret must contain at least 32 bytes")
+        if self.evaluation_enabled and not self.evaluation_token:
+            raise ValueError("An evaluation service token is required when the gate is enabled")
+        for token in (self.evaluation_token, self.metrics_token):
+            if token and len(token.get_secret_value().encode()) < 32:
+                raise ValueError("Service tokens must contain at least 32 bytes")
+        return self
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the validated configuration shared by the process."""
+    return Settings()
