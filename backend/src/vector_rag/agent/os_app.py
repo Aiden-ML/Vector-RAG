@@ -81,6 +81,7 @@ def create_agent_os_app(default_user_id: str | None = None):
         agents=[agent],
         teams=[team],
         db=platform.agent.db,
+        cors_allowed_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
         lifespan=lifespan,
         telemetry=False,
     )
