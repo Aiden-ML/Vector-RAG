@@ -136,7 +136,7 @@ uv run vector-import .\my-docs $source.id --debug-user alice
 
 删除来源或连接时，数据库同步任务在同一个主库事务中取消。外部 Schema 探测和只读查询在主库事务结束后执行，结果返回前重新校验连接修订号。
 
-私网来源通过 `VRAG_EXTERNAL_DB_CIDRS` 显式配置。生产连接使用 TLS 并校验证书，MySQL 使用经授权的解析后 IP，因此源证书需要包含该地址。建议为外部连接提供只读账号，并将授权限制在所需表上。
+私网来源通过 `VRAG_EXTERNAL_DB_CIDRS` 显式配置（若本机使用 TUN/Fake-IP 代理如 Clash/Mihomo 导致公网域名解析到 `198.18.0.0/15`，请将该网段加入 `VRAG_EXTERNAL_DB_CIDRS` 与 `VRAG_WEB_ALLOWED_CIDRS`）。生产连接使用 TLS 并校验证书，MySQL 使用经授权的解析后 IP，因此源证书需要包含该地址。建议为外部连接提供只读账号，并将授权限制在所需表上。
 
 ## 验证
 
