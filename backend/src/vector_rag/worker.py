@@ -58,6 +58,8 @@ async def _dispatch(platform: Platform, lease: Lease) -> None:
         from .agent.memory_queue import process_agent_task_job
 
         await process_agent_task_job(platform, lease)
+    elif lease.kind == "eval_run":
+        await platform.eval_center.process_eval_job(lease)
     else:
         handler = {"index": index_document, "project": project_document, "delete": delete_points}
         await handler[lease.kind](platform, lease)

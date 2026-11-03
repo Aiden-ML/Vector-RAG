@@ -153,7 +153,11 @@ async def overview_jobs(
     runtime: Runtime,
     page: Paging,
     status: Literal["pending", "running", "succeeded", "failed", "cancelled"] | None = None,
-    kind: Annotated[Literal["index", "project", "delete", "sync"] | None, Query()] = None,
+    kind: Annotated[
+        Literal["index", "project", "delete", "sync", "memory_extract", "agent_task", "eval_run"]
+        | None,
+        Query(),
+    ] = None,
 ):
     """Filter the owner-scoped queue and return a page with its total count."""
     conditions = [ProcessingJob.user_id == user]
