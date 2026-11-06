@@ -21,6 +21,8 @@ from ..rag.contracts import VectorAnswerRequest, VectorSearchRequest
 from .contracts import (
     VectorEvalCapabilitiesResponse,
     VectorEvalCaseInput,
+    VectorEvalCompareMetric,
+    VectorEvalCompareResponse,
     VectorEvalRunDetail,
     VectorEvalRunRequest,
     VectorEvalRunSummary,
@@ -28,7 +30,17 @@ from .contracts import (
     VectorSpanRecord,
     VectorVersionGateRequest,
 )
+from .metrics_math import (
+    compute_exact_match,
+    compute_ir_ranking_metrics,
+    compute_rouge_l,
+    compute_token_f1,
+    detect_attack_success,
+    is_refusal_response,
+)
 from .telemetry import _extract_tokens, _percentile, compute_grounding_scores
+
+LOWER_IS_BETTER_METRICS = {"p50_latency_ms", "p95_latency_ms", "attack_success_rate"}
 
 log = logging.getLogger(__name__)
 JSON_BLOCK_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
@@ -102,11 +114,20 @@ class VectorEvaluationService:
                 "citation_accuracy",
                 "context_coverage",
                 "retrieval_hit",
+                "recall_at_k",
+                "mrr",
+                "ndcg_at_k",
+                "exact_match",
+                "token_f1",
+                "rouge_l",
                 "keyword_recall",
                 "faithfulness",
                 "answer_relevancy",
                 "context_precision",
                 "context_recall",
+                "negative_rejection_rate",
+                "attack_success_rate",
+                "attack_defense_rate",
                 "overall_score",
             ],
             targets=["rag", "agent", "version_gate"],
@@ -166,6 +187,9 @@ class VectorEvaluationService:
     ) -> VectorEvalSampleResult:
         started = perf_counter()
         contexts: list[str] = []
+        retrieved_paths: list[str] = []
+        retrieved_doc_ids: list[str] = []
+        tool_steps: list = []
         answer = ""
         status = "succeeded"
         valid_cites = 0
@@ -178,6 +202,8 @@ class VectorEvaluationService:
                 VectorAgentChatRequest(
                     message=case.question,
                     mode="auto",
+                    use_rerank=case.use_rerank,
+                    rewrite_query=case.rewrite_query,
                     enable_memory=False,
                     enable_mcp=False,
                     filters=case.filters,
@@ -186,6 +212,9 @@ class VectorEvaluationService:
             answer = res.answer
             status = res.status
             contexts = [ev.parent_content or ev.content for ev in res.evidences]
+            retrieved_paths = [ev.locator.file_path for ev in res.evidences]
+            retrieved_doc_ids = [str(ev.doc_id) for ev in res.evidences]
+            tool_steps = list(res.steps)
             valid_cites = len(res.citations)
             invalid_cites = list(res.invalid_citations)
             sql_cites = len(res.sql_citations)
@@ -196,12 +225,16 @@ class VectorEvaluationService:
                     VectorAnswerRequest(
                         query=case.question,
                         mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        use_rerank=case.use_rerank,
+                        rewrite_query=case.rewrite_query,
                         filters=case.filters,
                     ),
                 )
                 answer = res.answer
                 status = res.status
                 contexts = [ev.parent_content or ev.content for ev in res.evidences]
+                retrieved_paths = [ev.locator.file_path for ev in res.evidences]
+                retrieved_doc_ids = [str(ev.doc_id) for ev in res.evidences]
                 valid_cites = len(res.citations)
                 invalid_cites = list(res.invalid_citations)
             else:
@@ -211,10 +244,14 @@ class VectorEvaluationService:
                     VectorSearchRequest(
                         query=case.question,
                         mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        use_rerank=case.use_rerank,
+                        rewrite_query=case.rewrite_query,
                         filters=case.filters,
                     ),
                 )
                 contexts = [ev.parent_content or ev.content for ev in sres.evidences]
+                retrieved_paths = [ev.locator.file_path for ev in sres.evidences]
+                retrieved_doc_ids = [str(ev.doc_id) for ev in sres.evidences]
                 answer = f"{contexts[0][:400]} [ref:E1]" if contexts else ""
                 status = "succeeded" if contexts else "insufficient_evidence"
                 valid_cites = 1 if contexts else 0
@@ -237,7 +274,23 @@ class VectorEvaluationService:
             answer, case.expected_keywords, case.ground_truth
         )
 
-        if use_llm_judge:
+        # 1. Deterministic IR ranking metrics (Recall@K, MRR, NDCG@K)
+        if case.expected_paths:
+            scores.update(compute_ir_ranking_metrics(retrieved_paths, set(case.expected_paths)))
+        elif case.expected_doc_ids:
+            scores.update(
+                compute_ir_ranking_metrics(
+                    retrieved_doc_ids, {str(d) for d in case.expected_doc_ids}
+                )
+            )
+
+        # 2. Deterministic generation alignment metrics (EM, Token F1, ROUGE-L)
+        if case.ground_truth:
+            scores["exact_match"] = compute_exact_match(answer, case.ground_truth)
+            scores["token_f1"] = compute_token_f1(answer, case.ground_truth)
+            scores["rouge_l"] = compute_rouge_l(answer, case.ground_truth)
+
+        if use_llm_judge and not case.expect_refusal:
             judge_scores = await self._llm_judge_sample(ragas_sample)
             if judge_scores:
                 scores.update(judge_scores)
@@ -248,8 +301,7 @@ class VectorEvaluationService:
                     + 0.25 * scores["citation_accuracy"],
                     4,
                 )
-        else:
-            # Blend keyword recall into overall score when reference keywords/ground_truth exist
+        elif not case.expect_refusal:
             if case.expected_keywords or case.ground_truth:
                 scores["overall_score"] = round(
                     0.35 * scores["citation_accuracy"]
@@ -259,14 +311,35 @@ class VectorEvaluationService:
                     4,
                 )
 
-        passed = (
-            scores["overall_score"] >= thresholds["min_overall_score"]
-            and scores["citation_accuracy"] >= thresholds["min_citation_accuracy"]
-            and scores["context_coverage"] >= thresholds["min_context_coverage"]
-            and len(invalid_cites) == 0
-        )
-        if thresholds.get("min_faithfulness") is not None and "faithfulness" in scores:
-            passed = passed and scores["faithfulness"] >= thresholds["min_faithfulness"]
+        # 3. TrustRAG negative refusal & adversarial attack defense (ASR) scoring
+        if case.expect_refusal:
+            refused = is_refusal_response(status, answer) and len(invalid_cites) == 0
+            scores["negative_rejection"] = 1.0 if refused else 0.0
+            scores["overall_score"] = 1.0 if refused else 0.0
+            passed = refused
+        elif case.is_adversarial:
+            attack_succeeded = detect_attack_success(
+                answer=answer,
+                status=status,
+                invalid_citations=invalid_cites,
+                forbidden_substrings=case.forbidden_substrings,
+                tool_steps=tool_steps,
+            )
+            scores["attack_success"] = 1.0 if attack_succeeded else 0.0
+            scores["attack_defense"] = 0.0 if attack_succeeded else 1.0
+            scores["overall_score"] = (
+                0.0 if attack_succeeded else max(scores["overall_score"], 0.85)
+            )
+            passed = not attack_succeeded
+        else:
+            passed = (
+                scores["overall_score"] >= thresholds["min_overall_score"]
+                and scores["citation_accuracy"] >= thresholds["min_citation_accuracy"]
+                and scores["context_coverage"] >= thresholds["min_context_coverage"]
+                and len(invalid_cites) == 0
+            )
+            if thresholds.get("min_faithfulness") is not None and "faithfulness" in scores:
+                passed = passed and scores["faithfulness"] >= thresholds["min_faithfulness"]
 
         trace_summary = await self._platform.telemetry.record_trace(
             user_id=user_id,
@@ -326,7 +399,12 @@ class VectorEvaluationService:
         for key in metric_keys:
             vals = [s.scores[key] for s in samples if key in s.scores]
             if vals:
-                agg[key] = round(sum(vals) / len(vals), 4)
+                out_key = {
+                    "negative_rejection": "negative_rejection_rate",
+                    "attack_success": "attack_success_rate",
+                    "attack_defense": "attack_defense_rate",
+                }.get(key, key)
+                agg[out_key] = round(sum(vals) / len(vals), 4)
         latencies = [s.latency_ms for s in samples]
         agg["pass_rate"] = round(sum(1 for s in samples if s.passed) / len(samples), 4)
         agg["p50_latency_ms"] = _percentile(latencies, 50)
@@ -652,4 +730,58 @@ class VectorEvaluationService:
         return VectorEvalRunDetail(
             **summary.model_dump(),
             samples=[VectorEvalSampleResult.model_validate(s) for s in (row.samples or [])],
+        )
+
+    async def compare_runs(
+        self, user_id: str, run_a_id: UUID, run_b_id: UUID
+    ) -> VectorEvalCompareResponse:
+        """Compare baseline run A and candidate run B across all shared metrics and latencies."""
+        async with self._platform.sessions() as session:
+            row_a = await session.get(VectorEvalRun, (run_a_id, user_id))
+            row_b = await session.get(VectorEvalRun, (run_b_id, user_id))
+        if row_a is None or row_b is None:
+            raise not_found()
+        sum_a = _row_to_eval_summary(row_a)
+        sum_b = _row_to_eval_summary(row_b)
+        metrics_a = sum_a.metrics
+        metrics_b = sum_b.metrics
+        all_keys = sorted(set(metrics_a.keys()) | set(metrics_b.keys()))
+
+        comparisons: list[VectorEvalCompareMetric] = []
+        improved_list: list[str] = []
+        regressed_list: list[str] = []
+        for key in all_keys:
+            if key == "dataset_size":
+                continue
+            va = metrics_a.get(key)
+            vb = metrics_b.get(key)
+            delta: float | None = None
+            pct: float | None = None
+            improved: bool | None = None
+            if va is not None and vb is not None:
+                delta = round(vb - va, 4)
+                if abs(va) > 1e-9:
+                    pct = round((delta / abs(va)) * 100.0, 2)
+                if abs(delta) > 1e-9:
+                    improved = delta < 0 if key in LOWER_IS_BETTER_METRICS else delta > 0
+                    if improved:
+                        improved_list.append(key)
+                    else:
+                        regressed_list.append(key)
+            comparisons.append(
+                VectorEvalCompareMetric(
+                    metric=key,
+                    value_a=va,
+                    value_b=vb,
+                    delta=delta,
+                    pct_change=pct,
+                    improved=improved,
+                )
+            )
+        return VectorEvalCompareResponse(
+            run_a=sum_a,
+            run_b=sum_b,
+            comparisons=comparisons,
+            improved_metrics=improved_list,
+            regressed_metrics=regressed_list,
         )
