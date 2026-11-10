@@ -7,6 +7,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from datetime import timedelta
+from time import monotonic
 from uuid import UUID, uuid4
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -14,7 +15,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Status, StatusCode
-from sqlalchemy import desc, func, select
+from sqlalchemy import asc, desc, func, or_, select, text
 
 from ..core.errors import not_found
 from ..models import VectorTrace
@@ -273,23 +274,102 @@ class VectorTelemetryHub:
             log.warning("Vector telemetry write skipped (%s)", type(exc).__name__)
             return None
 
-    async def stream_live(self, user_id: str, *, include_recent: int = 5) -> AsyncIterator[str]:
-        """Real-time SSE stream pushing live Vector traces as requests execute."""
+    async def stream_live(
+        self,
+        user_id: str,
+        *,
+        include_recent: int = 5,
+        poll_interval_seconds: float = 0.4,
+        heartbeat_seconds: float = 15.0,
+    ) -> AsyncIterator[str]:
+        """Real-time SSE stream pushing live Vector traces across both API and Worker processes."""
         queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100)
         self._subscribers.setdefault(user_id, set()).add(queue)
+        seen_ids: set[str] = set()
+        cursor_ts = None
+        cursor_id: UUID | None = None
         try:
+            async with self._platform.sessions() as session:
+                latest_rows = (
+                    await session.scalars(
+                        select(VectorTrace)
+                        .where(VectorTrace.user_id == user_id)
+                        .order_by(desc(VectorTrace.created_at), desc(VectorTrace.id))
+                        .limit(max(include_recent, 1))
+                    )
+                ).all()
+            if latest_rows:
+                newest = latest_rows[0]
+                cursor_ts = newest.created_at
+                cursor_id = newest.id
+                for row in latest_rows:
+                    seen_ids.add(str(row.id))
             if include_recent > 0:
-                recent = await self.list_traces(user_id, limit=include_recent)
+                recent = [_row_to_summary(row) for row in latest_rows[:include_recent]]
                 yield (
                     f"event: snapshot\n"
                     f"data: {json.dumps({'traces': [t.model_dump(mode='json') for t in recent]}, ensure_ascii=False, default=str)}\n\n"
                 )
+
+            last_emit = monotonic()
             while True:
+                emitted = False
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    yield f"event: trace\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+                    event = await asyncio.wait_for(queue.get(), timeout=poll_interval_seconds)
+                    tid = str(event.get("trace_id", ""))
+                    if tid and tid not in seen_ids:
+                        seen_ids.add(tid)
+                        if len(seen_ids) > 2000:
+                            seen_ids.clear()
+                            seen_ids.add(tid)
+                        yield (
+                            f"event: trace\n"
+                            f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+                        )
+                        emitted = True
+                        last_emit = monotonic()
                 except TimeoutError:
+                    pass
+
+                # Poll PostgreSQL for cross-process traces written by vector-worker or other replicas
+                async with self._platform.sessions() as session:
+                    stmt = select(VectorTrace).where(VectorTrace.user_id == user_id)
+                    if cursor_ts is not None and cursor_id is not None:
+                        stmt = stmt.where(
+                            or_(
+                                VectorTrace.created_at > cursor_ts,
+                                (VectorTrace.created_at == cursor_ts)
+                                & (VectorTrace.id != cursor_id),
+                            )
+                        )
+                    new_rows = (
+                        await session.scalars(
+                            stmt.order_by(asc(VectorTrace.created_at), asc(VectorTrace.id)).limit(
+                                50
+                            )
+                        )
+                    ).all()
+                for row in new_rows:
+                    cursor_ts = row.created_at
+                    cursor_id = row.id
+                    rid = str(row.id)
+                    if rid in seen_ids:
+                        continue
+                    seen_ids.add(rid)
+                    if len(seen_ids) > 2000:
+                        seen_ids.clear()
+                        seen_ids.add(rid)
+                    payload = _row_to_summary(row).model_dump(mode="json")
+                    yield (
+                        f"event: trace\n"
+                        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+                    )
+                    emitted = True
+                    last_emit = monotonic()
+
+                if not emitted and (monotonic() - last_emit) >= heartbeat_seconds:
                     yield "event: heartbeat\ndata: {}\n\n"
+                    last_emit = monotonic()
         finally:
             subs = self._subscribers.get(user_id)
             if subs:
@@ -329,56 +409,95 @@ class VectorTelemetryHub:
     async def summary(
         self, user_id: str, *, window_hours: int = 24
     ) -> VectorTelemetrySummaryResponse:
+        """Compute exact window-wide operational and semantic KPIs directly in PostgreSQL."""
         async with self._platform.sessions() as session:
             now = await session.scalar(select(func.clock_timestamp()))
             cutoff = now - timedelta(hours=window_hours)
-            rows = (
+            agg_row = (
+                (
+                    await session.execute(
+                        text(
+                            """
+                        SELECT
+                            COUNT(*)::bigint AS total_traces,
+                            COUNT(*) FILTER (WHERE status IN ('succeeded', 'planned'))::bigint AS succeeded_traces,
+                            COALESCE(AVG(latency_ms), 0)::double precision AS avg_latency_ms,
+                            COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms), 0)::double precision AS p50_latency_ms,
+                            COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), 0)::double precision AS p95_latency_ms,
+                            COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+                            COUNT(*) FILTER (WHERE invalid_citation_count > 0)::bigint AS invalid_citation_traces,
+                            COALESCE(SUM(tool_count), 0)::bigint AS tool_calls_total,
+                            COALESCE(
+                                AVG(
+                                    CASE
+                                        WHEN jsonb_typeof(scores -> 'citation_accuracy') = 'number'
+                                        THEN (scores ->> 'citation_accuracy')::double precision
+                                    END
+                                ),
+                                0
+                            )::double precision AS avg_citation_accuracy,
+                            COALESCE(
+                                AVG(
+                                    CASE
+                                        WHEN jsonb_typeof(scores -> 'overall_score') = 'number'
+                                        THEN (scores ->> 'overall_score')::double precision
+                                    END
+                                ),
+                                0
+                            )::double precision AS avg_overall_score
+                        FROM vector_traces
+                        WHERE user_id = :user_id AND created_at >= :cutoff
+                        """
+                        ),
+                        {"user_id": user_id, "cutoff": cutoff},
+                    )
+                )
+                .mappings()
+                .one()
+            )
+
+            total = int(agg_row["total_traces"] or 0)
+            if not total:
+                return VectorTelemetrySummaryResponse(window_hours=window_hours)
+
+            by_kind_rows = (
+                await session.execute(
+                    select(VectorTrace.kind, func.count())
+                    .where(VectorTrace.user_id == user_id, VectorTrace.created_at >= cutoff)
+                    .group_by(VectorTrace.kind)
+                )
+            ).all()
+            by_status_rows = (
+                await session.execute(
+                    select(VectorTrace.status, func.count())
+                    .where(VectorTrace.user_id == user_id, VectorTrace.created_at >= cutoff)
+                    .group_by(VectorTrace.status)
+                )
+            ).all()
+            recent_rows = (
                 await session.scalars(
                     select(VectorTrace)
                     .where(VectorTrace.user_id == user_id, VectorTrace.created_at >= cutoff)
                     .order_by(desc(VectorTrace.created_at), desc(VectorTrace.id))
-                    .limit(1000)
+                    .limit(15)
                 )
             ).all()
-
-        total = len(rows)
-        if not total:
-            return VectorTelemetrySummaryResponse(window_hours=window_hours)
-
-        latencies = [r.latency_ms for r in rows]
-        succeeded = sum(1 for r in rows if r.status in {"succeeded", "planned"})
-        by_kind: dict[str, int] = {}
-        by_status: dict[str, int] = {}
-        cite_scores: list[float] = []
-        overall_scores: list[float] = []
-        for r in rows:
-            by_kind[r.kind] = by_kind.get(r.kind, 0) + 1
-            by_status[r.status] = by_status.get(r.status, 0) + 1
-            scores = r.scores or {}
-            if isinstance(scores.get("citation_accuracy"), (int, float)):
-                cite_scores.append(float(scores["citation_accuracy"]))
-            if isinstance(scores.get("overall_score"), (int, float)):
-                overall_scores.append(float(scores["overall_score"]))
 
         return VectorTelemetrySummaryResponse(
             window_hours=window_hours,
             total_traces=total,
-            success_rate=round(succeeded / total, 4),
-            avg_latency_ms=round(sum(latencies) / total, 2),
-            p50_latency_ms=_percentile(latencies, 50),
-            p95_latency_ms=_percentile(latencies, 95),
-            total_tokens=sum(r.total_tokens for r in rows),
-            avg_citation_accuracy=round(sum(cite_scores) / len(cite_scores), 4)
-            if cite_scores
-            else 0.0,
-            avg_overall_score=round(sum(overall_scores) / len(overall_scores), 4)
-            if overall_scores
-            else 0.0,
-            invalid_citation_traces=sum(1 for r in rows if r.invalid_citation_count > 0),
-            tool_calls_total=sum(r.tool_count for r in rows),
-            by_kind=by_kind,
-            by_status=by_status,
-            recent_traces=[_row_to_summary(r) for r in rows[:15]],
+            success_rate=round(int(agg_row["succeeded_traces"] or 0) / total, 4),
+            avg_latency_ms=round(float(agg_row["avg_latency_ms"] or 0.0), 2),
+            p50_latency_ms=round(float(agg_row["p50_latency_ms"] or 0.0), 2),
+            p95_latency_ms=round(float(agg_row["p95_latency_ms"] or 0.0), 2),
+            total_tokens=int(agg_row["total_tokens"] or 0),
+            avg_citation_accuracy=round(float(agg_row["avg_citation_accuracy"] or 0.0), 4),
+            avg_overall_score=round(float(agg_row["avg_overall_score"] or 0.0), 4),
+            invalid_citation_traces=int(agg_row["invalid_citation_traces"] or 0),
+            tool_calls_total=int(agg_row["tool_calls_total"] or 0),
+            by_kind={str(k): int(v) for k, v in by_kind_rows},
+            by_status={str(k): int(v) for k, v in by_status_rows},
+            recent_traces=[_row_to_summary(r) for r in recent_rows],
         )
 
 

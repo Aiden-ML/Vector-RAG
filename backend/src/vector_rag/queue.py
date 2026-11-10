@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import DocVersion, ProcessingJob
+from .models import DocVersion, ProcessingJob, VectorEvalRun
 
 
 class LeaseLost(Exception):
@@ -128,6 +128,19 @@ async def complete_failure(
                         user_id=job.user_id, doc_id=job.doc_id, version=job.version, kind="delete"
                     )
                 )
+    elif job.kind == "eval_run":
+        raw_eval_id = (job.payload or {}).get("eval_run_id")
+        if raw_eval_id:
+            try:
+                eval_uuid = UUID(str(raw_eval_id))
+            except ValueError:
+                eval_uuid = None
+            if eval_uuid is not None:
+                eval_run = await session.get(VectorEvalRun, (eval_uuid, job.user_id))
+                if eval_run and eval_run.status in {"pending", "running"}:
+                    eval_run.status = "failed"
+                    eval_run.error_code = code
+                    eval_run.finished_at = now
 
 
 async def finish(session: AsyncSession, job: ProcessingJob) -> None:

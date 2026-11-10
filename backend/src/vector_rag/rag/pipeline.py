@@ -118,35 +118,54 @@ class VectorRAGService:
             )
         return evidences
 
+    @staticmethod
+    def _unwrap_vector_error(exc: BaseException) -> VectorError | None:
+        seen: set[int] = set()
+        current: BaseException | None = exc
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            if isinstance(current, VectorError):
+                return current
+            current = current.__cause__ or current.__context__
+        return None
+
     async def search(
         self, user_id: str, request: VectorSearchRequest, *, _emit_trace: bool = True
     ) -> VectorSearchResponse:
         """Execute the Haystack retrieval pipeline scoped strictly to the authenticated user."""
         started = perf_counter()
-        outputs = await self._pipeline.run_async(
-            data={
-                "rewriter": {
-                    "query": request.query.strip(),
-                    "rewrite_query": request.rewrite_query,
+        try:
+            outputs = await self._pipeline.run_async(
+                data={
+                    "rewriter": {
+                        "query": request.query.strip(),
+                        "rewrite_query": request.rewrite_query,
+                    },
+                    "retriever": {
+                        "user_id": user_id,
+                        "mode": request.mode,
+                        "candidate_k": request.candidate_k,
+                        "filters": request.filters,
+                    },
+                    "hydrator": {
+                        "user_id": user_id,
+                        "include_parent": request.include_parent,
+                    },
+                    "reranker": {
+                        "top_k": request.top_k,
+                        "use_rerank": request.use_rerank,
+                        "min_score": request.min_score,
+                    },
                 },
-                "retriever": {
-                    "user_id": user_id,
-                    "mode": request.mode,
-                    "candidate_k": request.candidate_k,
-                    "filters": request.filters,
-                },
-                "hydrator": {
-                    "user_id": user_id,
-                    "include_parent": request.include_parent,
-                },
-                "reranker": {
-                    "top_k": request.top_k,
-                    "use_rerank": request.use_rerank,
-                    "min_score": request.min_score,
-                },
-            },
-            include_outputs_from={"rewriter", "retriever", "hydrator", "reranker"},
-        )
+                include_outputs_from={"rewriter", "retriever", "hydrator", "reranker"},
+            )
+        except Exception as exc:
+            vector_err = self._unwrap_vector_error(exc)
+            if vector_err is not None:
+                raise vector_err from None
+            raise VectorError(
+                "retrieval_unavailable", "Vector retrieval dependency failed", 503
+            ) from None
         total_ms = round(1000 * (perf_counter() - started))
 
         rewriter_out = outputs["rewriter"]
@@ -204,7 +223,19 @@ class VectorRAGService:
         from ..eval_center.telemetry import build_rag_spans, compute_grounding_scores
 
         started = perf_counter()
-        retrieval = await self.search(user_id, request, _emit_trace=False)
+        try:
+            retrieval = await self.search(user_id, request, _emit_trace=False)
+        except VectorError as exc:
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_answer",
+                status="failed",
+                mode=request.mode,
+                query=request.query.strip(),
+                latency_ms=round(1000 * (perf_counter() - started)),
+                warnings=[exc.code],
+            )
+            raise
         spans = build_rag_spans(retrieval.trace)
         if not retrieval.evidences:
             total_ms = round(1000 * (perf_counter() - started))
@@ -323,7 +354,35 @@ class VectorRAGService:
         from ..eval_center.telemetry import build_rag_spans, compute_grounding_scores
 
         started = perf_counter()
-        retrieval = await self.search(user_id, request, _emit_trace=False)
+        try:
+            retrieval = await self.search(user_id, request, _emit_trace=False)
+        except VectorError as exc:
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_stream",
+                status="failed",
+                mode=request.mode,
+                query=request.query.strip(),
+                latency_ms=round(1000 * (perf_counter() - started)),
+                warnings=[exc.code],
+            )
+            yield _sse_event("error", {"code": exc.code, "message": str(exc)})
+            return
+        except Exception:
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_stream",
+                status="failed",
+                mode=request.mode,
+                query=request.query.strip(),
+                latency_ms=round(1000 * (perf_counter() - started)),
+                warnings=["retrieval_unavailable"],
+            )
+            yield _sse_event(
+                "error",
+                {"code": "retrieval_unavailable", "message": "Vector retrieval failed"},
+            )
+            return
         spans = build_rag_spans(retrieval.trace)
         yield _sse_event(
             "evidences",
