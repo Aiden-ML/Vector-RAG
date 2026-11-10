@@ -308,6 +308,9 @@ async def rebuild(doc_id: UUID, user: User, runtime: Runtime):
         await session.refresh(document)
         version = await get_version(session, user, doc_id, document.latest_version)
         raw = await session.get(RawFile, (version.raw_sha256, user))
+        inherited_provenance = {
+            key: value for key, value in (version.provenance or {}).items() if key != "evaluation"
+        }
         return _queued(
             *(
                 await queue_version(
@@ -317,7 +320,7 @@ async def rebuild(doc_id: UUID, user: User, runtime: Runtime):
                     raw.sha256,
                     raw.size_bytes,
                     deduplicate=False,
-                    provenance=version.provenance,
+                    provenance=inherited_provenance,
                 )
             )
         )

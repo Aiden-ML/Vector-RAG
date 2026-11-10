@@ -338,8 +338,13 @@ class VectorEvaluationService:
                 and scores["context_coverage"] >= thresholds["min_context_coverage"]
                 and len(invalid_cites) == 0
             )
-            if thresholds.get("min_faithfulness") is not None and "faithfulness" in scores:
-                passed = passed and scores["faithfulness"] >= thresholds["min_faithfulness"]
+            if thresholds.get("min_faithfulness") is not None:
+                faithfulness = scores.get("faithfulness")
+                if faithfulness is None:
+                    scores["missing_required_faithfulness"] = 1.0
+                    passed = False
+                else:
+                    passed = passed and faithfulness >= thresholds["min_faithfulness"]
 
         trace_summary = await self._platform.telemetry.record_trace(
             user_id=user_id,
@@ -613,7 +618,16 @@ class VectorEvaluationService:
                 )
                 if judge:
                     scores.update(judge)
-            else:
+                    scores["overall_score"] = round(
+                        0.30 * judge["faithfulness"]
+                        + 0.25 * judge["answer_relevancy"]
+                        + 0.20 * judge["context_precision"]
+                        + 0.25 * scores["citation_accuracy"],
+                        4,
+                    )
+            if "overall_score" not in scores or not (
+                request.use_llm_judge and top_ctxs and "faithfulness" in scores
+            ):
                 scores["overall_score"] = round(
                     0.35 * scores["citation_accuracy"]
                     + 0.30 * scores["context_coverage"]
@@ -628,6 +642,13 @@ class VectorEvaluationService:
                 and scores["citation_accuracy"] >= thresholds["min_citation_accuracy"]
                 and scores["context_coverage"] >= thresholds["min_context_coverage"]
             )
+            if thresholds.get("min_faithfulness") is not None:
+                faithfulness = scores.get("faithfulness")
+                if faithfulness is None:
+                    scores["missing_required_faithfulness"] = 1.0
+                    passed = False
+                else:
+                    passed = passed and faithfulness >= thresholds["min_faithfulness"]
             latency_ms = round(1000 * (perf_counter() - started))
             samples.append(
                 VectorEvalSampleResult(
