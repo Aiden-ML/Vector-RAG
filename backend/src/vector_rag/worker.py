@@ -120,3 +120,7 @@ def main() -> None:
     with suppress(KeyboardInterrupt):
         loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
         asyncio.run(run(), loop_factory=loop_factory)
+
+
+if __name__ == "__main__":
+    main()

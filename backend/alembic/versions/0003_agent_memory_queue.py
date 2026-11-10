@@ -22,9 +22,7 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
-    op.execute(
-        "ALTER TABLE processing_jobs DROP CONSTRAINT IF EXISTS processing_jobs_kind_check"
-    )
+    op.execute("ALTER TABLE processing_jobs DROP CONSTRAINT IF EXISTS processing_jobs_kind_check")
     op.create_check_constraint(
         "ck_processing_jobs_kind",
         "processing_jobs",

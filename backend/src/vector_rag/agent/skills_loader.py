@@ -8,12 +8,15 @@ from agno.skills import LocalSkills, Skills
 from ..core.config import Settings
 
 DEFAULT_SKILLS_DIR = Path(__file__).resolve().parents[3] / "skills"
+BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent / "builtin_skills"
 
 
 def resolve_skills_dir(settings: Settings) -> Path | None:
-    candidate = settings.skills_path or DEFAULT_SKILLS_DIR
-    if candidate.is_dir():
-        return candidate
+    if settings.skills_path is not None:
+        return settings.skills_path if settings.skills_path.is_dir() else None
+    for candidate in (DEFAULT_SKILLS_DIR, BUILTIN_SKILLS_DIR):
+        if candidate.is_dir() and any(candidate.glob("*/SKILL.md")):
+            return candidate
     return None
 
 

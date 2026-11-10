@@ -186,3 +186,7 @@ def selector_loop():
     import asyncio
 
     return asyncio.SelectorEventLoop()
+
+
+if __name__ == "__main__":
+    main()

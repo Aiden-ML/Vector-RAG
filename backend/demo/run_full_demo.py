@@ -1097,12 +1097,25 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
         )
         await _wait_for_http(f"{gw_url}/health")
 
-        # 2. Start real vector-api server
+        # 2. Start real vector-worker FIRST so empty Qdrant collections are initialized before readiness check
+        worker_log = (log_dir / "worker.log").open("wb")
+        log_files.append(worker_log)
+        procs.append(
+            subprocess.Popen(
+                [sys.executable, "-m", "vector_rag.worker"],
+                cwd=str(BACKEND_DIR),
+                env=base_env,
+                stdout=worker_log,
+                stderr=subprocess.STDOUT,
+            )
+        )
+
+        # 3. Start real vector-api server and wait for PG16 + Qdrant readiness
         api_log = (log_dir / "api.log").open("wb")
         log_files.append(api_log)
         procs.append(
             subprocess.Popen(
-                [sys.executable, "-c", "from vector_rag.main import main; main()"],
+                [sys.executable, "-m", "vector_rag.main"],
                 cwd=str(BACKEND_DIR),
                 env=base_env,
                 stdout=api_log,
@@ -1110,19 +1123,6 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
             )
         )
         await _wait_for_http(f"{api_url}/health/ready")
-
-        # 3. Start real vector-worker (PG SKIP LOCKED leased job processor)
-        worker_log = (log_dir / "worker.log").open("wb")
-        log_files.append(worker_log)
-        procs.append(
-            subprocess.Popen(
-                [sys.executable, "-c", "from vector_rag.worker import main; main()"],
-                cwd=str(BACKEND_DIR),
-                env=base_env,
-                stdout=worker_log,
-                stderr=subprocess.STDOUT,
-            )
-        )
         await asyncio.sleep(0.8)
 
         report = await _run_walkthrough(

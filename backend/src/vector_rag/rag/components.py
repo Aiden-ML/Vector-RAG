@@ -132,7 +132,16 @@ class VectorQdrantHybridRetriever:
 
         embed_started = perf_counter()
         if mode in ("hybrid", "dense"):
-            dense_vec = (await self._platform.embedding.embed([query]))[0]
+            try:
+                dense_vec = (await self._platform.embedding.embed([query]))[0]
+            except VectorError:
+                raise
+            except Exception:
+                raise VectorError(
+                    "embedding_unavailable",
+                    "Vector embedding service is unavailable",
+                    503,
+                ) from None
         if mode in ("hybrid", "sparse"):
             sparse_vec = self._platform.sparse.query(query)
         embed_ms = round(1000 * (perf_counter() - embed_started))
