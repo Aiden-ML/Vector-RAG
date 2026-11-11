@@ -309,7 +309,9 @@ async def rebuild(doc_id: UUID, user: User, runtime: Runtime):
         version = await get_version(session, user, doc_id, document.latest_version)
         raw = await session.get(RawFile, (version.raw_sha256, user))
         inherited_provenance = {
-            key: value for key, value in (version.provenance or {}).items() if key != "evaluation"
+            key: value
+            for key, value in (version.provenance or {}).items()
+            if key not in {"evaluation", "quarantined_private_key"}
         }
         return _queued(
             *(
@@ -376,6 +378,20 @@ async def retry_job(job_id: UUID, user: User, runtime: Runtime):
                 raise VectorError("quality_rejected", "The original failed the quality gate", 409)
             if entry.status != "published":
                 entry.status = "pending" if job.kind == "index" else "processing"
+        if (
+            job.kind == "eval_run"
+            and isinstance(job.payload, dict)
+            and job.payload.get("eval_run_id")
+        ):
+            from .models import VectorEvalRun
+
+            eval_row = await session.get(
+                VectorEvalRun, (UUID(str(job.payload["eval_run_id"])), user)
+            )
+            if eval_row is not None:
+                eval_row.status = "pending"
+                eval_row.error_code = None
+                eval_row.finished_at = None
         job.status = "pending"
         job.attempts = 0
         job.finished_at = None
