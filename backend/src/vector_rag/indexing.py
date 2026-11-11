@@ -208,6 +208,13 @@ async def project_document(platform: Platform, lease: Lease) -> None:
             if document.deleted_at:
                 raise LeaseLost
             version = await get_version(session, lease.user_id, lease.doc_id, lease.version)
+            eval_decision = (version.provenance or {}).get("evaluation")
+            rejected = version.status in {"failed", "deleted"} or (
+                isinstance(eval_decision, dict) and eval_decision.get("passed") is False
+            )
+            if rejected:
+                await finish(session, await fenced(session, lease))
+                return
             needs_publish = version.status != "published"
             is_active = document.active_version is None or lease.version >= document.active_version
         if needs_publish:

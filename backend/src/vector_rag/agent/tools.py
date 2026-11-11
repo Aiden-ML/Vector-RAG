@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 from time import perf_counter
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from agno.agent import Agent
@@ -120,6 +120,7 @@ def build_vector_tools(
     read_only: bool = False,
     enable_subagents: bool = False,
     include_groups: set[str] | None = None,
+    turn_budget: Any = None,
 ) -> list:
     """Create owner-bound async tool callables for one Vector Agent turn.
 
@@ -631,18 +632,21 @@ def build_vector_tools(
             read_only=read_only or sub_ro,
             enable_subagents=False,
             include_groups=sub_groups,
+            turn_budget=turn_budget,
         )
         try:
             subagent = Agent(
                 id=f"vector-subagent-{role}",
                 name=f"Vector {role.replace('_', ' ').title()}",
-                model=platform.agent._build_model(),
+                model=platform.agent._build_model(turn_budget=turn_budget),
                 tools=sub_tools,
                 instructions=sub_instructions,
                 tool_call_limit=5,
                 telemetry=False,
             )
             output = await subagent.arun(task, stream=False)
+            if turn_budget is not None:
+                turn_budget.raise_if_exceeded()
             text = output.content if isinstance(output.content, str) else str(output.content or "")
             duration = round(1000 * (perf_counter() - started))
             ledger.record_step(
@@ -656,6 +660,8 @@ def build_vector_tools(
             )
             return text or f"{role} produced an empty response."
         except Exception as exc:
+            if turn_budget is not None:
+                turn_budget.raise_if_exceeded()
             duration = round(1000 * (perf_counter() - started))
             code = exc.code if isinstance(exc, VectorError) else "subagent_failed"
             ledger.record_step(
