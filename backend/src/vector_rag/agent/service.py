@@ -21,13 +21,14 @@ from agno.run.agent import RunEvent
 from agno.run.base import RunStatus
 from agno.session.agent import AgentSession
 from openai import AsyncOpenAI
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from ..core.db import locked_session
 from ..core.errors import VectorError, not_found
 from ..models import DBConnection, Source
 from ..platform import Platform
 from ..rag.citations import VectorCitationVerifier
-from ..rag.contracts import VectorSearchFilters, VectorTokenUsage
+from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorTokenUsage
 from .contracts import (
     VectorAgentBranchRequest,
     VectorAgentCapabilitiesResponse,
@@ -42,6 +43,7 @@ from .contracts import (
     VectorAgentSessionMessage,
     VectorAgentSessionSummary,
     VectorAgentSkillItem,
+    VectorAgentToolStep,
     VectorCommandItem,
     VectorMCPServerSummary,
     VectorMentionItem,
@@ -50,10 +52,11 @@ from .contracts import (
     VectorPermissionModeSpec,
     VectorPlanStep,
     VectorResolvedInvocations,
+    VectorSQLReceipt,
 )
 from .invocations import SUBAGENT_MENTION_SPECS, parse_inline_invocations
 from .mcp_bridge import open_mcp_toolkits, summarize_mcp_servers
-from .memory_queue import enqueue_memory_extraction
+from .memory_queue import enqueue_memory_extraction, sync_agent_task_result
 from .permissions import (
     HARD_LOCKED_BOUNDARIES,
     PERMISSION_MODE_SPECS,
@@ -696,6 +699,45 @@ class VectorAgentService:
             assistant_answer=answer_text,
         )
 
+    async def _save_run_context(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        run_id: str | None,
+        mode: str,
+        permission_mode: VectorPermissionMode,
+        invocations: VectorResolvedInvocations | None,
+        effective_filters: VectorSearchFilters | None,
+        ledger: VectorTurnLedger,
+    ) -> None:
+        """Persist paused run scope & accumulated ledger into session_data for /continue."""
+        if not run_id:
+            return
+        session = await self.db.get_session(
+            session_id=session_id,
+            session_type=SessionType.AGENT,
+            user_id=user_id,
+            deserialize=True,
+        )
+        if session is None or getattr(session, "user_id", None) != user_id:
+            return
+        sdata = dict(getattr(session, "session_data", None) or {})
+        run_contexts = dict(sdata.get("run_contexts") or {})
+        run_contexts[run_id] = {
+            "mode": mode,
+            "permission_mode": permission_mode,
+            "invocations": invocations.model_dump(mode="json") if invocations else None,
+            "filters": effective_filters.model_dump(mode="json") if effective_filters else None,
+            "artifacts_written": list(ledger.artifacts_written),
+            "steps": [s.model_dump(mode="json") for s in ledger.steps],
+            "evidences": [e.model_dump(mode="json") for e in ledger.evidences],
+            "sql_receipts": [r.model_dump(mode="json") for r in ledger.sql_receipts],
+        }
+        sdata["run_contexts"] = run_contexts
+        session.session_data = sdata
+        await self.db.upsert_session(session)
+
     async def _run_plan_phase(
         self,
         user_id: str,
@@ -703,8 +745,18 @@ class VectorAgentService:
         request: VectorAgentChatRequest,
         ledger: VectorTurnLedger,
         *,
+        cleaned_message: str,
+        invocation_instructions: list[str] | None = None,
+        effective_filters: VectorSearchFilters | None = None,
+        allowed_db_connection_ids: set[UUID] | None = None,
         turn_budget: _TurnBudget | None = None,
-    ) -> tuple[str, list[VectorPlanStep], VectorTokenUsage, str | None]:
+    ) -> tuple[
+        str | None,
+        list[VectorPlanStep],
+        VectorTokenUsage,
+        str | None,
+        list[VectorPendingApproval],
+    ]:
         """Run a read-only planning pass and persist the plan Markdown artifact."""
         ro_tools = build_vector_tools(
             self._platform,
@@ -713,9 +765,11 @@ class VectorAgentService:
             default_top_k=request.top_k,
             default_use_rerank=request.use_rerank,
             default_rewrite=request.rewrite_query,
-            default_filters=request.filters,
+            default_filters=effective_filters if effective_filters is not None else request.filters,
             read_only=True,
             enable_subagents=False,
+            turn_budget=turn_budget,
+            allowed_db_connection_ids=allowed_db_connection_ids,
         )
         planner = self._build_agent(
             user_id,
@@ -725,7 +779,10 @@ class VectorAgentService:
             async_memory=True,
             tool_call_limit=4,
             turn_budget=turn_budget,
+            permission_mode=request.permission_mode,
+            enable_guardrails=request.enable_guardrails,
             extra_instructions=[
+                *(invocation_instructions or []),
                 "You are currently in READ-ONLY PLAN MODE.",
                 "Inspect available knowledge, database schemas, or workspace files as needed, "
                 "then output a concise, numbered step-by-step execution plan (1., 2., 3., ...).",
@@ -734,7 +791,7 @@ class VectorAgentService:
         )
         plan_prompt = (
             f"Create an actionable numbered execution plan for the following request:\n\n"
-            f"{request.message.strip()}"
+            f"{cleaned_message}"
         )
         timeout_s = (
             turn_budget.remaining_seconds()
@@ -747,6 +804,18 @@ class VectorAgentService:
             )
         if turn_budget is not None:
             turn_budget.raise_if_exceeded()
+        if getattr(output, "is_paused", False):
+            pending = self._extract_pending_approvals(output)
+            return (
+                None,
+                [],
+                _extract_usage(getattr(output, "metrics", None)),
+                getattr(output, "run_id", None),
+                pending,
+            )
+        guardrail_msg = _guardrail_error_message(output)
+        if guardrail_msg is not None:
+            raise VectorError("guardrail_blocked", guardrail_msg, 422)
         plan_text = output.content if isinstance(output.content, str) else str(output.content or "")
         steps = _parse_plan_steps(plan_text)
         plan_path = f"plans/plan-{session_id[:16]}.md"
@@ -755,7 +824,7 @@ class VectorAgentService:
             user_id,
             path=plan_path,
             content=f"# Vector Execution Plan ({session_id})\n\n"
-            f"**Request**: {request.message.strip()}\n\n"
+            f"**Request**: {cleaned_message}\n\n"
             f"{plan_text.strip()}\n",
         )
         ledger.record_artifact(plan_path)
@@ -764,6 +833,7 @@ class VectorAgentService:
             steps,
             _extract_usage(getattr(output, "metrics", None)),
             getattr(output, "run_id", None),
+            [],
         )
 
     async def _prepare_turn(
@@ -941,6 +1011,32 @@ class VectorAgentService:
             allowed_db_ids,
         ) = self._resolve_turn_invocations(request)
 
+        async with locked_session(self._platform.engine, "agent_session", user_id, session_id):
+            return await self._run_chat_locked(
+                user_id=user_id,
+                session_id=session_id,
+                request=request,
+                turn_budget=turn_budget,
+                cleaned_message=cleaned_message,
+                resolved_invocations=resolved_invocations,
+                invocation_instructions=invocation_instructions,
+                effective_filters=effective_filters,
+                allowed_db_ids=allowed_db_ids,
+            )
+
+    async def _run_chat_locked(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        request: VectorAgentChatRequest,
+        turn_budget: _TurnBudget,
+        cleaned_message: str,
+        resolved_invocations: VectorResolvedInvocations,
+        invocation_instructions: list[str],
+        effective_filters: VectorSearchFilters | None,
+        allowed_db_ids: set[UUID] | None,
+    ) -> VectorAgentChatResponse:
         async with open_mcp_toolkits(
             self._platform.settings,
             enabled=request.enable_mcp or bool(resolved_invocations.selected_mcp_servers),
@@ -952,8 +1048,16 @@ class VectorAgentService:
             if request.mode == "plan":
                 ledger = VectorTurnLedger(warnings=list(mcp_warnings))
                 try:
-                    plan_text, plan_steps, usage, run_id = await self._run_plan_phase(
-                        user_id, session_id, request, ledger, turn_budget=turn_budget
+                    plan_text, plan_steps, usage, run_id, pending = await self._run_plan_phase(
+                        user_id,
+                        session_id,
+                        request,
+                        ledger,
+                        cleaned_message=cleaned_message,
+                        invocation_instructions=invocation_instructions,
+                        effective_filters=effective_filters,
+                        allowed_db_connection_ids=allowed_db_ids,
+                        turn_budget=turn_budget,
                     )
                 except InputCheckError as exc:
                     raise VectorError("guardrail_blocked", str(exc), 422) from None
@@ -973,6 +1077,37 @@ class VectorAgentService:
                         503,
                     ) from None
 
+                if pending or plan_text is None:
+                    await self._save_run_context(
+                        user_id=user_id,
+                        session_id=session_id,
+                        run_id=run_id,
+                        mode="plan",
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        effective_filters=effective_filters,
+                        ledger=ledger,
+                    )
+                    names = ", ".join(p.tool_name for p in pending) or "requested tool"
+                    return VectorAgentChatResponse(
+                        status="awaiting_approval",
+                        session_id=session_id,
+                        run_id=run_id,
+                        mode="plan",
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        answer=f"Awaiting user approval before executing: {names}.",
+                        evidences=ledger.evidences,
+                        sql_receipts=ledger.sql_receipts,
+                        steps=ledger.steps,
+                        plan=plan_steps,
+                        pending_approvals=pending,
+                        iterations=1,
+                        artifacts_written=ledger.artifacts_written,
+                        usage=usage,
+                        warnings=[*ledger.warnings, "awaiting_approval"],
+                    )
+
                 if not request.execute_plan:
                     mem_job_id = await self._maybe_enqueue_memory(
                         user_id, session_id, request, plan_text
@@ -985,6 +1120,8 @@ class VectorAgentService:
                         session_id=session_id,
                         run_id=run_id,
                         mode="plan",
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
                         answer=plan_text,
                         citations=citations,
                         invalid_citations=invalid,
@@ -1008,9 +1145,14 @@ class VectorAgentService:
                     default_top_k=request.top_k,
                     default_use_rerank=request.use_rerank,
                     default_rewrite=request.rewrite_query,
-                    default_filters=request.filters,
-                    enable_subagents=request.enable_subagents,
+                    default_filters=(
+                        effective_filters if effective_filters is not None else request.filters
+                    ),
+                    enable_subagents=(
+                        request.enable_subagents or bool(resolved_invocations.target_subagent)
+                    ),
                     turn_budget=turn_budget,
+                    allowed_db_connection_ids=allowed_db_ids,
                 )
                 executor = self._build_agent(
                     user_id,
@@ -1019,13 +1161,14 @@ class VectorAgentService:
                     enable_memory=request.enable_memory,
                     async_memory=request.async_memory,
                     tool_call_limit=10,
+                    extra_instructions=invocation_instructions or None,
                     turn_budget=turn_budget,
                     permission_mode=request.permission_mode,
                     enable_guardrails=request.enable_guardrails,
                 )
                 exec_prompt = (
                     f"Execute this approved plan completely for the user's request.\n\n"
-                    f"Original request: {request.message.strip()}\n\n"
+                    f"Original request: {cleaned_message}\n\n"
                     f"Approved plan:\n{plan_text}\n\n"
                     "Cite every retrieved fact with [ref:E#] and SQL metric with [sql:Q#]."
                 )
@@ -1052,10 +1195,47 @@ class VectorAgentService:
                         "Vector Agent could not execute the approved plan",
                         503,
                     ) from None
+
+                usage = _merge_usage(usage, _extract_usage(getattr(out, "metrics", None)))
+                if getattr(out, "is_paused", False):
+                    exec_run_id = getattr(out, "run_id", run_id)
+                    exec_pending = self._extract_pending_approvals(out)
+                    await self._save_run_context(
+                        user_id=user_id,
+                        session_id=session_id,
+                        run_id=exec_run_id,
+                        mode="plan",
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        effective_filters=effective_filters,
+                        ledger=ledger,
+                    )
+                    names = ", ".join(p.tool_name for p in exec_pending) or "requested tool"
+                    return VectorAgentChatResponse(
+                        status="awaiting_approval",
+                        session_id=session_id,
+                        run_id=exec_run_id,
+                        mode="plan",
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        answer=f"Awaiting user approval before executing: {names}.",
+                        evidences=ledger.evidences,
+                        sql_receipts=ledger.sql_receipts,
+                        steps=ledger.steps,
+                        plan=plan_steps,
+                        pending_approvals=exec_pending,
+                        iterations=2,
+                        artifacts_written=ledger.artifacts_written,
+                        usage=usage,
+                        warnings=[*ledger.warnings, "awaiting_approval"],
+                    )
+                guardrail_msg = _guardrail_error_message(out)
+                if guardrail_msg is not None:
+                    raise VectorError("guardrail_blocked", guardrail_msg, 422)
+
                 answer_text = (
                     out.content if isinstance(out.content, str) else str(out.content or "")
                 )
-                usage = _merge_usage(usage, _extract_usage(getattr(out, "metrics", None)))
                 for step in plan_steps:
                     step.status = "done"
                 status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
@@ -1069,6 +1249,8 @@ class VectorAgentService:
                     session_id=session_id,
                     run_id=getattr(out, "run_id", run_id),
                     mode="plan",
+                    permission_mode=request.permission_mode,
+                    invocations=resolved_invocations,
                     answer=answer_text,
                     citations=citations,
                     invalid_citations=invalid,
@@ -1108,9 +1290,14 @@ class VectorAgentService:
                     default_top_k=request.top_k,
                     default_use_rerank=request.use_rerank,
                     default_rewrite=request.rewrite_query,
-                    default_filters=request.filters,
-                    enable_subagents=request.enable_subagents,
+                    default_filters=(
+                        effective_filters if effective_filters is not None else request.filters
+                    ),
+                    enable_subagents=(
+                        request.enable_subagents or bool(resolved_invocations.target_subagent)
+                    ),
                     turn_budget=turn_budget,
+                    allowed_db_connection_ids=allowed_db_ids,
                 )
                 goal_agent = self._build_agent(
                     user_id,
@@ -1123,6 +1310,7 @@ class VectorAgentService:
                     permission_mode=request.permission_mode,
                     enable_guardrails=request.enable_guardrails,
                     extra_instructions=[
+                        *invocation_instructions,
                         "You are running in autonomous GOAL MODE.",
                         "Pursue the user's goal thoroughly using Vector tools and specialist subagents.",
                         f"Append {GOAL_COMPLETE_MARKER} on a final line ONLY when every part of the goal "
@@ -1133,7 +1321,7 @@ class VectorAgentService:
                 run_id = None
                 iterations = 0
                 current_prompt = (
-                    f"Goal to achieve completely:\n{request.message.strip()}\n\n"
+                    f"Goal to achieve completely:\n{cleaned_message}\n\n"
                     f"When all requirements are verified, finish with {GOAL_COMPLETE_MARKER}."
                 )
                 for idx in range(1, request.max_goal_iterations + 1):
@@ -1165,6 +1353,40 @@ class VectorAgentService:
                     total_usage = _merge_usage(
                         total_usage, _extract_usage(getattr(out, "metrics", None))
                     )
+                    if getattr(out, "is_paused", False):
+                        goal_pending = self._extract_pending_approvals(out)
+                        await self._save_run_context(
+                            user_id=user_id,
+                            session_id=session_id,
+                            run_id=run_id,
+                            mode="goal",
+                            permission_mode=request.permission_mode,
+                            invocations=resolved_invocations,
+                            effective_filters=effective_filters,
+                            ledger=ledger,
+                        )
+                        names = ", ".join(p.tool_name for p in goal_pending) or "requested tool"
+                        return VectorAgentChatResponse(
+                            status="awaiting_approval",
+                            session_id=session_id,
+                            run_id=run_id,
+                            mode="goal",
+                            permission_mode=request.permission_mode,
+                            invocations=resolved_invocations,
+                            answer=f"Awaiting user approval before executing: {names}.",
+                            evidences=ledger.evidences,
+                            sql_receipts=ledger.sql_receipts,
+                            steps=ledger.steps,
+                            plan=plan_steps,
+                            pending_approvals=goal_pending,
+                            iterations=iterations,
+                            artifacts_written=ledger.artifacts_written,
+                            usage=total_usage,
+                            warnings=[*ledger.warnings, "awaiting_approval"],
+                        )
+                    guardrail_msg = _guardrail_error_message(out)
+                    if guardrail_msg is not None:
+                        raise VectorError("guardrail_blocked", guardrail_msg, 422)
                     raw_text = (
                         out.content if isinstance(out.content, str) else str(out.content or "")
                     )
@@ -1208,6 +1430,8 @@ class VectorAgentService:
                     session_id=session_id,
                     run_id=run_id,
                     mode="goal",
+                    permission_mode=request.permission_mode,
+                    invocations=resolved_invocations,
                     answer=answer_text,
                     citations=citations,
                     invalid_citations=invalid,
@@ -1259,14 +1483,26 @@ class VectorAgentService:
                 ) from None
 
             if getattr(output, "is_paused", False):
+                paused_run_id = getattr(output, "run_id", None)
                 pending = self._extract_pending_approvals(output)
+                await self._save_run_context(
+                    user_id=user_id,
+                    session_id=session_id,
+                    run_id=paused_run_id,
+                    mode=request.mode,
+                    permission_mode=request.permission_mode,
+                    invocations=resolved_invocations,
+                    effective_filters=effective_filters,
+                    ledger=ledger,
+                )
                 names = ", ".join(p.tool_name for p in pending) or "requested tool"
                 return VectorAgentChatResponse(
                     status="awaiting_approval",
                     session_id=session_id,
-                    run_id=getattr(output, "run_id", None),
+                    run_id=paused_run_id,
                     mode=request.mode,
                     permission_mode=request.permission_mode,
+                    invocations=resolved_invocations,
                     answer=f"Awaiting user approval before executing: {names}.",
                     evidences=ledger.evidences,
                     sql_receipts=ledger.sql_receipts,
@@ -1333,12 +1569,28 @@ class VectorAgentService:
                         "sql_receipts": [item.model_dump(mode="json") for item in res.sql_receipts],
                     },
                 )
-            if res.answer:
+            if res.status == "awaiting_approval":
+                yield _sse(
+                    "approval_required",
+                    {
+                        "session_id": res.session_id,
+                        "run_id": res.run_id,
+                        "permission_mode": res.permission_mode,
+                        "invocations": (
+                            res.invocations.model_dump(mode="json") if res.invocations else None
+                        ),
+                        "pending_approvals": [
+                            p.model_dump(mode="json") for p in res.pending_approvals
+                        ],
+                    },
+                )
+            elif res.answer:
                 yield _sse("delta", {"text": res.answer})
             yield _sse("final", res.model_dump(mode="json"))
             return
 
         started = perf_counter()
+        session_id = request.session_id or uuid4().hex
         turn_budget = self._new_turn_budget()
         (
             cleaned_message,
@@ -1347,237 +1599,260 @@ class VectorAgentService:
             effective_filters,
             allowed_db_ids,
         ) = self._resolve_turn_invocations(request)
-        async with open_mcp_toolkits(
-            self._platform.settings,
-            enabled=request.enable_mcp or bool(resolved_invocations.selected_mcp_servers),
-            server_names=resolved_invocations.selected_mcp_servers or None,
-        ) as (
-            mcp_toolkits,
-            mcp_warnings,
-        ):
-            agent, ledger, session_id, prompt = await self._prepare_turn(
-                user_id,
-                request,
-                mcp_toolkits=mcp_toolkits,
-                extra_instructions=invocation_instructions or None,
-                turn_budget=turn_budget,
-                prompt_override=cleaned_message,
-                effective_filters=effective_filters,
-                allowed_db_connection_ids=allowed_db_ids,
-                force_enable_subagents=bool(resolved_invocations.target_subagent),
-            )
-            ledger.warnings.extend(mcp_warnings)
-            emitted_steps = 0
-            for step in ledger.steps:
-                yield _sse("step", step.model_dump(mode="json"))
-                emitted_steps += 1
+        async with locked_session(self._platform.engine, "agent_session", user_id, session_id):
+            async with open_mcp_toolkits(
+                self._platform.settings,
+                enabled=request.enable_mcp or bool(resolved_invocations.selected_mcp_servers),
+                server_names=resolved_invocations.selected_mcp_servers or None,
+            ) as (
+                mcp_toolkits,
+                mcp_warnings,
+            ):
+                agent, ledger, session_id, prompt = await self._prepare_turn(
+                    user_id,
+                    request.model_copy(update={"session_id": session_id}),
+                    mcp_toolkits=mcp_toolkits,
+                    extra_instructions=invocation_instructions or None,
+                    turn_budget=turn_budget,
+                    prompt_override=cleaned_message,
+                    effective_filters=effective_filters,
+                    allowed_db_connection_ids=allowed_db_ids,
+                    force_enable_subagents=bool(resolved_invocations.target_subagent),
+                )
+                ledger.warnings.extend(mcp_warnings)
+                emitted_steps = 0
+                for step in ledger.steps:
+                    yield _sse("step", step.model_dump(mode="json"))
+                    emitted_steps += 1
 
-            chunks: list[str] = []
-            run_id: str | None = None
-            usage = VectorTokenUsage()
-            try:
-                async with asyncio.timeout(turn_budget.remaining_seconds()):
-                    async for event in agent.arun(
-                        prompt,
-                        user_id=user_id,
-                        session_id=session_id,
-                        stream=True,
-                        stream_events=True,
-                    ):
-                        turn_budget.raise_if_exceeded()
-                        ev_name = getattr(event, "event", None)
-                        if getattr(event, "run_id", None):
-                            run_id = event.run_id
-                        if ev_name == RunEvent.run_content.value:
-                            piece = getattr(event, "content", None)
-                            if isinstance(piece, str) and piece:
-                                chunks.append(piece)
-                                yield _sse("delta", {"text": piece})
-                        elif ev_name in {
-                            RunEvent.tool_call_completed.value,
-                            RunEvent.tool_call_error.value,
-                        }:
-                            while emitted_steps < len(ledger.steps):
-                                yield _sse(
-                                    "step", ledger.steps[emitted_steps].model_dump(mode="json")
-                                )
-                                emitted_steps += 1
-                        elif ev_name == RunEvent.run_completed.value:
-                            usage = _extract_usage(getattr(event, "metrics", None))
-                            if not chunks and isinstance(getattr(event, "content", None), str):
-                                chunks.append(event.content)
-                                yield _sse("delta", {"text": event.content})
-                        elif ev_name == RunEvent.run_paused.value:
-                            pending = self._extract_pending_approvals(event)
-                            names = ", ".join(p.tool_name for p in pending) or "requested tool"
-                            paused_response = VectorAgentChatResponse(
-                                status="awaiting_approval",
-                                session_id=session_id,
-                                run_id=run_id or getattr(event, "run_id", None),
-                                mode=request.mode,
-                                permission_mode=request.permission_mode,
-                                answer=f"Awaiting user approval before executing: {names}.",
-                                evidences=ledger.evidences,
-                                sql_receipts=ledger.sql_receipts,
-                                steps=ledger.steps,
-                                pending_approvals=pending,
-                                artifacts_written=ledger.artifacts_written,
-                                usage=usage,
-                                warnings=[*ledger.warnings, "awaiting_approval"],
-                            )
-                            yield _sse(
-                                "approval_required",
-                                {
-                                    "session_id": session_id,
-                                    "run_id": paused_response.run_id,
-                                    "permission_mode": request.permission_mode,
-                                    "pending_approvals": [
-                                        p.model_dump(mode="json") for p in pending
-                                    ],
-                                },
-                            )
-                            yield _sse("final", paused_response.model_dump(mode="json"))
-                            return
-                        elif ev_name == RunEvent.run_error.value:
+                chunks: list[str] = []
+                run_id: str | None = None
+                usage = VectorTokenUsage()
+                paused_event: object | None = None
+                try:
+                    async with asyncio.timeout(turn_budget.remaining_seconds()):
+                        async for event in agent.arun(
+                            prompt,
+                            user_id=user_id,
+                            session_id=session_id,
+                            stream=True,
+                            stream_events=True,
+                        ):
                             turn_budget.raise_if_exceeded()
-                            guardrail_msg = _guardrail_error_message(event)
-                            if guardrail_msg is not None:
-                                await self._platform.telemetry.record_trace(
-                                    user_id=user_id,
-                                    kind="agent_stream",
-                                    status="failed",
-                                    session_id=session_id,
-                                    mode=request.mode,
-                                    query=request.message.strip(),
-                                    latency_ms=round(1000 * (perf_counter() - started)),
-                                    warnings=[*ledger.warnings, "guardrail_blocked"],
-                                )
+                            ev_name = getattr(event, "event", None)
+                            if getattr(event, "run_id", None):
+                                run_id = event.run_id
+                            if ev_name == RunEvent.run_content.value:
+                                piece = getattr(event, "content", None)
+                                if isinstance(piece, str) and piece:
+                                    chunks.append(piece)
+                                    yield _sse("delta", {"text": piece})
+                            elif ev_name in {
+                                RunEvent.tool_call_completed.value,
+                                RunEvent.tool_call_error.value,
+                            }:
+                                while emitted_steps < len(ledger.steps):
+                                    yield _sse(
+                                        "step",
+                                        ledger.steps[emitted_steps].model_dump(mode="json"),
+                                    )
+                                    emitted_steps += 1
+                            elif ev_name == RunEvent.run_completed.value:
+                                usage = _extract_usage(getattr(event, "metrics", None))
+                                if not chunks and isinstance(getattr(event, "content", None), str):
+                                    chunks.append(event.content)
+                                    yield _sse("delta", {"text": event.content})
+                            elif ev_name == RunEvent.run_paused.value:
+                                # Do NOT return inside async for: let Agno's generator finish
+                                # normally so it persists RunStatus.paused instead of cancelled.
+                                paused_event = event
+                            elif ev_name == RunEvent.run_error.value:
+                                turn_budget.raise_if_exceeded()
+                                guardrail_msg = _guardrail_error_message(event)
+                                if guardrail_msg is not None:
+                                    await self._platform.telemetry.record_trace(
+                                        user_id=user_id,
+                                        kind="agent_stream",
+                                        status="failed",
+                                        session_id=session_id,
+                                        mode=request.mode,
+                                        query=request.message.strip(),
+                                        latency_ms=round(1000 * (perf_counter() - started)),
+                                        warnings=[*ledger.warnings, "guardrail_blocked"],
+                                    )
+                                    yield _sse(
+                                        "error",
+                                        {"code": "guardrail_blocked", "message": guardrail_msg},
+                                    )
+                                    return
                                 yield _sse(
                                     "error",
-                                    {"code": "guardrail_blocked", "message": guardrail_msg},
+                                    {
+                                        "code": "agent_execution_failed",
+                                        "message": "Vector Agent stream failed",
+                                    },
                                 )
                                 return
-                            yield _sse(
-                                "error",
-                                {
-                                    "code": "agent_execution_failed",
-                                    "message": "Vector Agent stream failed",
-                                },
-                            )
-                            return
-                turn_budget.raise_if_exceeded()
-            except InputCheckError as exc:
-                await self._platform.telemetry.record_trace(
-                    user_id=user_id,
-                    kind="agent_stream",
-                    status="failed",
-                    session_id=session_id,
-                    mode=request.mode,
-                    query=request.message.strip(),
-                    latency_ms=round(1000 * (perf_counter() - started)),
-                    warnings=[*ledger.warnings, "guardrail_blocked"],
-                )
-                yield _sse("error", {"code": "guardrail_blocked", "message": str(exc)})
-                return
-            except VectorError as exc:
-                await self._platform.telemetry.record_trace(
-                    user_id=user_id,
-                    kind="agent_stream",
-                    status="failed",
-                    session_id=session_id,
-                    mode=request.mode,
-                    query=request.message.strip(),
-                    latency_ms=round(1000 * (perf_counter() - started)),
-                    warnings=[*ledger.warnings, exc.code],
-                )
-                yield _sse("error", {"code": exc.code, "message": str(exc)})
-                return
-            except TimeoutError:
-                await self._platform.telemetry.record_trace(
-                    user_id=user_id,
-                    kind="agent_stream",
-                    status="failed",
-                    session_id=session_id,
-                    mode=request.mode,
-                    query=request.message.strip(),
-                    latency_ms=round(1000 * (perf_counter() - started)),
-                    warnings=[*ledger.warnings, "agent_turn_timeout"],
-                )
-                yield _sse(
-                    "error",
-                    {
-                        "code": "agent_turn_timeout",
-                        "message": "Vector Agent turn exceeded maximum execution time",
-                    },
-                )
-                return
-            except Exception:
-                if turn_budget.exceeded_code is not None:
-                    code = turn_budget.exceeded_code
-                    msg = turn_budget.exceeded_message or "Vector Agent turn budget exceeded"
-                else:
-                    code = "agent_execution_failed"
-                    msg = "Vector Agent stream failed"
-                await self._platform.telemetry.record_trace(
-                    user_id=user_id,
-                    kind="agent_stream",
-                    status="failed",
-                    session_id=session_id,
-                    mode=request.mode,
-                    query=request.message.strip(),
-                    latency_ms=round(1000 * (perf_counter() - started)),
-                    warnings=[*ledger.warnings, code],
-                )
-                yield _sse("error", {"code": code, "message": msg})
-                return
+                    turn_budget.raise_if_exceeded()
+                except InputCheckError as exc:
+                    await self._platform.telemetry.record_trace(
+                        user_id=user_id,
+                        kind="agent_stream",
+                        status="failed",
+                        session_id=session_id,
+                        mode=request.mode,
+                        query=request.message.strip(),
+                        latency_ms=round(1000 * (perf_counter() - started)),
+                        warnings=[*ledger.warnings, "guardrail_blocked"],
+                    )
+                    yield _sse("error", {"code": "guardrail_blocked", "message": str(exc)})
+                    return
+                except VectorError as exc:
+                    await self._platform.telemetry.record_trace(
+                        user_id=user_id,
+                        kind="agent_stream",
+                        status="failed",
+                        session_id=session_id,
+                        mode=request.mode,
+                        query=request.message.strip(),
+                        latency_ms=round(1000 * (perf_counter() - started)),
+                        warnings=[*ledger.warnings, exc.code],
+                    )
+                    yield _sse("error", {"code": exc.code, "message": str(exc)})
+                    return
+                except TimeoutError:
+                    await self._platform.telemetry.record_trace(
+                        user_id=user_id,
+                        kind="agent_stream",
+                        status="failed",
+                        session_id=session_id,
+                        mode=request.mode,
+                        query=request.message.strip(),
+                        latency_ms=round(1000 * (perf_counter() - started)),
+                        warnings=[*ledger.warnings, "agent_turn_timeout"],
+                    )
+                    yield _sse(
+                        "error",
+                        {
+                            "code": "agent_turn_timeout",
+                            "message": "Vector Agent turn exceeded maximum execution time",
+                        },
+                    )
+                    return
+                except Exception:
+                    if turn_budget.exceeded_code is not None:
+                        code = turn_budget.exceeded_code
+                        msg = turn_budget.exceeded_message or "Vector Agent turn budget exceeded"
+                    else:
+                        code = "agent_execution_failed"
+                        msg = "Vector Agent stream failed"
+                    await self._platform.telemetry.record_trace(
+                        user_id=user_id,
+                        kind="agent_stream",
+                        status="failed",
+                        session_id=session_id,
+                        mode=request.mode,
+                        query=request.message.strip(),
+                        latency_ms=round(1000 * (perf_counter() - started)),
+                        warnings=[*ledger.warnings, code],
+                    )
+                    yield _sse("error", {"code": code, "message": msg})
+                    return
 
-            while emitted_steps < len(ledger.steps):
-                yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
-                emitted_steps += 1
+                while emitted_steps < len(ledger.steps):
+                    yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
+                    emitted_steps += 1
 
-            if ledger.evidences or ledger.sql_receipts:
-                yield _sse(
-                    "evidences",
-                    {
-                        "evidences": [item.model_dump(mode="json") for item in ledger.evidences],
-                        "sql_receipts": [
-                            item.model_dump(mode="json") for item in ledger.sql_receipts
-                        ],
-                    },
+                if paused_event is not None:
+                    paused_run_id = run_id or getattr(paused_event, "run_id", None)
+                    pending = self._extract_pending_approvals(paused_event)
+                    await self._save_run_context(
+                        user_id=user_id,
+                        session_id=session_id,
+                        run_id=paused_run_id,
+                        mode=request.mode,
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        effective_filters=effective_filters,
+                        ledger=ledger,
+                    )
+                    names = ", ".join(p.tool_name for p in pending) or "requested tool"
+                    paused_response = VectorAgentChatResponse(
+                        status="awaiting_approval",
+                        session_id=session_id,
+                        run_id=paused_run_id,
+                        mode=request.mode,
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        answer=f"Awaiting user approval before executing: {names}.",
+                        evidences=ledger.evidences,
+                        sql_receipts=ledger.sql_receipts,
+                        steps=ledger.steps,
+                        pending_approvals=pending,
+                        artifacts_written=ledger.artifacts_written,
+                        usage=usage,
+                        warnings=[*ledger.warnings, "awaiting_approval"],
+                    )
+                    yield _sse(
+                        "approval_required",
+                        {
+                            "session_id": session_id,
+                            "run_id": paused_response.run_id,
+                            "permission_mode": request.permission_mode,
+                            "invocations": resolved_invocations.model_dump(mode="json"),
+                            "pending_approvals": [p.model_dump(mode="json") for p in pending],
+                        },
+                    )
+                    yield _sse("final", paused_response.model_dump(mode="json"))
+                    return
+
+                if ledger.evidences or ledger.sql_receipts:
+                    yield _sse(
+                        "evidences",
+                        {
+                            "evidences": [
+                                item.model_dump(mode="json") for item in ledger.evidences
+                            ],
+                            "sql_receipts": [
+                                item.model_dump(mode="json") for item in ledger.sql_receipts
+                            ],
+                        },
+                    )
+
+                full_answer = "".join(chunks)
+                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                    full_answer, ledger, strict_citations=request.strict_citations
                 )
-
-            full_answer = "".join(chunks)
-            status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-                full_answer, ledger, strict_citations=request.strict_citations
-            )
-            mem_job_id = await self._maybe_enqueue_memory(user_id, session_id, request, full_answer)
-            final_response = VectorAgentChatResponse(
-                status=status,
-                session_id=session_id,
-                run_id=run_id,
-                mode=request.mode,
-                permission_mode=request.permission_mode,
-                invocations=resolved_invocations,
-                answer=full_answer,
-                citations=citations,
-                invalid_citations=invalid,
-                sql_citations=sql_cites,
-                evidences=ledger.evidences,
-                sql_receipts=ledger.sql_receipts,
-                steps=ledger.steps,
-                artifacts_written=ledger.artifacts_written,
-                memory_job_id=mem_job_id,
-                usage=usage,
-                warnings=warnings,
-            )
-            await self._record_agent_trace(
-                user_id=user_id,
-                kind="agent_stream",
-                request=request,
-                response=final_response,
-                latency_ms=round(1000 * (perf_counter() - started)),
-            )
-            yield _sse("final", final_response.model_dump(mode="json"))
+                mem_job_id = await self._maybe_enqueue_memory(
+                    user_id, session_id, request, full_answer
+                )
+                final_response = VectorAgentChatResponse(
+                    status=status,
+                    session_id=session_id,
+                    run_id=run_id,
+                    mode=request.mode,
+                    permission_mode=request.permission_mode,
+                    invocations=resolved_invocations,
+                    answer=full_answer,
+                    citations=citations,
+                    invalid_citations=invalid,
+                    sql_citations=sql_cites,
+                    evidences=ledger.evidences,
+                    sql_receipts=ledger.sql_receipts,
+                    steps=ledger.steps,
+                    artifacts_written=ledger.artifacts_written,
+                    memory_job_id=mem_job_id,
+                    usage=usage,
+                    warnings=warnings,
+                )
+                await self._record_agent_trace(
+                    user_id=user_id,
+                    kind="agent_stream",
+                    request=request,
+                    response=final_response,
+                    latency_ms=round(1000 * (perf_counter() - started)),
+                )
+                yield _sse("final", final_response.model_dump(mode="json"))
 
     async def continue_run(
         self, user_id: str, run_id: str, request: VectorAgentContinueRequest
@@ -1587,145 +1862,235 @@ class VectorAgentService:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
         started = perf_counter()
-        session = await self.db.get_session(
-            session_id=request.session_id,
-            session_type=SessionType.AGENT,
-            user_id=user_id,
-            deserialize=True,
-        )
-        if session is None or getattr(session, "user_id", None) != user_id:
-            raise not_found()
-
-        runs = getattr(session, "runs", None) or []
-        paused_run = next((r for r in runs if getattr(r, "run_id", None) == run_id), None)
-        if paused_run is None:
-            raise not_found()
-        if not getattr(paused_run, "is_paused", False):
-            raise VectorError("run_not_paused", "This Agent run is not awaiting approval", 409)
-
-        decision_map = {d.tool_call_id: d for d in request.decisions}
-        requirements = list(
-            getattr(paused_run, "active_requirements", None)
-            or getattr(paused_run, "requirements", None)
-            or []
-        )
-        for req in requirements:
-            te = getattr(req, "tool_execution", None)
-            tcall_id = str(getattr(te, "tool_call_id", "") or "") if te else ""
-            decision = decision_map.get(tcall_id)
-            if decision is None and len(requirements) == 1 and len(request.decisions) == 1:
-                decision = request.decisions[0]
-            if decision is not None:
-                if decision.approved:
-                    req.confirm()
-                else:
-                    req.reject(note=decision.note or "Rejected by user")
-
-        turn_budget = self._new_turn_budget()
-        async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
-            mcp_toolkits,
-            mcp_warnings,
+        async with locked_session(
+            self._platform.engine, "agent_session", user_id, request.session_id
         ):
-            ledger = VectorTurnLedger(warnings=list(mcp_warnings))
-            tools = build_vector_tools(
-                self._platform,
-                user_id,
-                ledger,
-                read_only=False,
-                enable_subagents=request.enable_subagents,
-                turn_budget=turn_budget,
+            session = await self.db.get_session(
+                session_id=request.session_id,
+                session_type=SessionType.AGENT,
+                user_id=user_id,
+                deserialize=True,
             )
-            agent = self._build_agent(
-                user_id,
-                request.session_id,
-                [*tools, *mcp_toolkits],
-                enable_memory=request.enable_memory,
-                async_memory=request.async_memory,
-                turn_budget=turn_budget,
-                permission_mode=request.permission_mode,
-                enable_guardrails=False,
+            if session is None or getattr(session, "user_id", None) != user_id:
+                raise not_found()
+
+            runs = getattr(session, "runs", None) or []
+            paused_run = next((r for r in runs if getattr(r, "run_id", None) == run_id), None)
+            if paused_run is None:
+                raise not_found()
+            if not getattr(paused_run, "is_paused", False):
+                raise VectorError("run_not_paused", "This Agent run is not awaiting approval", 409)
+
+            sdata = getattr(session, "session_data", None) or {}
+            saved_ctx = (
+                (sdata.get("run_contexts") or {}).get(run_id) if isinstance(sdata, dict) else None
             )
-            try:
-                async with asyncio.timeout(turn_budget.remaining_seconds()):
-                    output = await agent.acontinue_run(
-                        run_id=run_id,
-                        requirements=requirements,
+            saved_ctx = saved_ctx if isinstance(saved_ctx, dict) else {}
+
+            resolved_invocations: VectorResolvedInvocations | None = None
+            if isinstance(saved_ctx.get("invocations"), dict):
+                resolved_invocations = VectorResolvedInvocations.model_validate(
+                    saved_ctx["invocations"]
+                )
+            effective_filters: VectorSearchFilters | None = None
+            if isinstance(saved_ctx.get("filters"), dict):
+                effective_filters = VectorSearchFilters.model_validate(saved_ctx["filters"])
+            allowed_db_ids = (
+                set(resolved_invocations.selected_db_connection_ids)
+                if resolved_invocations and resolved_invocations.selected_db_connection_ids
+                else None
+            )
+            selected_mcp_servers = (
+                list(resolved_invocations.selected_mcp_servers)
+                if resolved_invocations and resolved_invocations.selected_mcp_servers
+                else None
+            )
+            saved_mode = saved_ctx.get("mode") or "auto"
+
+            extra_instructions: list[str] = []
+            if resolved_invocations and resolved_invocations.selected_skills:
+                loaded_skills, _ = load_skill_instructions(
+                    self._platform.settings, resolved_invocations.selected_skills
+                )
+                for sname, sbody in loaded_skills:
+                    extra_instructions.append(
+                        f"[Explicitly Invoked Vector Skill: /{sname}]\n"
+                        f"Follow this skill procedure strictly for the current turn:\n{sbody}"
+                    )
+            if allowed_db_ids:
+                extra_instructions.append(
+                    "External SQL tools remain scoped by @db to the user-selected database "
+                    f"connection(s): {', '.join(str(x) for x in allowed_db_ids)}."
+                )
+
+            decision_map = {d.tool_call_id: d for d in request.decisions}
+            requirements = list(
+                getattr(paused_run, "active_requirements", None)
+                or getattr(paused_run, "requirements", None)
+                or []
+            )
+            for req in requirements:
+                te = getattr(req, "tool_execution", None)
+                tcall_id = str(getattr(te, "tool_call_id", "") or "") if te else ""
+                decision = decision_map.get(tcall_id)
+                if decision is None and len(requirements) == 1 and len(request.decisions) == 1:
+                    decision = request.decisions[0]
+                if decision is not None:
+                    if decision.approved:
+                        req.confirm()
+                    else:
+                        req.reject(note=decision.note or "Rejected by user")
+
+            turn_budget = self._new_turn_budget()
+            async with open_mcp_toolkits(
+                self._platform.settings,
+                enabled=request.enable_mcp or bool(selected_mcp_servers),
+                server_names=selected_mcp_servers,
+            ) as (
+                mcp_toolkits,
+                mcp_warnings,
+            ):
+                ledger = VectorTurnLedger(warnings=list(mcp_warnings))
+                # Pre-hydrate prior artifacts, steps, evidences, and SQL receipts from earlier rounds
+                for art in saved_ctx.get("artifacts_written") or []:
+                    ledger.record_artifact(str(art))
+                for raw_step in saved_ctx.get("steps") or []:
+                    if isinstance(raw_step, dict):
+                        ledger.record_step(VectorAgentToolStep.model_validate(raw_step))
+                for raw_ev in saved_ctx.get("evidences") or []:
+                    if isinstance(raw_ev, dict):
+                        ledger.evidences.append(VectorEvidence.model_validate(raw_ev))
+                for raw_rcpt in saved_ctx.get("sql_receipts") or []:
+                    if isinstance(raw_rcpt, dict):
+                        ledger.sql_receipts.append(VectorSQLReceipt.model_validate(raw_rcpt))
+
+                tools = build_vector_tools(
+                    self._platform,
+                    user_id,
+                    ledger,
+                    default_filters=effective_filters,
+                    read_only=False,
+                    enable_subagents=(
+                        request.enable_subagents
+                        or bool(resolved_invocations and resolved_invocations.target_subagent)
+                    ),
+                    turn_budget=turn_budget,
+                    allowed_db_connection_ids=allowed_db_ids,
+                )
+                agent = self._build_agent(
+                    user_id,
+                    request.session_id,
+                    [*tools, *mcp_toolkits],
+                    enable_memory=request.enable_memory,
+                    async_memory=request.async_memory,
+                    extra_instructions=extra_instructions or None,
+                    turn_budget=turn_budget,
+                    permission_mode=request.permission_mode,
+                    enable_guardrails=False,
+                )
+                try:
+                    async with asyncio.timeout(turn_budget.remaining_seconds()):
+                        output = await agent.acontinue_run(
+                            run_id=run_id,
+                            requirements=requirements,
+                            user_id=user_id,
+                            session_id=request.session_id,
+                            stream=False,
+                        )
+                    turn_budget.raise_if_exceeded()
+                except VectorError:
+                    raise
+                except TimeoutError:
+                    raise _TurnBudgetExceeded(
+                        "agent_turn_timeout",
+                        "Vector Agent turn exceeded maximum execution time",
+                        504,
+                    ) from None
+                except Exception:
+                    turn_budget.raise_if_exceeded()
+                    raise VectorError(
+                        "agent_execution_failed",
+                        "Vector Agent could not resume paused run",
+                        503,
+                    ) from None
+
+                out_run_id = getattr(output, "run_id", run_id)
+                if getattr(output, "is_paused", False):
+                    pending = self._extract_pending_approvals(output)
+                    await self._save_run_context(
                         user_id=user_id,
                         session_id=request.session_id,
-                        stream=False,
+                        run_id=out_run_id,
+                        mode=saved_mode,
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        effective_filters=effective_filters,
+                        ledger=ledger,
                     )
-                turn_budget.raise_if_exceeded()
-            except VectorError:
-                raise
-            except TimeoutError:
-                raise _TurnBudgetExceeded(
-                    "agent_turn_timeout",
-                    "Vector Agent turn exceeded maximum execution time",
-                    504,
-                ) from None
-            except Exception:
-                turn_budget.raise_if_exceeded()
-                raise VectorError(
-                    "agent_execution_failed", "Vector Agent could not resume paused run", 503
-                ) from None
+                    names = ", ".join(p.tool_name for p in pending) or "requested tool"
+                    paused_res = VectorAgentChatResponse(
+                        status="awaiting_approval",
+                        session_id=request.session_id,
+                        run_id=out_run_id,
+                        mode=saved_mode,
+                        permission_mode=request.permission_mode,
+                        invocations=resolved_invocations,
+                        answer=f"Awaiting user approval before executing: {names}.",
+                        evidences=ledger.evidences,
+                        sql_receipts=ledger.sql_receipts,
+                        steps=ledger.steps,
+                        pending_approvals=pending,
+                        artifacts_written=ledger.artifacts_written,
+                        usage=_extract_usage(getattr(output, "metrics", None)),
+                        warnings=[*ledger.warnings, "awaiting_approval"],
+                    )
+                    await sync_agent_task_result(
+                        self._platform, user_id, run_id, paused_res.model_dump(mode="json")
+                    )
+                    return paused_res
 
-            if getattr(output, "is_paused", False):
-                pending = self._extract_pending_approvals(output)
-                names = ", ".join(p.tool_name for p in pending) or "requested tool"
-                return VectorAgentChatResponse(
-                    status="awaiting_approval",
+                answer_text = (
+                    output.content if isinstance(output.content, str) else str(output.content or "")
+                )
+                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                    answer_text, ledger, strict_citations=request.strict_citations
+                )
+                res = VectorAgentChatResponse(
+                    status=status,
                     session_id=request.session_id,
-                    run_id=getattr(output, "run_id", run_id),
-                    mode="auto",
+                    run_id=out_run_id,
+                    mode=saved_mode,
                     permission_mode=request.permission_mode,
-                    answer=f"Awaiting user approval before executing: {names}.",
+                    invocations=resolved_invocations,
+                    answer=answer_text,
+                    citations=citations,
+                    invalid_citations=invalid,
+                    sql_citations=sql_cites,
                     evidences=ledger.evidences,
                     sql_receipts=ledger.sql_receipts,
                     steps=ledger.steps,
-                    pending_approvals=pending,
                     artifacts_written=ledger.artifacts_written,
                     usage=_extract_usage(getattr(output, "metrics", None)),
-                    warnings=[*ledger.warnings, "awaiting_approval"],
+                    warnings=warnings,
                 )
-
-            answer_text = (
-                output.content if isinstance(output.content, str) else str(output.content or "")
-            )
-            status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-                answer_text, ledger, strict_citations=request.strict_citations
-            )
-            res = VectorAgentChatResponse(
-                status=status,
-                session_id=request.session_id,
-                run_id=getattr(output, "run_id", run_id),
-                mode="auto",
-                permission_mode=request.permission_mode,
-                answer=answer_text,
-                citations=citations,
-                invalid_citations=invalid,
-                sql_citations=sql_cites,
-                evidences=ledger.evidences,
-                sql_receipts=ledger.sql_receipts,
-                steps=ledger.steps,
-                artifacts_written=ledger.artifacts_written,
-                usage=_extract_usage(getattr(output, "metrics", None)),
-                warnings=warnings,
-            )
-            await self._platform.telemetry.record_trace(
-                user_id=user_id,
-                kind="agent_chat",
-                status=res.status,
-                session_id=request.session_id,
-                mode="continue",
-                query=f"continue:{run_id}",
-                answer=res.answer,
-                latency_ms=round(1000 * (perf_counter() - started)),
-                citation_count=len(res.citations) + len(res.sql_citations),
-                invalid_citation_count=len(res.invalid_citations),
-                tool_count=len(res.steps),
-                warnings=res.warnings,
-            )
-            return res
+                await sync_agent_task_result(
+                    self._platform, user_id, run_id, res.model_dump(mode="json")
+                )
+                await self._platform.telemetry.record_trace(
+                    user_id=user_id,
+                    kind="agent_chat",
+                    status=res.status,
+                    session_id=request.session_id,
+                    mode="continue",
+                    query=f"continue:{run_id}",
+                    answer=res.answer,
+                    latency_ms=round(1000 * (perf_counter() - started)),
+                    citation_count=len(res.citations) + len(res.sql_citations),
+                    invalid_citation_count=len(res.invalid_citations),
+                    tool_count=len(res.steps),
+                    warnings=res.warnings,
+                )
+                return res
 
     def _session_to_summary(self, item: object) -> VectorAgentSessionSummary:
         sdata = getattr(item, "session_data", None) or {}
@@ -1835,7 +2200,11 @@ class VectorAgentService:
                 r.session_id = new_session_id
 
         branch_run_id = getattr(runs[branch_idx], "run_id", None)
-        orig_sdata = dict(getattr(source, "session_data", None) or {})
+        orig_sdata = {
+            k: v
+            for k, v in (getattr(source, "session_data", None) or {}).items()
+            if k != "run_contexts"
+        }
         orig_title = orig_sdata.get("session_name") or f"Session {session_id[:8]}"
         new_sdata = {
             **orig_sdata,
@@ -1860,8 +2229,10 @@ class VectorAgentService:
         await self.db.upsert_session(branched)
         return self._session_to_detail(branched)
 
-    async def list_branches(self, user_id: str, session_id: str) -> list[VectorAgentSessionSummary]:
-        """List all child conversation branches forked from an owned parent session."""
+    async def list_branches(
+        self, user_id: str, session_id: str, *, limit: int = 500, offset: int = 0
+    ) -> list[VectorAgentSessionSummary]:
+        """List all child conversation branches forked from an owned parent session via SQL."""
         parent = await self.db.get_session(
             session_id=session_id,
             session_type=SessionType.AGENT,
@@ -1870,18 +2241,60 @@ class VectorAgentService:
         )
         if parent is None or getattr(parent, "user_id", None) != user_id:
             raise not_found()
-        all_sessions = await self.db.get_sessions(
-            session_type=SessionType.AGENT,
-            user_id=user_id,
-            limit=200,
-            page=1,
-            deserialize=True,
-        )
+        async with self._platform.sessions() as session:
+            rows = (
+                (
+                    await session.execute(
+                        text(
+                            f"""
+                            SELECT session_id, session_data, runs, created_at, updated_at
+                            FROM {AGENT_DB_SCHEMA}.vector_agent_sessions
+                            WHERE user_id = :user_id
+                              AND session_type = 'agent'
+                              AND session_data ->> 'parent_session_id' = :parent_session_id
+                            ORDER BY created_at DESC, session_id DESC
+                            LIMIT :limit OFFSET :offset
+                            """
+                        ),
+                        {
+                            "user_id": user_id,
+                            "parent_session_id": session_id,
+                            "limit": limit,
+                            "offset": offset,
+                        },
+                    )
+                )
+                .mappings()
+                .all()
+            )
         branches: list[VectorAgentSessionSummary] = []
-        for item in all_sessions or []:
-            sdata = getattr(item, "session_data", None) or {}
-            if isinstance(sdata, dict) and sdata.get("parent_session_id") == session_id:
-                branches.append(self._session_to_summary(item))
+        for row in rows:
+            raw_sdata = row["session_data"]
+            if isinstance(raw_sdata, str):
+                try:
+                    raw_sdata = json.loads(raw_sdata)
+                except Exception:
+                    raw_sdata = {}
+            sdata = raw_sdata if isinstance(raw_sdata, dict) else {}
+            raw_runs = row["runs"]
+            if isinstance(raw_runs, str):
+                try:
+                    raw_runs = json.loads(raw_runs)
+                except Exception:
+                    raw_runs = []
+            run_count = len(raw_runs) if isinstance(raw_runs, list) else 0
+            branches.append(
+                VectorAgentSessionSummary(
+                    session_id=str(row["session_id"]),
+                    title=sdata.get("session_name"),
+                    parent_session_id=sdata.get("parent_session_id"),
+                    branched_from_run_id=sdata.get("branched_from_run_id"),
+                    branched_from_run_index=sdata.get("branched_from_run_index"),
+                    created_at=row["created_at"],
+                    updated_at=row["updated_at"],
+                    run_count=run_count,
+                )
+            )
         return branches
 
     async def delete_session(self, user_id: str, session_id: str) -> dict:

@@ -128,6 +128,42 @@ async def process_agent_task_job(platform: Platform, lease: Lease) -> None:
         await finish(session, job)
 
 
+def _effective_task_status(job: ProcessingJob) -> str:
+    result = (job.payload or {}).get("result")
+    if (
+        job.status == "succeeded"
+        and isinstance(result, dict)
+        and result.get("status") == "awaiting_approval"
+    ):
+        return "awaiting_approval"
+    return job.status
+
+
+async def sync_agent_task_result(
+    platform: Platform, user_id: str, run_id: str, result_payload: dict
+) -> None:
+    """Update any background agent_task job tracking a paused run after /continue."""
+    if not run_id:
+        return
+    async with platform.sessions.begin() as session:
+        jobs = (
+            await session.scalars(
+                select(ProcessingJob)
+                .where(
+                    ProcessingJob.user_id == user_id,
+                    ProcessingJob.kind == "agent_task",
+                )
+                .order_by(ProcessingJob.created_at.desc())
+                .limit(50)
+            )
+        ).all()
+        for job in jobs:
+            payload = job.payload or {}
+            existing_res = payload.get("result")
+            if isinstance(existing_res, dict) and existing_res.get("run_id") == run_id:
+                job.payload = {**payload, "result": result_payload}
+
+
 async def list_agent_tasks(
     platform: Platform, user_id: str, *, limit: int = 50
 ) -> list[VectorAgentTaskSummary]:
@@ -147,7 +183,7 @@ async def list_agent_tasks(
         items.append(
             VectorAgentTaskSummary(
                 task_id=job.id,
-                status=job.status,
+                status=_effective_task_status(job),
                 mode=req.get("mode", "auto"),
                 message=str(req.get("message", ""))[:200],
                 attempts=job.attempts,
@@ -169,7 +205,7 @@ async def get_agent_task(platform: Platform, user_id: str, task_id: UUID) -> Vec
     req = payload.get("request") or {}
     return VectorAgentTaskDetail(
         task_id=job.id,
-        status=job.status,
+        status=_effective_task_status(job),
         mode=req.get("mode", "auto"),
         message=str(req.get("message", ""))[:200],
         attempts=job.attempts,
