@@ -128,11 +128,18 @@ def parse_inline_invocations(
         parts: list[str] = []
         last = 0
         for start, end in spans_to_strip:
-            parts.append(message[last:start])
-            last = end
+            # Trim at most one adjacent horizontal space so newlines and Markdown indentation stay intact
+            seg_end = start
+            next_start = end
+            if next_start < len(message) and message[next_start] in {" ", "\t"}:
+                next_start += 1
+            elif seg_end > last and message[seg_end - 1] in {" ", "\t"}:
+                seg_end -= 1
+            parts.append(message[last:seg_end])
+            last = next_start
         parts.append(message[last:])
-        cleaned = " ".join("".join(parts).split()).strip()
-        if cleaned:
+        cleaned = "".join(parts).strip("\r\n")
+        if cleaned.strip():
             result.cleaned_message = cleaned
 
     return result
