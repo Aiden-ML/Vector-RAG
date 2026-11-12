@@ -102,12 +102,20 @@ def summarize_mcp_servers(settings: Settings) -> list[dict[str, Any]]:
 
 
 @asynccontextmanager
-async def open_mcp_toolkits(settings: Settings, *, enabled: bool = True):
+async def open_mcp_toolkits(
+    settings: Settings,
+    *,
+    enabled: bool = True,
+    server_names: list[str] | None = None,
+):
     """Connect configured MCP servers for one turn and close all sessions cleanly."""
     if not enabled:
         yield [], []
         return
     configs = parse_mcp_servers(settings)
+    if server_names:
+        wanted = set(server_names)
+        configs = [cfg for cfg in configs if cfg.name in wanted]
     if not configs:
         yield [], []
         return

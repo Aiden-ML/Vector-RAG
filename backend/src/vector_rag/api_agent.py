@@ -7,10 +7,12 @@ from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
 from .agent import (
+    VectorAgentBranchRequest,
     VectorAgentCapabilitiesResponse,
     VectorAgentChatRequest,
     VectorAgentChatResponse,
     VectorAgentContinueRequest,
+    VectorAgentInvocationsResponse,
     VectorAgentMemoryInput,
     VectorAgentMemoryItem,
     VectorAgentPermissionsResponse,
@@ -58,6 +60,12 @@ async def agent_permissions(user: User, runtime: Runtime) -> VectorAgentPermissi
     """Return Agno-native 4-tier permission modes, approval/pause types, tool risks, and guardrails."""
     _ = user
     return runtime.agent.permissions_schema()
+
+
+@router.get("/invocations", response_model=VectorAgentInvocationsResponse)
+async def agent_invocations(user: User, runtime: Runtime) -> VectorAgentInvocationsResponse:
+    """Return owner-scoped '@' mentions (subagent/database/knowledge_base) and '/' commands (skill/mcp)."""
+    return await runtime.agent.list_invocations(user)
 
 
 @router.post("/chat", response_model=VectorAgentChatResponse)
@@ -192,6 +200,27 @@ async def get_agent_session(
 ) -> VectorAgentSessionDetail:
     """Inspect messages and metadata for one owned Vector Agent session."""
     return await runtime.agent.get_session(user, session_id)
+
+
+@router.post(
+    "/sessions/{session_id}/branch", response_model=VectorAgentSessionDetail, status_code=201
+)
+async def branch_agent_session(
+    session_id: str,
+    body: VectorAgentBranchRequest,
+    user: User,
+    runtime: Runtime,
+) -> VectorAgentSessionDetail:
+    """Fork an owned conversation from a specific run_id or run_index into a new branch session."""
+    return await runtime.agent.branch_session(user, session_id, body)
+
+
+@router.get("/sessions/{session_id}/branches", response_model=list[VectorAgentSessionSummary])
+async def list_agent_session_branches(
+    session_id: str, user: User, runtime: Runtime
+) -> list[VectorAgentSessionSummary]:
+    """List all child conversation branches forked from an owned parent session."""
+    return await runtime.agent.list_branches(user, session_id)
 
 
 @router.delete("/sessions/{session_id}")
