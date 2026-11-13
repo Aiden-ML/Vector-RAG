@@ -106,7 +106,7 @@ class VectorAgentContinueRequest(Input):
     session_id: str = Field(
         min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
     )
-    permission_mode: VectorPermissionMode = "auto"
+    permission_mode: VectorPermissionMode | None = None
     decisions: list[VectorApprovalDecision] = Field(min_length=1, max_length=20)
     strict_citations: bool = True
     enable_memory: bool = True

@@ -148,20 +148,16 @@ async def sync_agent_task_result(
     async with platform.sessions.begin() as session:
         jobs = (
             await session.scalars(
-                select(ProcessingJob)
-                .where(
+                select(ProcessingJob).where(
                     ProcessingJob.user_id == user_id,
                     ProcessingJob.kind == "agent_task",
+                    ProcessingJob.payload["result"]["run_id"].astext == run_id,
                 )
-                .order_by(ProcessingJob.created_at.desc())
-                .limit(50)
             )
         ).all()
         for job in jobs:
             payload = job.payload or {}
-            existing_res = payload.get("result")
-            if isinstance(existing_res, dict) and existing_res.get("run_id") == run_id:
-                job.payload = {**payload, "result": result_payload}
+            job.payload = {**payload, "result": result_payload}
 
 
 async def list_agent_tasks(
@@ -217,11 +213,12 @@ async def get_agent_task(platform: Platform, user_id: str, task_id: UUID) -> Vec
 
 
 async def cancel_agent_task(platform: Platform, user_id: str, task_id: UUID) -> dict:
-    """Cancel a pending or running background Agent task owned by the caller."""
+    """Cancel a pending, running, or awaiting_approval background Agent task owned by the caller."""
     async with platform.sessions.begin() as session:
         job = await session.get(ProcessingJob, (task_id, user_id))
         if job is None or job.kind != "agent_task":
             raise not_found()
+        effective = _effective_task_status(job)
         if job.status in {"pending", "running"}:
             await cancel_jobs(
                 session,
@@ -230,4 +227,13 @@ async def cancel_agent_task(platform: Platform, user_id: str, task_id: UUID) -> 
                 ProcessingJob.kind == "agent_task",
             )
             return {"task_id": str(task_id), "status": "cancelled"}
-        return {"task_id": str(task_id), "status": job.status}
+        if effective == "awaiting_approval":
+            payload = dict(job.payload or {})
+            result = dict(payload.get("result") or {})
+            result["status"] = "cancelled"
+            result["pending_approvals"] = []
+            payload["result"] = result
+            job.status = "cancelled"
+            job.payload = payload
+            return {"task_id": str(task_id), "status": "cancelled"}
+        return {"task_id": str(task_id), "status": effective}

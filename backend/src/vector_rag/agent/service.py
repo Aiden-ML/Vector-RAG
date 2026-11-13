@@ -710,8 +710,15 @@ class VectorAgentService:
         invocations: VectorResolvedInvocations | None,
         effective_filters: VectorSearchFilters | None,
         ledger: VectorTurnLedger,
+        phase: str = "standard",
+        execute_plan: bool = False,
+        cleaned_message: str = "",
+        plan_steps: list[VectorPlanStep] | None = None,
+        top_k: int = 5,
+        use_rerank: bool = False,
+        rewrite_query: bool = False,
     ) -> None:
-        """Persist paused run scope & accumulated ledger into session_data for /continue."""
+        """Persist paused run scope, workflow phase, retrieval params & ledger for /continue."""
         if not run_id:
             return
         session = await self.db.get_session(
@@ -726,7 +733,14 @@ class VectorAgentService:
         run_contexts = dict(sdata.get("run_contexts") or {})
         run_contexts[run_id] = {
             "mode": mode,
+            "phase": phase,
             "permission_mode": permission_mode,
+            "execute_plan": execute_plan,
+            "cleaned_message": cleaned_message,
+            "plan": [p.model_dump(mode="json") for p in (plan_steps or [])],
+            "top_k": top_k,
+            "use_rerank": use_rerank,
+            "rewrite_query": rewrite_query,
             "invocations": invocations.model_dump(mode="json") if invocations else None,
             "filters": effective_filters.model_dump(mode="json") if effective_filters else None,
             "artifacts_written": list(ledger.artifacts_written),
@@ -1083,7 +1097,14 @@ class VectorAgentService:
                         session_id=session_id,
                         run_id=run_id,
                         mode="plan",
+                        phase="plan_planning",
                         permission_mode=request.permission_mode,
+                        execute_plan=request.execute_plan,
+                        cleaned_message=cleaned_message,
+                        plan_steps=plan_steps,
+                        top_k=request.top_k,
+                        use_rerank=request.use_rerank,
+                        rewrite_query=request.rewrite_query,
                         invocations=resolved_invocations,
                         effective_filters=effective_filters,
                         ledger=ledger,
@@ -1205,7 +1226,14 @@ class VectorAgentService:
                         session_id=session_id,
                         run_id=exec_run_id,
                         mode="plan",
+                        phase="plan_execution",
                         permission_mode=request.permission_mode,
+                        execute_plan=True,
+                        cleaned_message=cleaned_message,
+                        plan_steps=plan_steps,
+                        top_k=request.top_k,
+                        use_rerank=request.use_rerank,
+                        rewrite_query=request.rewrite_query,
                         invocations=resolved_invocations,
                         effective_filters=effective_filters,
                         ledger=ledger,
@@ -1360,7 +1388,13 @@ class VectorAgentService:
                             session_id=session_id,
                             run_id=run_id,
                             mode="goal",
+                            phase="goal",
                             permission_mode=request.permission_mode,
+                            cleaned_message=cleaned_message,
+                            plan_steps=plan_steps,
+                            top_k=request.top_k,
+                            use_rerank=request.use_rerank,
+                            rewrite_query=request.rewrite_query,
                             invocations=resolved_invocations,
                             effective_filters=effective_filters,
                             ledger=ledger,
@@ -1490,7 +1524,12 @@ class VectorAgentService:
                     session_id=session_id,
                     run_id=paused_run_id,
                     mode=request.mode,
+                    phase="standard",
                     permission_mode=request.permission_mode,
+                    cleaned_message=cleaned_message,
+                    top_k=request.top_k,
+                    use_rerank=request.use_rerank,
+                    rewrite_query=request.rewrite_query,
                     invocations=resolved_invocations,
                     effective_filters=effective_filters,
                     ledger=ledger,
@@ -1592,13 +1631,17 @@ class VectorAgentService:
         started = perf_counter()
         session_id = request.session_id or uuid4().hex
         turn_budget = self._new_turn_budget()
-        (
-            cleaned_message,
-            resolved_invocations,
-            invocation_instructions,
-            effective_filters,
-            allowed_db_ids,
-        ) = self._resolve_turn_invocations(request)
+        try:
+            (
+                cleaned_message,
+                resolved_invocations,
+                invocation_instructions,
+                effective_filters,
+                allowed_db_ids,
+            ) = self._resolve_turn_invocations(request)
+        except VectorError as exc:
+            yield _sse("error", {"code": exc.code, "message": str(exc)})
+            return
         async with locked_session(self._platform.engine, "agent_session", user_id, session_id):
             async with open_mcp_toolkits(
                 self._platform.settings,
@@ -1771,7 +1814,12 @@ class VectorAgentService:
                         session_id=session_id,
                         run_id=paused_run_id,
                         mode=request.mode,
+                        phase="standard",
                         permission_mode=request.permission_mode,
+                        cleaned_message=cleaned_message,
+                        top_k=request.top_k,
+                        use_rerank=request.use_rerank,
+                        rewrite_query=request.rewrite_query,
                         invocations=resolved_invocations,
                         effective_filters=effective_filters,
                         ledger=ledger,
@@ -1906,6 +1954,20 @@ class VectorAgentService:
                 else None
             )
             saved_mode = saved_ctx.get("mode") or "auto"
+            saved_phase = saved_ctx.get("phase") or ("goal" if saved_mode == "goal" else "standard")
+            saved_execute_plan = bool(saved_ctx.get("execute_plan", False))
+            saved_cleaned_message = str(saved_ctx.get("cleaned_message") or "")
+            saved_plan_steps = [
+                VectorPlanStep.model_validate(p)
+                for p in (saved_ctx.get("plan") or [])
+                if isinstance(p, dict)
+            ]
+            saved_top_k = int(saved_ctx.get("top_k") or 5)
+            saved_use_rerank = bool(saved_ctx.get("use_rerank") or False)
+            saved_rewrite = bool(saved_ctx.get("rewrite_query") or False)
+            effective_permission_mode: VectorPermissionMode = (
+                request.permission_mode or saved_ctx.get("permission_mode") or "auto"
+            )
 
             extra_instructions: list[str] = []
             if resolved_invocations and resolved_invocations.selected_skills:
@@ -1968,11 +2030,18 @@ class VectorAgentService:
                     self._platform,
                     user_id,
                     ledger,
+                    default_top_k=saved_top_k,
+                    default_use_rerank=saved_use_rerank,
+                    default_rewrite=saved_rewrite,
                     default_filters=effective_filters,
-                    read_only=False,
+                    read_only=(saved_phase == "plan_planning"),
                     enable_subagents=(
-                        request.enable_subagents
-                        or bool(resolved_invocations and resolved_invocations.target_subagent)
+                        False
+                        if saved_phase == "plan_planning"
+                        else (
+                            request.enable_subagents
+                            or bool(resolved_invocations and resolved_invocations.target_subagent)
+                        )
                     ),
                     turn_budget=turn_budget,
                     allowed_db_connection_ids=allowed_db_ids,
@@ -1985,7 +2054,7 @@ class VectorAgentService:
                     async_memory=request.async_memory,
                     extra_instructions=extra_instructions or None,
                     turn_budget=turn_budget,
-                    permission_mode=request.permission_mode,
+                    permission_mode=effective_permission_mode,
                     enable_guardrails=False,
                 )
                 try:
@@ -2022,7 +2091,14 @@ class VectorAgentService:
                         session_id=request.session_id,
                         run_id=out_run_id,
                         mode=saved_mode,
-                        permission_mode=request.permission_mode,
+                        phase=saved_phase,
+                        permission_mode=effective_permission_mode,
+                        execute_plan=saved_execute_plan,
+                        cleaned_message=saved_cleaned_message,
+                        plan_steps=saved_plan_steps,
+                        top_k=saved_top_k,
+                        use_rerank=saved_use_rerank,
+                        rewrite_query=saved_rewrite,
                         invocations=resolved_invocations,
                         effective_filters=effective_filters,
                         ledger=ledger,
@@ -2033,12 +2109,13 @@ class VectorAgentService:
                         session_id=request.session_id,
                         run_id=out_run_id,
                         mode=saved_mode,
-                        permission_mode=request.permission_mode,
+                        permission_mode=effective_permission_mode,
                         invocations=resolved_invocations,
                         answer=f"Awaiting user approval before executing: {names}.",
                         evidences=ledger.evidences,
                         sql_receipts=ledger.sql_receipts,
                         steps=ledger.steps,
+                        plan=saved_plan_steps,
                         pending_approvals=pending,
                         artifacts_written=ledger.artifacts_written,
                         usage=_extract_usage(getattr(output, "metrics", None)),
@@ -2049,18 +2126,214 @@ class VectorAgentService:
                     )
                     return paused_res
 
-                answer_text = (
+                raw_text = (
                     output.content if isinstance(output.content, str) else str(output.content or "")
                 )
-                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-                    answer_text, ledger, strict_citations=request.strict_citations
-                )
+                usage = _extract_usage(getattr(output, "metrics", None))
+
+                # Q5-01: Resumed Plan Phase 1 completed -> persist plan artifact & optionally execute Phase 2
+                if saved_phase == "plan_planning":
+                    plan_text = raw_text
+                    plan_steps = _parse_plan_steps(plan_text)
+                    plan_path = f"plans/plan-{request.session_id[:16]}.md"
+                    write_workspace_artifact(
+                        self._platform,
+                        user_id,
+                        path=plan_path,
+                        content=f"# Vector Execution Plan ({request.session_id})\n\n"
+                        f"**Request**: {saved_cleaned_message}\n\n"
+                        f"{plan_text.strip()}\n",
+                    )
+                    ledger.record_artifact(plan_path)
+                    if not saved_execute_plan:
+                        _, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                            plan_text, ledger, strict_citations=False
+                        )
+                        res = VectorAgentChatResponse(
+                            status="planned",
+                            session_id=request.session_id,
+                            run_id=out_run_id,
+                            mode="plan",
+                            permission_mode=effective_permission_mode,
+                            invocations=resolved_invocations,
+                            answer=plan_text,
+                            citations=citations,
+                            invalid_citations=invalid,
+                            sql_citations=sql_cites,
+                            evidences=ledger.evidences,
+                            sql_receipts=ledger.sql_receipts,
+                            steps=ledger.steps,
+                            plan=plan_steps,
+                            iterations=1,
+                            artifacts_written=ledger.artifacts_written,
+                            usage=usage,
+                            warnings=warnings,
+                        )
+                        await sync_agent_task_result(
+                            self._platform, user_id, run_id, res.model_dump(mode="json")
+                        )
+                        return res
+
+                    # Proceed directly to Phase 2 (execute approved plan) under effective_permission_mode
+                    exec_tools = build_vector_tools(
+                        self._platform,
+                        user_id,
+                        ledger,
+                        default_top_k=saved_top_k,
+                        default_use_rerank=saved_use_rerank,
+                        default_rewrite=saved_rewrite,
+                        default_filters=effective_filters,
+                        read_only=False,
+                        enable_subagents=(
+                            request.enable_subagents
+                            or bool(resolved_invocations and resolved_invocations.target_subagent)
+                        ),
+                        turn_budget=turn_budget,
+                        allowed_db_connection_ids=allowed_db_ids,
+                    )
+                    executor = self._build_agent(
+                        user_id,
+                        request.session_id,
+                        [*exec_tools, *mcp_toolkits],
+                        enable_memory=request.enable_memory,
+                        async_memory=request.async_memory,
+                        tool_call_limit=10,
+                        extra_instructions=extra_instructions or None,
+                        turn_budget=turn_budget,
+                        permission_mode=effective_permission_mode,
+                        enable_guardrails=False,
+                    )
+                    exec_prompt = (
+                        f"Execute this approved plan completely for the user's request.\n\n"
+                        f"Original request: {saved_cleaned_message}\n\n"
+                        f"Approved plan:\n{plan_text}\n\n"
+                        "Cite every retrieved fact with [ref:E#] and SQL metric with [sql:Q#]."
+                    )
+                    try:
+                        async with asyncio.timeout(turn_budget.remaining_seconds()):
+                            exec_out = await executor.arun(
+                                exec_prompt,
+                                user_id=user_id,
+                                session_id=request.session_id,
+                                stream=False,
+                            )
+                        turn_budget.raise_if_exceeded()
+                    except VectorError:
+                        raise
+                    except TimeoutError:
+                        raise _TurnBudgetExceeded(
+                            "agent_turn_timeout",
+                            "Vector Agent turn exceeded maximum execution time",
+                            504,
+                        ) from None
+                    except Exception:
+                        turn_budget.raise_if_exceeded()
+                        raise VectorError(
+                            "agent_execution_failed",
+                            "Vector Agent could not execute the approved plan",
+                            503,
+                        ) from None
+
+                    usage = _merge_usage(usage, _extract_usage(getattr(exec_out, "metrics", None)))
+                    exec_run_id = getattr(exec_out, "run_id", out_run_id)
+                    if getattr(exec_out, "is_paused", False):
+                        exec_pending = self._extract_pending_approvals(exec_out)
+                        await self._save_run_context(
+                            user_id=user_id,
+                            session_id=request.session_id,
+                            run_id=exec_run_id,
+                            mode="plan",
+                            phase="plan_execution",
+                            permission_mode=effective_permission_mode,
+                            execute_plan=True,
+                            cleaned_message=saved_cleaned_message,
+                            plan_steps=plan_steps,
+                            top_k=saved_top_k,
+                            use_rerank=saved_use_rerank,
+                            rewrite_query=saved_rewrite,
+                            invocations=resolved_invocations,
+                            effective_filters=effective_filters,
+                            ledger=ledger,
+                        )
+                        names = ", ".join(p.tool_name for p in exec_pending) or "requested tool"
+                        paused_exec = VectorAgentChatResponse(
+                            status="awaiting_approval",
+                            session_id=request.session_id,
+                            run_id=exec_run_id,
+                            mode="plan",
+                            permission_mode=effective_permission_mode,
+                            invocations=resolved_invocations,
+                            answer=f"Awaiting user approval before executing: {names}.",
+                            evidences=ledger.evidences,
+                            sql_receipts=ledger.sql_receipts,
+                            steps=ledger.steps,
+                            plan=plan_steps,
+                            pending_approvals=exec_pending,
+                            iterations=2,
+                            artifacts_written=ledger.artifacts_written,
+                            usage=usage,
+                            warnings=[*ledger.warnings, "awaiting_approval"],
+                        )
+                        await sync_agent_task_result(
+                            self._platform, user_id, run_id, paused_exec.model_dump(mode="json")
+                        )
+                        return paused_exec
+
+                    raw_text = (
+                        exec_out.content
+                        if isinstance(exec_out.content, str)
+                        else str(exec_out.content or "")
+                    )
+                    out_run_id = exec_run_id
+                    saved_plan_steps = plan_steps
+                    saved_phase = "plan_execution"
+
+                # Q5-08: Goal mode completion cleanup & plan status update
+                if saved_mode == "goal":
+                    marked_done = GOAL_COMPLETE_MARKER in raw_text
+                    answer_text = raw_text.replace(GOAL_COMPLETE_MARKER, "").strip()
+                    status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                        answer_text, ledger, strict_citations=request.strict_citations
+                    )
+                    if not saved_plan_steps:
+                        saved_plan_steps = [
+                            VectorPlanStep(
+                                step_id="G1",
+                                title="Gather grounded facts via RAG, SQL, workspace, web, or subagents",
+                                tool_hint="auto",
+                                status="done",
+                            ),
+                            VectorPlanStep(
+                                step_id="G2",
+                                title="Verify all [ref:E#] / [sql:Q#] citations and produce complete deliverable",
+                                tool_hint="auto",
+                                status="done"
+                                if (marked_done and status == "succeeded" and not invalid)
+                                else "in_progress",
+                            ),
+                        ]
+                    elif marked_done and status == "succeeded" and not invalid:
+                        for step in saved_plan_steps:
+                            step.status = "done"
+                    else:
+                        saved_plan_steps[0].status = "done"
+                        if len(saved_plan_steps) > 1:
+                            saved_plan_steps[1].status = "in_progress"
+                else:
+                    answer_text = raw_text
+                    status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                        answer_text, ledger, strict_citations=request.strict_citations
+                    )
+                    if saved_phase == "plan_execution":
+                        for step in saved_plan_steps:
+                            step.status = "done"
+
                 res = VectorAgentChatResponse(
                     status=status,
                     session_id=request.session_id,
                     run_id=out_run_id,
                     mode=saved_mode,
-                    permission_mode=request.permission_mode,
+                    permission_mode=effective_permission_mode,
                     invocations=resolved_invocations,
                     answer=answer_text,
                     citations=citations,
@@ -2069,8 +2342,9 @@ class VectorAgentService:
                     evidences=ledger.evidences,
                     sql_receipts=ledger.sql_receipts,
                     steps=ledger.steps,
+                    plan=saved_plan_steps,
                     artifacts_written=ledger.artifacts_written,
-                    usage=_extract_usage(getattr(output, "metrics", None)),
+                    usage=usage,
                     warnings=warnings,
                 )
                 await sync_agent_task_result(
@@ -2298,16 +2572,17 @@ class VectorAgentService:
         return branches
 
     async def delete_session(self, user_id: str, session_id: str) -> dict:
-        existing = await self.db.get_session(
-            session_id=session_id,
-            session_type=SessionType.AGENT,
-            user_id=user_id,
-            deserialize=True,
-        )
-        if existing is None:
-            raise not_found()
-        await self.db.delete_session(session_id=session_id, user_id=user_id)
-        return {"session_id": session_id, "status": "deleted"}
+        async with locked_session(self._platform.engine, "agent_session", user_id, session_id):
+            existing = await self.db.get_session(
+                session_id=session_id,
+                session_type=SessionType.AGENT,
+                user_id=user_id,
+                deserialize=True,
+            )
+            if existing is None or getattr(existing, "user_id", None) != user_id:
+                raise not_found()
+            await self.db.delete_session(session_id=session_id, user_id=user_id)
+            return {"session_id": session_id, "status": "deleted"}
 
     async def list_memories(self, user_id: str, *, limit: int = 50) -> list[VectorAgentMemoryItem]:
         memories = await self.db.get_user_memories(user_id=user_id, limit=limit, deserialize=True)
