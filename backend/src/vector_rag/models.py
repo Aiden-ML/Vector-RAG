@@ -44,6 +44,7 @@ class Source(Owned, Created, Base):
     __table_args__ = (CheckConstraint("kind IN ('file','code','database')"),)
     name: Mapped[str] = mapped_column(String(200))
     kind: Mapped[str] = mapped_column(String(16))
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     is_deleted: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 
@@ -60,6 +61,7 @@ class DBConnection(Owned, Created, Base):
     dialect: Mapped[str] = mapped_column(String(16))
     encrypted_dsn: Mapped[bytes] = mapped_column(LargeBinary)
     tables: Mapped[list] = mapped_column(JSONB)
+    governance: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     schema_cache: Mapped[list | None] = mapped_column(JSONB)
     checked_at: Mapped[datetime | None]
     health: Mapped[str] = mapped_column(String(16), default="unchecked")
@@ -299,3 +301,64 @@ class VectorEvalRun(Owned, Created, Base):
     samples: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     error_code: Mapped[str | None] = mapped_column(String(64))
     finished_at: Mapped[datetime | None]
+
+
+class UserModel(Owned, Created, Base):
+    """Owner-scoped custom LLM provider/model configuration with Fernet-encrypted API key."""
+
+    __tablename__ = "user_models"
+    __table_args__ = (
+        CheckConstraint(
+            "protocol IN ('openai','anthropic','google','ollama')", name="ck_user_models_protocol"
+        ),
+        Index("ix_user_models_owner", "user_id", "created_at"),
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    provider_id: Mapped[str] = mapped_column(String(64))
+    protocol: Mapped[str] = mapped_column(String(32), default="openai")
+    model_id: Mapped[str] = mapped_column(String(200))
+    base_url: Mapped[str] = mapped_column(String(500))
+    encrypted_api_key: Mapped[bytes] = mapped_column(LargeBinary, default=b"")
+    api_key_hint: Mapped[str | None] = mapped_column(String(32))
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="false")
+    extra: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+
+
+class AssetPermission(Owned, Created, Base):
+    """Owner-scoped peripheral asset authorization matrix (projects/subagents/roles)."""
+
+    __tablename__ = "asset_permissions"
+    __table_args__ = (
+        CheckConstraint(
+            "asset_type IN ('source','db_connection','db_table')",
+            name="ck_asset_permissions_type",
+        ),
+        UniqueConstraint("user_id", "asset_type", "asset_id", name="uq_asset_permissions_owner_asset"),
+        Index("ix_asset_permissions_owner", "user_id", "asset_type"),
+    )
+    asset_type: Mapped[str] = mapped_column(String(32))
+    asset_id: Mapped[str] = mapped_column(String(260))
+    enabled: Mapped[bool] = mapped_column(default=True, server_default="true")
+    allowed_projects: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    allowed_subagents: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    allowed_roles: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserAccount(Created, Base):
+    """Lightweight user credentials for issuing standard Vector HS256 JWTs."""
+
+    __tablename__ = "user_accounts"
+    __table_args__ = (UniqueConstraint("email", name="uq_user_accounts_email"),)
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255))
+    display_name: Mapped[str] = mapped_column(String(200))
+    password_hash: Mapped[str] = mapped_column(String(255))
