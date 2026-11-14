@@ -1,7 +1,7 @@
 """Owner-scoped source, document, lineage and processing-job endpoints."""
 
 import asyncio
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, Query, UploadFile
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/v1/data")
 SourceKind = Literal["file", "code", "database"]
 VersionStatus = Literal["pending", "processing", "evaluating", "published", "failed", "deleted"]
 Paging = Annotated[Page, Depends()]
-SOURCE_FIELDS = "id name kind created_at"
+SOURCE_FIELDS = "id name kind config created_at"
 DOCUMENT_FIELDS = "id source_id file_path latest_version active_version deleted_at created_at"
 VERSION_FIELDS = (
     "version status raw_sha256 chunk_count skipped_chunks embedding_ms created_at published_at"
@@ -37,13 +37,23 @@ VERSION_FIELDS = (
 JOB_FIELDS = "id kind doc_id version connection_id source_id table_name status attempts error_code created_at finished_at"
 
 
+class SourceConfig(Input):
+    description: str | None = Field(default=None, max_length=1000)
+    domain: str | None = Field(default=None, max_length=100)
+    chunk_size: int | None = Field(default=None, ge=256, le=4096)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=512)
+    min_chunk_size: int | None = Field(default=None, ge=64, le=2048)
+
+
 class SourceInput(Input):
     name: str = Field(min_length=1, max_length=200)
     kind: SourceKind
+    config: SourceConfig | None = None
 
 
-class Rename(Input):
-    name: str = Field(min_length=1, max_length=200)
+class SourceUpdate(Input):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    config: SourceConfig | None = None
 
 
 def _queued(document: Document, version: DocVersion, job: ProcessingJob | None) -> dict:
@@ -59,7 +69,10 @@ def _queued(document: Document, version: DocVersion, job: ProcessingJob | None) 
 @router.post("/sources", status_code=201)
 async def create_source(body: SourceInput, user: User, runtime: Runtime):
     async with runtime.sessions.begin() as session:
-        source = Source(user_id=user, name=body.name, kind=body.kind)
+        config_data = (
+            body.config.model_dump(exclude_none=True) if body.config is not None else {}
+        )
+        source = Source(user_id=user, name=body.name, kind=body.kind, config=config_data)
         session.add(source)
         await session.flush()
         return fields(source, SOURCE_FIELDS)
@@ -84,10 +97,17 @@ async def read_source(source_id: UUID, user: User, runtime: Runtime):
 
 
 @router.patch("/sources/{source_id}")
-async def rename_source(source_id: UUID, body: Rename, user: User, runtime: Runtime):
+async def rename_source(source_id: UUID, body: SourceUpdate, user: User, runtime: Runtime):
+    if body.name is None and body.config is None:
+        raise VectorError("invalid_request", "Provide name or config to update", 422)
     async with runtime.sessions.begin() as session:
         source = await get_source(session, user, source_id, write=True)
-        source.name = body.name
+        if body.name is not None:
+            source.name = body.name
+        if body.config is not None:
+            merged: dict[str, Any] = dict(source.config or {})
+            merged.update(body.config.model_dump(exclude_none=True))
+            source.config = merged
         return fields(source, SOURCE_FIELDS)
 
 

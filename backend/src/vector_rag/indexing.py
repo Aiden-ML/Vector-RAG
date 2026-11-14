@@ -48,13 +48,40 @@ async def index_document(platform: Platform, lease: Lease) -> None:
         )
         source = await get_source(session, lease.user_id, source_id)
         source_type = source.kind
+        source_config = dict(source.config or {})
         if source_type == "file" and "." + path.rsplit(".", 1)[-1].lower() in CODE_LANGUAGES:
             source_type = "code"
+
+    raw_chunk_size = source_config.get("chunk_size")
+    chunk_size = (
+        max(256, min(4096, int(raw_chunk_size)))
+        if isinstance(raw_chunk_size, (int, float))
+        else 1400
+    )
+    raw_overlap = source_config.get("chunk_overlap")
+    chunk_overlap = (
+        max(0, min(min(512, chunk_size // 2), int(raw_overlap)))
+        if isinstance(raw_overlap, (int, float))
+        else min(100, chunk_size // 2)
+    )
+    raw_min = source_config.get("min_chunk_size")
+    min_chunk_size = (
+        max(64, min(chunk_size // 2, int(raw_min)))
+        if isinstance(raw_min, (int, float))
+        else min(240, chunk_size // 2)
+    )
 
     try:
         raw = await asyncio.to_thread(platform.objects.read, lease.user_id, digest)
         parsed = await asyncio.to_thread(
-            parse_original, raw, path, settings.max_text_chars, settings.max_pdf_pages
+            parse_original,
+            raw,
+            path,
+            settings.max_text_chars,
+            settings.max_pdf_pages,
+            chunk_size=chunk_size,
+            min_chunk_size=min_chunk_size,
+            chunk_overlap=chunk_overlap,
         )
     except QualityError as error:
         async with platform.sessions.begin() as session:
