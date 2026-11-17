@@ -44,8 +44,7 @@ router = APIRouter(prefix="/v1/agent", tags=["Vector Agent"])
 @router.get("/capabilities", response_model=VectorAgentCapabilitiesResponse)
 async def agent_capabilities(user: User, runtime: Runtime) -> VectorAgentCapabilitiesResponse:
     """Return active Vector Agent capabilities, tools, subagents, skills, and MCP servers."""
-    _ = user
-    return runtime.agent.capabilities()
+    return await runtime.agent.capabilities_for_user(user)
 
 
 @router.get("/skills", response_model=list[VectorAgentSkillItem])
@@ -90,7 +89,7 @@ async def agent_continue_run(
 @router.post("/chat/stream")
 async def agent_chat_stream(body: VectorAgentChatRequest, user: User, runtime: Runtime):
     """Stream Vector Agent tool steps, plan steps, answer deltas, and verified citations over SSE."""
-    if not runtime.agent.llm_enabled:
+    if not runtime.agent.llm_enabled and await runtime.agent.resolve_user_model(user) is None:
         raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
     # Pre-validate explicit /skill and /mcp invocations before committing HTTP 200 SSE headers
     runtime.agent._resolve_turn_invocations(body)

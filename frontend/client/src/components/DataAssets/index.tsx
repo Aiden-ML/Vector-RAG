@@ -117,6 +117,7 @@ export default function DataAssetsPage() {
 
   // Permissions state (D5)
   const [permissions, setPermissions] = useState<VectorAssetPermission[]>([]);
+  const [permErrors, setPermErrors] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -402,6 +403,12 @@ export default function DataAssetsPage() {
     assetId: string,
     current?: VectorAssetPermission,
   ) => {
+    const key = `${assetType}:${assetId}`;
+    setPermErrors((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     try {
       const updated = await vectorApi.upsertAssetPermission(assetType, assetId, {
         enabled: current ? !current.enabled : false,
@@ -415,7 +422,9 @@ export default function DataAssetsPage() {
       ]);
       setNotice(`已更新资产权限 (${assetType})`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '更新权限失败');
+      const msg = e instanceof Error ? e.message : '更新权限失败';
+      setPermErrors((prev) => ({ ...prev, [key]: msg }));
+      setError(msg);
     }
   };
 

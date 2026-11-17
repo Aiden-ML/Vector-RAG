@@ -5,6 +5,7 @@ import copy
 import json
 import re
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from time import perf_counter, time
 from uuid import UUID, uuid4
@@ -25,7 +26,7 @@ from sqlalchemy import select, text
 
 from ..core.db import locked_session
 from ..core.errors import VectorError, not_found
-from ..models import DBConnection, Source
+from ..models import AssetPermission, DBConnection, Source, UserModel
 from ..platform import Platform
 from ..rag.citations import VectorCitationVerifier
 from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorTokenUsage
@@ -78,6 +79,9 @@ AGENT_ID = "vector-assistant"
 SQL_CITATION_PATTERN = re.compile(r"\[sql:\s*(Q\d+)\]", re.IGNORECASE)
 PLAN_LINE_PATTERN = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
 GOAL_COMPLETE_MARKER = "[GOAL_COMPLETE]"
+_active_user_model: ContextVar[tuple[str, str, str] | None] = ContextVar(
+    "_active_user_model", default=None
+)
 
 
 class _TurnBudgetExceeded(VectorError):
@@ -337,24 +341,56 @@ class VectorAgentService:
             deadline=perf_counter() + settings.agent_turn_timeout_seconds,
         )
 
+    async def resolve_user_model(self, user_id: str) -> tuple[str, str, str] | None:
+        """Resolve an owner's active default UserModel (model_id, base_url, api_key) if set."""
+        async with self._platform.sessions() as session:
+            row = await session.scalar(
+                select(UserModel)
+                .where(UserModel.user_id == user_id, UserModel.is_default.is_(True))
+                .order_by(UserModel.created_at.desc(), UserModel.id)
+                .limit(1)
+            )
+            if row is None:
+                return None
+            raw_key = (
+                self._platform.cipher.decrypt(row.encrypted_api_key).get_secret_value().strip()
+                if row.encrypted_api_key
+                else "ollama"
+            )
+            return (row.model_id, row.base_url.rstrip("/"), raw_key or "ollama")
+
+    async def capabilities_for_user(self, user_id: str) -> VectorAgentCapabilitiesResponse:
+        caps = self.capabilities()
+        override = await self.resolve_user_model(user_id)
+        if override is not None:
+            model_id, _, _ = override
+            return caps.model_copy(update={"llm_enabled": True, "llm_model": model_id})
+        return caps
+
     def _build_model(self, *, turn_budget: _TurnBudget | None = None) -> OpenAILike:
         settings = self._platform.settings
-        if not settings.llm_base_url or not settings.llm_api_key:
-            raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
-        api_key = settings.llm_api_key.get_secret_value()
+        override = _active_user_model.get()
+        if override is not None:
+            model_id, base_url, api_key = override
+        else:
+            if not settings.llm_base_url or not settings.llm_api_key:
+                raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+            model_id = settings.llm_model
+            base_url = settings.llm_base_url.rstrip("/")
+            api_key = settings.llm_api_key.get_secret_value()
         async_client = AsyncOpenAI(
             api_key=api_key,
-            base_url=settings.llm_base_url.rstrip("/"),
+            base_url=base_url,
             http_client=self._platform.http,
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )
         model = _VectorOpenAILike(
-            id=settings.llm_model,
+            id=model_id,
             name="VectorLLM",
             provider="VectorOpenAILike",
             api_key=api_key,
-            base_url=settings.llm_base_url.rstrip("/"),
+            base_url=base_url,
             max_tokens=settings.llm_max_tokens,
             timeout=settings.llm_timeout_seconds,
             http_client=self._platform.http,
@@ -469,6 +505,19 @@ class VectorAgentService:
                     .limit(100)
                 )
             ).all()
+            disabled_perms = (
+                await session.scalars(
+                    select(AssetPermission).where(
+                        AssetPermission.user_id == user_id,
+                        AssetPermission.enabled.is_(False),
+                    )
+                )
+            ).all()
+
+        disabled_sources = {p.asset_id for p in disabled_perms if p.asset_type == "source"}
+        disabled_dbs = {p.asset_id for p in disabled_perms if p.asset_type == "db_connection"}
+        db_rows = [c for c in db_rows if str(c.id) not in disabled_dbs]
+        source_rows = [s for s in source_rows if str(s.id) not in disabled_sources]
 
         subagent_items = [
             VectorMentionItem(
@@ -986,6 +1035,8 @@ class VectorAgentService:
     async def chat(self, user_id: str, request: VectorAgentChatRequest) -> VectorAgentChatResponse:
         """Execute one synchronous Vector Agent turn (auto / rag_first / sql_first / plan / goal)."""
         started = perf_counter()
+        model_override = await self.resolve_user_model(user_id)
+        model_token = _active_user_model.set(model_override)
         try:
             response = await self._run_chat(user_id, request)
         except VectorError as exc:
@@ -1000,6 +1051,8 @@ class VectorAgentService:
                 warnings=[exc.code],
             )
             raise
+        finally:
+            _active_user_model.reset(model_token)
         await self._record_agent_trace(
             user_id=user_id,
             kind="agent_chat",
@@ -1012,7 +1065,7 @@ class VectorAgentService:
     async def _run_chat(
         self, user_id: str, request: VectorAgentChatRequest
     ) -> VectorAgentChatResponse:
-        if not self.llm_enabled:
+        if not self.llm_enabled and _active_user_model.get() is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
         session_id = request.session_id or uuid4().hex
@@ -1587,8 +1640,19 @@ class VectorAgentService:
         self, user_id: str, request: VectorAgentChatRequest
     ) -> AsyncIterator[str]:
         """Stream Vector Agent tool steps, answer deltas, and final verified citations over SSE."""
-        if not self.llm_enabled:
+        model_override = await self.resolve_user_model(user_id)
+        if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+        model_token = _active_user_model.set(model_override)
+        try:
+            async for chunk in self._stream_chat_inner(user_id, request):
+                yield chunk
+        finally:
+            _active_user_model.reset(model_token)
+
+    async def _stream_chat_inner(
+        self, user_id: str, request: VectorAgentChatRequest
+    ) -> AsyncIterator[str]:
 
         if request.mode in {"plan", "goal"}:
             try:
@@ -1906,8 +1970,18 @@ class VectorAgentService:
         self, user_id: str, run_id: str, request: VectorAgentContinueRequest
     ) -> VectorAgentChatResponse:
         """Resume a paused Agno run after user confirms or rejects pending tool requirements."""
-        if not self.llm_enabled:
+        model_override = await self.resolve_user_model(user_id)
+        if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+        model_token = _active_user_model.set(model_override)
+        try:
+            return await self._continue_run_inner(user_id, run_id, request)
+        finally:
+            _active_user_model.reset(model_token)
+
+    async def _continue_run_inner(
+        self, user_id: str, run_id: str, request: VectorAgentContinueRequest
+    ) -> VectorAgentChatResponse:
 
         started = perf_counter()
         async with locked_session(

@@ -446,6 +446,8 @@ const startServer = async () => {
   app.use(metricsMiddleware);
   app.use(noIndex);
   /** Signed provider deliveries: before every body parser, since the signature covers the raw body. */
+  const { createVectorApiProxy } = require('./middleware/vectorApiProxy');
+  app.use('/v1', createVectorApiProxy());
   app.use('/api/agents/events/in', routes.ingress);
   app.use(excludeRumBodyParser(express.json({ limit: '3mb' })));
   app.use(excludeRumBodyParser(express.urlencoded({ extended: true, limit: '3mb' })));

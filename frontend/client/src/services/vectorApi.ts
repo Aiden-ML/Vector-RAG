@@ -819,6 +819,10 @@ export const vectorApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  probeSavedModel: (modelId: string) =>
+    requestJson<ModelProbeResponse>(`/v1/models/${modelId}/probe`, {
+      method: 'POST',
+    }),
 
   // Dashboard
   getDashboardOverview: () => requestJson<DashboardOverview>('/v1/data/dashboard/overview'),

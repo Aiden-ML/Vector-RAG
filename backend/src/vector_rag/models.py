@@ -61,7 +61,9 @@ class DBConnection(Owned, Created, Base):
     dialect: Mapped[str] = mapped_column(String(16))
     encrypted_dsn: Mapped[bytes] = mapped_column(LargeBinary)
     tables: Mapped[list] = mapped_column(JSONB)
-    governance: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    governance: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
     schema_cache: Mapped[list | None] = mapped_column(JSONB)
     checked_at: Mapped[datetime | None]
     health: Mapped[str] = mapped_column(String(16), default="unchecked")
@@ -333,7 +335,9 @@ class AssetPermission(Owned, Created, Base):
             "asset_type IN ('source','db_connection','db_table')",
             name="ck_asset_permissions_type",
         ),
-        UniqueConstraint("user_id", "asset_type", "asset_id", name="uq_asset_permissions_owner_asset"),
+        UniqueConstraint(
+            "user_id", "asset_type", "asset_id", name="uq_asset_permissions_owner_asset"
+        ),
         Index("ix_asset_permissions_owner", "user_id", "asset_type"),
     )
     asset_type: Mapped[str] = mapped_column(String(32))
@@ -348,9 +352,7 @@ class AssetPermission(Owned, Created, Base):
     allowed_roles: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
-    updated_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(), onupdate=func.now()
-    )
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 class UserAccount(Created, Base):

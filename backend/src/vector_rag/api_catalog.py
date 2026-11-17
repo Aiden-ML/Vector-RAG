@@ -69,9 +69,7 @@ def _queued(document: Document, version: DocVersion, job: ProcessingJob | None) 
 @router.post("/sources", status_code=201)
 async def create_source(body: SourceInput, user: User, runtime: Runtime):
     async with runtime.sessions.begin() as session:
-        config_data = (
-            body.config.model_dump(exclude_none=True) if body.config is not None else {}
-        )
+        config_data = body.config.model_dump(exclude_none=True) if body.config is not None else {}
         source = Source(user_id=user, name=body.name, kind=body.kind, config=config_data)
         session.add(source)
         await session.flush()
