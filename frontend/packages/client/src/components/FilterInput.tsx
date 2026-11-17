@@ -1,0 +1,145 @@
+import * as React from 'react';
+import { Search, X } from 'lucide-react';
+import { cn, disabledFillClasses } from '~/utils';
+import { useLocalize } from '~/hooks';
+import { Button } from './Button';
+
+export interface FilterInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'placeholder'> {
+  /** What the field searches, shown as its placeholder and used as its accessible name. */
+  label: string;
+  /** Unique identifier for the input. */
+  inputId: string;
+  /** Container className for custom styling */
+  containerClassName?: string;
+  /** Surface behind the field, matching the panel it sits on. */
+  surface?: 'primary' | 'presentation' | 'dialog';
+  /** Runs instead of emptying the field through its own `onChange`, for a caller that has
+   *  more to reset than the text, such as a debounced query. */
+  onClear?: () => void;
+}
+
+/**
+ * The one search field: a magnifier, the thing it searches as the placeholder, and, once
+ * something is typed, a clear button. Escape clears it too.
+ *
+ * Clearing goes through the field's own `onChange` by default, so every caller gets it
+ * without wiring: the value is set the way typing would set it, and React reports it.
+ *
+ * @example
+ * <FilterInput
+ *   inputId="bookmarks-filter"
+ *   label={localize('com_ui_bookmarks_filter')}
+ *   value={searchQuery}
+ *   onChange={(e) => setSearchQuery(e.target.value)}
+ * />
+ */
+const SURFACE_CLASSES: Record<NonNullable<FilterInputProps['surface']>, string> = {
+  primary: 'bg-surface-primary-alt',
+  presentation: 'bg-presentation',
+  dialog: 'bg-surface-dialog',
+};
+
+/** Sets an input's value as typing would, so React's `onChange` fires for it. */
+function setNativeValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const FilterInput: React.ForwardRefExoticComponent<
+  FilterInputProps & React.RefAttributes<HTMLInputElement>
+> = React.forwardRef<HTMLInputElement, FilterInputProps>(
+  (
+    {
+      className,
+      label,
+      inputId,
+      containerClassName,
+      surface = 'primary',
+      onClear,
+      onKeyDown,
+      ...props
+    },
+    ref,
+  ) => {
+    const localize = useLocalize();
+    const innerRef = React.useRef<HTMLInputElement | null>(null);
+    const setRefs = (node: HTMLInputElement | null) => {
+      innerRef.current = node;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref != null) {
+        ref.current = node;
+      }
+    };
+    const hasValue = props.value != null && String(props.value) !== '';
+
+    const clear = () => {
+      const input = innerRef.current;
+      if (onClear) {
+        onClear();
+      } else if (input) {
+        setNativeValue(input, '');
+      }
+      input?.focus();
+    };
+
+    return (
+      <div
+        className={cn(
+          'relative flex items-center rounded-lg',
+          SURFACE_CLASSES[surface],
+          'theme-field-fill:bg-field-fill',
+          containerClassName,
+        )}
+      >
+        <Search
+          className="text-text-secondary pointer-events-none absolute inset-s-3 size-4"
+          aria-hidden="true"
+        />
+        <input
+          id={inputId}
+          ref={setRefs}
+          type="text"
+          placeholder={label}
+          aria-label={label}
+          autoComplete="off"
+          spellCheck={false}
+          className={cn(
+            'border-border-control text-text-primary ring-offset-surface-primary placeholder:text-text-secondary flex h-9 w-full rounded-lg border bg-transparent py-2 ps-9 pe-9 text-sm focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50',
+            disabledFillClasses,
+            className,
+          )}
+          onKeyDown={(event) => {
+            onKeyDown?.(event);
+            if (event.key === 'Escape' && hasValue && !event.defaultPrevented) {
+              /* Escape empties the field first; only an empty field lets it go on to close
+                 whatever the field sits in. */
+              event.preventDefault();
+              event.stopPropagation();
+              clear();
+            }
+          }}
+          {...props}
+        />
+        {hasValue && !props.disabled && (
+          <Button
+            type="button"
+            variant="quiet"
+            size="icon-xs"
+            className="absolute inset-e-1.5"
+            aria-label={localize('com_ui_clear_search')}
+            onClick={clear}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+    );
+  },
+);
+
+FilterInput.displayName = 'FilterInput';
+
+export { FilterInput };
