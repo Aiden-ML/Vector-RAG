@@ -607,8 +607,14 @@ export interface AgentSessionDetail extends AgentSessionSummary {
     content: string;
     run_id?: string | null;
     run_index?: number | null;
-    created_at?: string | null;
+    created_at?: string | number | null;
+    status?: string | null;
+    pending_approvals?: AgentPendingApproval[];
+    evidences?: VectorEvidence[];
+    citations?: Array<Record<string, unknown>>;
   }>;
+  pending_run_id?: string | null;
+  pending_approvals?: AgentPendingApproval[];
 }
 
 export interface AgentMemoryItem {
@@ -636,7 +642,8 @@ export interface AgentTaskDetail extends AgentTaskSummary {
 export interface WorkspaceTreeNode {
   name: string;
   path: string;
-  kind: 'dir' | 'file';
+  type?: 'dir' | 'file';
+  kind?: 'dir' | 'file';
   scope?: 'knowledge' | 'artifacts';
   doc_id?: string;
   children?: WorkspaceTreeNode[];

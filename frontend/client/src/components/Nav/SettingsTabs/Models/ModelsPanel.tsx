@@ -144,6 +144,7 @@ export default function ModelsPanel() {
     try {
       await vectorApi.updateUserModel(item.id, { is_default: true });
       await reloadModels();
+      window.dispatchEvent(new CustomEvent('vector-models-updated'));
       showToast({ message: `已将 ${item.modelName} 设为当前默认对话模型`, status: 'success' });
     } catch (err) {
       showToast({

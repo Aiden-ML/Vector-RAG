@@ -20,17 +20,17 @@ describe('VectorAgentWorkbench', () => {
     ]);
     jest.spyOn(vectorApi, 'getAgentInvocations').mockResolvedValue({
       mentions: {
-        knowledge_base: [{ id: 'src-1', label: '核心文档库', kind: 'knowledge_base' }],
-        database: [{ id: 'conn-1', label: '分析主库', kind: 'database' }],
+        knowledge_bases: [{ id: 'src-1', label: '核心文档库', kind: 'knowledge_base' }],
+        databases: [{ id: 'conn-1', label: '分析主库', kind: 'database' }],
       },
       commands: {
-        skill: [{ id: 'sql-analytics', label: 'sql-analytics', kind: 'skill' }],
+        skills: [{ id: 'sql-analytics', label: 'sql-analytics', kind: 'skill' }],
       },
     });
     jest.spyOn(vectorApi, 'getWorkspaceTree').mockResolvedValue({
       scope: 'all',
       total_files: 1,
-      roots: [{ name: 'notes.md', path: 'notes.md', kind: 'file', scope: 'artifacts' }],
+      roots: [{ name: 'notes.md', path: 'notes.md', type: 'file', scope: 'artifacts' }],
     });
     jest.spyOn(vectorApi, 'listAgentTasks').mockResolvedValue([]);
     jest.spyOn(vectorApi, 'listAgentMemories').mockResolvedValue([

@@ -7,6 +7,8 @@ import {
   FolderTree,
   GitBranch,
   ListChecks,
+  PanelLeft,
+  PanelRight,
   Plus,
   RefreshCw,
   Save,
@@ -29,6 +31,7 @@ import {
   type AgentPermissionMode,
   type AgentSessionDetail,
   type AgentSessionSummary,
+  type AgentTaskDetail,
   type AgentTaskSummary,
   type AgentToolStep,
   type VectorEvidence,
@@ -101,6 +104,9 @@ export default function VectorAgentWorkbench() {
   const [newArtifactPath, setNewArtifactPath] = useState('');
 
   const [tasks, setTasks] = useState<AgentTaskSummary[]>([]);
+  const [selectedTask, setSelectedTask] = useState<AgentTaskDetail | null>(null);
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [memories, setMemories] = useState<AgentMemoryItem[]>([]);
   const [newMemoryText, setNewMemoryText] = useState('');
   const [newMemoryTopics, setNewMemoryTopics] = useState('');
@@ -133,6 +139,39 @@ export default function VectorAgentWorkbench() {
     loadBootstrap();
   }, [loadBootstrap, tenantId]);
 
+  // D09: Refresh active model label immediately when Settings -> Models updates default model
+  useEffect(() => {
+    const refreshModel = () => {
+      vectorApi
+        .getAgentCapabilities()
+        .then((caps) => setActiveModelName(caps.llm_model))
+        .catch(() => {});
+    };
+    window.addEventListener('vector-models-updated', refreshModel);
+    return () => window.removeEventListener('vector-models-updated', refreshModel);
+  }, []);
+
+  // D04: Auto-poll background tasks when Tasks tab is open or any task is active
+  const hasActiveTask = tasks.some((t) =>
+    ['pending', 'running', 'awaiting_approval'].includes(String(t.status)),
+  );
+  useEffect(() => {
+    if (rightTab !== 'tasks' && !hasActiveTask) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await vectorApi.listAgentTasks(50);
+        setTasks(next);
+        if (selectedTask) {
+          const updated = await vectorApi.getAgentTask(selectedTask.task_id);
+          setSelectedTask(updated);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [rightTab, hasActiveTask, selectedTask]);
+
   const openSession = async (sessionId: string) => {
     setError(null);
     try {
@@ -142,15 +181,32 @@ export default function VectorAgentWorkbench() {
       ]);
       setActiveSessionId(detail.session_id);
       setBranches(branchList);
-      setTurns(
-        (detail.messages || []).map((m, idx) => ({
-          id: `${detail.session_id}-${idx}`,
-          role: m.role === 'user' ? 'user' : 'assistant',
-          content: m.content,
-          run_id: m.run_id,
-          run_index: m.run_index,
-        })),
-      );
+      setLeftDrawerOpen(false);
+      const mappedTurns: ChatTurn[] = (detail.messages || []).map((m, idx) => ({
+        id: `${detail.session_id}-${idx}`,
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.content,
+        run_id: m.run_id,
+        run_index: m.run_index,
+        status: m.status || undefined,
+        pending_approvals: m.pending_approvals,
+        evidences: m.evidences,
+      }));
+      if (
+        detail.pending_run_id &&
+        detail.pending_approvals?.length &&
+        !mappedTurns.some((t) => t.status === 'awaiting_approval')
+      ) {
+        mappedTurns.push({
+          id: `${detail.session_id}-pending`,
+          role: 'assistant',
+          content: '等待工具审批后继续执行。',
+          run_id: detail.pending_run_id,
+          status: 'awaiting_approval',
+          pending_approvals: detail.pending_approvals,
+        });
+      }
+      setTurns(mappedTurns);
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载会话失败');
     }
@@ -251,6 +307,7 @@ export default function VectorAgentWorkbench() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
+    let receivedTerminalEvent = false;
     try {
       await vectorApi.agentChatStream(
         reqBody,
@@ -292,6 +349,7 @@ export default function VectorAgentWorkbench() {
                 ),
               );
             } else if (event === 'approval_required' && data && typeof data === 'object') {
+              receivedTerminalEvent = true;
               const payload = data as {
                 session_id?: string;
                 run_id?: string;
@@ -311,15 +369,23 @@ export default function VectorAgentWorkbench() {
                 ),
               );
             } else if (event === 'final' && data && typeof data === 'object') {
+              receivedTerminalEvent = true;
               applyFinalResponse(assistantId, data as AgentChatResponse);
             } else if (event === 'error' && data && typeof data === 'object') {
+              receivedTerminalEvent = true;
               setError(String((data as { message?: string }).message || 'Agent 执行出错'));
             }
           },
-          onError: (err) => setError(err.message),
+          onError: (err) => {
+            receivedTerminalEvent = true;
+            setError(err.message);
+          },
         },
         ctrl.signal,
       );
+      if (!receivedTerminalEvent && !ctrl.signal.aborted) {
+        setError('流式连接意外中断，回答未完成，请重试。');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Agent 对话失败');
     } finally {
@@ -351,8 +417,10 @@ export default function VectorAgentWorkbench() {
     }
   };
 
+  const isFileNode = (node: WorkspaceTreeNode) => (node.type ?? node.kind) === 'file';
+
   const openWorkspaceNode = async (node: WorkspaceTreeNode) => {
-    if (node.kind !== 'file' || !node.scope) return;
+    if (!isFileNode(node) || !node.scope) return;
     try {
       const file = await vectorApi.getWorkspaceFile({
         scope: node.scope,
@@ -428,9 +496,10 @@ export default function VectorAgentWorkbench() {
             <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
             <span className="truncate">{node.name}</span>
           </span>
-          {node.kind === 'file' && node.scope === 'artifacts' && (
+          {isFileNode(node) && node.scope === 'artifacts' && (
             <button
               type="button"
+              aria-label={`删除 ${node.name}`}
               onClick={(e) => {
                 e.stopPropagation();
                 deleteArtifact(node.path);
@@ -445,17 +514,33 @@ export default function VectorAgentWorkbench() {
       </div>
     ));
 
-  const kbMentions = invocations?.mentions?.knowledge_base || [];
-  const dbMentions = invocations?.mentions?.database || [];
-  const skillCommands = invocations?.commands?.skill || [];
+  const kbMentions =
+    invocations?.mentions?.knowledge_bases || invocations?.mentions?.knowledge_base || [];
+  const dbMentions = invocations?.mentions?.databases || invocations?.mentions?.database || [];
+  const skillCommands = invocations?.commands?.skills || invocations?.commands?.skill || [];
 
   return (
     <div
       data-testid="vector-agent-workbench"
-      className="flex h-full w-full overflow-hidden bg-surface-primary text-text-primary"
+      className="relative flex h-full w-full overflow-hidden bg-surface-primary text-text-primary"
     >
-      {/* Left: Sessions & Branches */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border-light bg-surface-secondary">
+      {/* Mobile backdrop for overlay drawers (D01) */}
+      {(leftDrawerOpen || rightDrawerOpen) && (
+        <div
+          onClick={() => {
+            setLeftDrawerOpen(false);
+            setRightDrawerOpen(false);
+          }}
+          className="fixed inset-0 z-30 bg-black/50 xl:hidden"
+        />
+      )}
+
+      {/* Left: Sessions & Branches (responsive drawer below lg) */}
+      <aside
+        className={`${
+          leftDrawerOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden'
+        } w-64 shrink-0 flex-col border-r border-border-light bg-surface-secondary lg:static lg:z-auto lg:flex`}
+      >
         <div className="flex items-center justify-between border-b border-border-light px-3 py-2.5">
           <span className="flex items-center gap-1.5 text-xs font-semibold">
             <Bot className="h-4 w-4 text-emerald-500" />
@@ -559,7 +644,15 @@ export default function VectorAgentWorkbench() {
 
       {/* Center: Agent Chat + Controls + HITL Approval */}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-2 border-b border-border-light bg-surface-secondary px-4 py-2 text-xs">
+        <header className="flex flex-wrap items-center gap-2 border-b border-border-light bg-surface-secondary px-3 py-2 text-xs">
+          <button
+            type="button"
+            data-testid="agent-toggle-sessions"
+            onClick={() => setLeftDrawerOpen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border-medium px-2 py-1 hover:bg-surface-hover lg:hidden"
+          >
+            <PanelLeft className="h-3.5 w-3.5" /> 会话
+          </button>
           <select
             value={mode}
             onChange={(e) => setMode(e.target.value as AgentMode)}
@@ -607,6 +700,14 @@ export default function VectorAgentWorkbench() {
               className="inline-flex items-center gap-1 rounded border border-border-medium px-2 py-1 hover:bg-surface-hover"
             >
               <RefreshCw className="h-3 w-3" /> 刷新上下文
+            </button>
+            <button
+              type="button"
+              data-testid="agent-toggle-tools"
+              onClick={() => setRightDrawerOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border-medium px-2 py-1 hover:bg-surface-hover xl:hidden"
+            >
+              <PanelRight className="h-3.5 w-3.5" /> 工具面板
             </button>
           </div>
         </header>
@@ -857,8 +958,12 @@ export default function VectorAgentWorkbench() {
         </div>
       </main>
 
-      {/* Right: Workspace / Background Tasks / Memories */}
-      <aside className="flex w-80 shrink-0 flex-col border-l border-border-light bg-surface-secondary">
+      {/* Right: Workspace / Background Tasks / Memories (responsive drawer below xl) */}
+      <aside
+        className={`${
+          rightDrawerOpen ? 'fixed inset-y-0 right-0 z-40 flex' : 'hidden'
+        } w-80 max-w-[90vw] shrink-0 flex-col border-l border-border-light bg-surface-secondary xl:static xl:z-auto xl:flex`}
+      >
         <div className="grid grid-cols-3 border-b border-border-light text-xs">
           {(
             [
@@ -929,32 +1034,150 @@ export default function VectorAgentWorkbench() {
             {tasks.length === 0 ? (
               <div className="py-8 text-center text-text-secondary">暂无后台 Agent 任务</div>
             ) : (
-              tasks.map((task) => (
-                <div
-                  key={task.task_id}
-                  className="rounded-lg border border-border-light bg-surface-primary p-2.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px]">{task.mode}</span>
-                    <span className="rounded bg-surface-tertiary px-1.5 py-0.5 text-[10px]">
-                      {task.status}
-                    </span>
-                  </div>
-                  <div className="mt-1 line-clamp-2 text-text-primary">{task.message}</div>
-                  {(task.status === 'pending' || task.status === 'running') && (
-                    <button
-                      type="button"
+              tasks.map((task) => {
+                const isSelected = selectedTask?.task_id === task.task_id;
+                const taskResult = isSelected ? selectedTask?.result : null;
+                const resultApprovals = Array.isArray(taskResult?.pending_approvals)
+                  ? (taskResult.pending_approvals as AgentPendingApproval[])
+                  : [];
+                const resultRunId =
+                  typeof taskResult?.run_id === 'string' ? taskResult.run_id : null;
+                const resultSessionId =
+                  typeof taskResult?.session_id === 'string' ? taskResult.session_id : null;
+                const taskAwaiting =
+                  String(task.status) === 'awaiting_approval' ||
+                  String(taskResult?.status || '') === 'awaiting_approval';
+                const canCancel = ['pending', 'running', 'awaiting_approval'].includes(
+                  String(task.status),
+                );
+                return (
+                  <div
+                    key={task.task_id}
+                    className={`rounded-lg border bg-surface-primary p-2.5 ${
+                      isSelected ? 'border-emerald-500/60' : 'border-border-light'
+                    }`}
+                  >
+                    <div
                       onClick={async () => {
-                        await vectorApi.cancelAgentTask(task.task_id);
-                        setTasks(await vectorApi.listAgentTasks(50));
+                        try {
+                          setSelectedTask(await vectorApi.getAgentTask(task.task_id));
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : '读取任务详情失败');
+                        }
                       }}
-                      className="mt-2 text-[11px] text-red-400 hover:underline"
+                      className="cursor-pointer"
                     >
-                      取消任务
-                    </button>
-                  )}
-                </div>
-              ))
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[11px]">{task.mode}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                            taskAwaiting
+                              ? 'bg-amber-500/20 text-amber-400'
+                              : 'bg-surface-tertiary'
+                          }`}
+                        >
+                          {task.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-text-primary">{task.message}</div>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            setSelectedTask(await vectorApi.getAgentTask(task.task_id));
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : '读取任务详情失败');
+                          }
+                        }}
+                        className="text-[11px] text-emerald-400 hover:underline"
+                      >
+                        查看详情
+                      </button>
+                      {canCancel && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await vectorApi.cancelAgentTask(task.task_id);
+                            setTasks(await vectorApi.listAgentTasks(50));
+                            if (isSelected) {
+                              setSelectedTask(await vectorApi.getAgentTask(task.task_id));
+                            }
+                          }}
+                          className="text-[11px] text-red-400 hover:underline"
+                        >
+                          取消任务
+                        </button>
+                      )}
+                    </div>
+
+                    {isSelected && taskResult && (
+                      <div className="mt-2 space-y-2 border-t border-border-light pt-2 text-[11px]">
+                        {typeof taskResult.answer === 'string' && taskResult.answer && (
+                          <div className="whitespace-pre-wrap rounded bg-surface-tertiary p-2">
+                            {taskResult.answer}
+                          </div>
+                        )}
+                        {taskAwaiting &&
+                          resultRunId &&
+                          resultSessionId &&
+                          resultApprovals.length > 0 && (
+                            <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2">
+                              <div className="font-medium text-amber-400">
+                                待审批工具 ({resultApprovals.length})
+                              </div>
+                              {resultApprovals.map((pa) => (
+                                <div key={pa.tool_call_id} className="font-mono text-[10px]">
+                                  • {pa.tool_name}
+                                </div>
+                              ))}
+                              <div className="flex gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await vectorApi.continueAgentRun(resultRunId, {
+                                      session_id: resultSessionId,
+                                      permission_mode: permissionMode,
+                                      decisions: resultApprovals.map((a) => ({
+                                        tool_call_id: a.tool_call_id,
+                                        approved: true,
+                                      })),
+                                    });
+                                    setTasks(await vectorApi.listAgentTasks(50));
+                                    setSelectedTask(await vectorApi.getAgentTask(task.task_id));
+                                  }}
+                                  className="rounded bg-emerald-600 px-2 py-1 text-white hover:bg-emerald-500"
+                                >
+                                  批准并继续
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await vectorApi.continueAgentRun(resultRunId, {
+                                      session_id: resultSessionId,
+                                      permission_mode: permissionMode,
+                                      decisions: resultApprovals.map((a) => ({
+                                        tool_call_id: a.tool_call_id,
+                                        approved: false,
+                                      })),
+                                    });
+                                    setTasks(await vectorApi.listAgentTasks(50));
+                                    setSelectedTask(await vectorApi.getAgentTask(task.task_id));
+                                  }}
+                                  className="rounded bg-red-600/80 px-2 py-1 text-white hover:bg-red-500"
+                                >
+                                  拒绝执行
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         )}

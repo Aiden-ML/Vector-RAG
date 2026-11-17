@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr
 from sqlalchemy import select, update
 
 from .api_support import Input, Runtime, User
+from .core.db import lock
 from .core.errors import VectorError, not_found
 from .models import UserModel
 
@@ -98,6 +99,7 @@ async def create_model(body: UserModelCreate, user: User, runtime: Runtime):
     encrypted = runtime.cipher.encrypt(SecretStr(raw_key)) if raw_key else b""
     async with runtime.sessions.begin() as session:
         if body.is_default:
+            await lock(session, "user_models", user, user)
             await session.execute(
                 update(UserModel).where(UserModel.user_id == user).values(is_default=False)
             )
@@ -127,6 +129,7 @@ async def update_model(model_id: UUID, body: UserModelUpdate, user: User, runtim
         if item is None:
             raise not_found("model")
         if body.is_default is True:
+            await lock(session, "user_models", user, user)
             await session.execute(
                 update(UserModel).where(UserModel.user_id == user).values(is_default=False)
             )
