@@ -205,6 +205,23 @@ export default function DataAssetsPage() {
     }
   }, [activeTab, selectedConnId, loadSelectedDbSchema]);
 
+  // Keep syncTableKey and syncWatermark strictly scoped to the active connection & table
+  useEffect(() => {
+    const conn = connections.find((c) => c.id === selectedConnId);
+    if (!conn) {
+      setSyncTableKey('');
+      setSyncWatermark('');
+      return;
+    }
+    const keys = conn.tables.map((t) => `${t.schema_name}.${t.table_name}`);
+    const resolvedKey = keys.includes(syncTableKey) ? syncTableKey : keys[0] || '';
+    if (resolvedKey !== syncTableKey) {
+      setSyncTableKey(resolvedKey);
+    }
+    const spec = conn.tables.find((t) => `${t.schema_name}.${t.table_name}` === resolvedKey);
+    setSyncWatermark(spec?.watermark || '');
+  }, [selectedConnId, syncTableKey, connections]);
+
   const openDocumentInspector = async (doc: VectorDocument) => {
     setInspectDoc(doc);
     setParentChunk(null);
@@ -1227,13 +1244,7 @@ export default function DataAssetsPage() {
                     <select
                       aria-label="水位列"
                       data-testid="db-sync-watermark-select"
-                      value={
-                        syncWatermark ||
-                        activeConn.tables.find(
-                          (t) => `${t.schema_name}.${t.table_name}` === syncTableKey,
-                        )?.watermark ||
-                        ''
-                      }
+                      value={syncWatermark}
                       onChange={(e) => setSyncWatermark(e.target.value)}
                       className="rounded border border-border-medium bg-surface-primary px-2 py-1 font-mono"
                     >

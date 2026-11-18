@@ -150,4 +150,119 @@ describe('DataAssetsPage (100% real API, zero mock)', () => {
     fireEvent.click(screen.getByTestId('assets-tab-permissions'));
     expect(await screen.findByText('租户资产级权限矩阵 (/v1/data/permissions)')).toBeInTheDocument();
   });
+
+  it('isolates sync watermark per connection and never bleeds A watermark into B on sync', async () => {
+    jest.spyOn(vectorApi, 'listSources').mockResolvedValue([
+      {
+        id: 'src-db-1',
+        name: '订单库同步源',
+        kind: 'database',
+        config: {},
+        created_at: new Date().toISOString(),
+      },
+    ]);
+    jest.spyOn(vectorApi, 'listDbConnections').mockResolvedValue([
+      {
+        id: 'conn-a',
+        name: '连接A',
+        dialect: 'postgres',
+        tables: [
+          {
+            schema_name: 'public',
+            table_name: 'qa_fe018be_orders',
+            index_mode: 'batch',
+            watermark: 'cents',
+          },
+        ],
+        governance: {},
+        health: 'online',
+        checked_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        revision: 1,
+      },
+      {
+        id: 'conn-b',
+        name: '连接B',
+        dialect: 'postgres',
+        tables: [
+          {
+            schema_name: 'public',
+            table_name: 'qa_fe018be_orders',
+            index_mode: 'batch',
+            watermark: null,
+          },
+        ],
+        governance: {},
+        health: 'online',
+        checked_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        revision: 1,
+      },
+      {
+        id: 'conn-c',
+        name: '连接C',
+        dialect: 'postgres',
+        tables: [
+          {
+            schema_name: 'public',
+            table_name: 'qa_fe018be_orders',
+            index_mode: 'batch',
+            watermark: 'updated_at',
+          },
+        ],
+        governance: {},
+        health: 'online',
+        checked_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        revision: 1,
+      },
+    ]);
+    jest.spyOn(vectorApi, 'getDbSchema').mockResolvedValue({
+      tables: [
+        {
+          schema_name: 'public',
+          table_name: 'qa_fe018be_orders',
+          columns: [
+            { name: 'id', data_type: 'integer', nullable: false },
+            { name: 'cents', data_type: 'integer', nullable: false },
+            { name: 'updated_at', data_type: 'timestamp', nullable: false },
+          ],
+          primary_key: ['id'],
+          foreign_keys: [],
+        },
+      ],
+      checked_at: new Date().toISOString(),
+      health: 'online',
+    });
+    const updateTablesSpy = jest.spyOn(vectorApi, 'updateDbTables');
+    const syncSpy = jest
+      .spyOn(vectorApi, 'syncDbTable')
+      .mockRejectedValue(new Error('422 watermark_required'));
+
+    render(<DataAssetsPage />);
+    await screen.findByText('embedding_timeout');
+    fireEvent.click(screen.getByTestId('assets-tab-db'));
+
+    const wmSelect = (await screen.findByTestId('db-sync-watermark-select')) as HTMLSelectElement;
+    await waitFor(() => expect(wmSelect.value).toBe('cents'));
+
+    // Switch to Connection B (watermark = null) -> must reset to ''
+    fireEvent.click(screen.getByText('连接B'));
+    await waitFor(() => expect(wmSelect.value).toBe(''));
+
+    // Trigger sync on Connection B -> must NOT PATCH conn-b with Connection A's watermark
+    fireEvent.click(screen.getByText('触发同步'));
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    expect(syncSpy).toHaveBeenCalledWith('conn-b', {
+      source_id: 'src-db-1',
+      schema_name: 'public',
+      table_name: 'qa_fe018be_orders',
+      reconcile_deleted: false,
+    });
+    expect(updateTablesSpy).not.toHaveBeenCalled();
+
+    // Switch to Connection C (watermark = 'updated_at') -> must keep its own saved value
+    fireEvent.click(screen.getByText('连接C'));
+    await waitFor(() => expect(wmSelect.value).toBe('updated_at'));
+  });
 });

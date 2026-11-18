@@ -1,6 +1,7 @@
 """Lightweight native Anthropic Messages API adapter for httpx/AsyncOpenAI without extra SDK deps."""
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -185,25 +186,27 @@ def _anthropic_to_openai_json(data: dict[str, Any], model: str) -> dict[str, Any
     }
 
 
-def _anthropic_sse_to_openai_sse(
-    raw_sse: bytes, model: str
-) -> tuple[bytes | None, dict[str, Any] | None]:
-    """Convert Anthropic SSE to OpenAI SSE. Returns (None, error_dict) if an error event occurred."""
-    out_chunks: list[str] = []
-    tool_index_by_block: dict[int, int] = {}
-    next_tool_idx = 0
-    saw_tool_use = False
+class _AnthropicSseTranslator:
+    """Stateful incremental line-by-line Anthropic SSE -> OpenAI SSE converter."""
 
-    for line in raw_sse.decode("utf-8", errors="replace").splitlines():
+    def __init__(self, model: str):
+        self.model = model
+        self.tool_index_by_block: dict[int, int] = {}
+        self.next_tool_idx = 0
+        self.saw_tool_use = False
+        self.emitted_done = False
+
+    def feed_line(self, line: str) -> tuple[bytes | None, dict[str, Any] | None]:
         if not line.startswith("data:"):
-            continue
+            return None, None
         raw = line[5:].strip()
         if not raw or raw == "[DONE]":
-            continue
+            return None, None
         try:
             ev = json.loads(raw)
         except Exception:
-            continue
+            return None, None
+
         ev_type = ev.get("type")
         if ev_type == "error":
             err_obj = ev.get("error") if isinstance(ev.get("error"), dict) else {}
@@ -219,15 +222,15 @@ def _anthropic_sse_to_openai_sse(
             block = ev.get("content_block") or {}
             block_idx = int(ev.get("index", 0))
             if isinstance(block, dict) and block.get("type") == "tool_use":
-                saw_tool_use = True
-                t_idx = next_tool_idx
-                next_tool_idx += 1
-                tool_index_by_block[block_idx] = t_idx
+                self.saw_tool_use = True
+                t_idx = self.next_tool_idx
+                self.next_tool_idx += 1
+                self.tool_index_by_block[block_idx] = t_idx
                 chunk = {
                     "id": "msg-anthropic-stream",
                     "object": "chat.completion.chunk",
                     "created": 0,
-                    "model": model,
+                    "model": self.model,
                     "choices": [
                         {
                             "index": 0,
@@ -248,19 +251,19 @@ def _anthropic_sse_to_openai_sse(
                         }
                     ],
                 }
-                out_chunks.append(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n")
+                return f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8"), None
         elif ev_type == "content_block_delta":
             delta = ev.get("delta") or {}
             block_idx = int(ev.get("index", 0))
-            if delta.get("type") == "input_json_delta" and block_idx in tool_index_by_block:
-                t_idx = tool_index_by_block[block_idx]
+            if delta.get("type") == "input_json_delta" and block_idx in self.tool_index_by_block:
+                t_idx = self.tool_index_by_block[block_idx]
                 partial = str(delta.get("partial_json") or "")
                 if partial:
                     chunk = {
                         "id": "msg-anthropic-stream",
                         "object": "chat.completion.chunk",
                         "created": 0,
-                        "model": model,
+                        "model": self.model,
                         "choices": [
                             {
                                 "index": 0,
@@ -276,38 +279,81 @@ def _anthropic_sse_to_openai_sse(
                             }
                         ],
                     }
-                    out_chunks.append(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n")
+                    return f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode(
+                        "utf-8"
+                    ), None
             elif delta.get("text"):
                 chunk = {
                     "id": "msg-anthropic-stream",
                     "object": "chat.completion.chunk",
                     "created": 0,
-                    "model": model,
+                    "model": self.model,
                     "choices": [
                         {"index": 0, "delta": {"content": delta["text"]}, "finish_reason": None}
                     ],
                 }
-                out_chunks.append(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n")
+                return f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8"), None
         elif ev_type == "message_stop":
+            self.emitted_done = True
             done_chunk = {
                 "id": "msg-anthropic-stream",
                 "object": "chat.completion.chunk",
                 "created": 0,
-                "model": model,
+                "model": self.model,
                 "choices": [
                     {
                         "index": 0,
                         "delta": {},
-                        "finish_reason": "tool_calls" if saw_tool_use else "stop",
+                        "finish_reason": "tool_calls" if self.saw_tool_use else "stop",
                     }
                 ],
             }
-            out_chunks.append(f"data: {json.dumps(done_chunk, ensure_ascii=False)}\n\n")
-            out_chunks.append("data: [DONE]\n\n")
+            out = (
+                f"data: {json.dumps(done_chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
+            ).encode("utf-8")
+            return out, None
+        return None, None
 
-    if not any("[DONE]" in c for c in out_chunks):
-        out_chunks.append("data: [DONE]\n\n")
-    return "".join(out_chunks).encode("utf-8"), None
+
+class _AnthropicLiveSseStream(httpx.AsyncByteStream):
+    """Yields translated OpenAI SSE chunks incrementally as upstream Anthropic lines arrive."""
+
+    def __init__(
+        self,
+        *,
+        stream_ctx: Any,
+        lines_iter: AsyncIterator[str],
+        translator: _AnthropicSseTranslator,
+        first_chunk: bytes | None,
+    ):
+        self._stream_ctx = stream_ctx
+        self._lines_iter = lines_iter
+        self._translator = translator
+        self._first_chunk = first_chunk
+        self._closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            if self._first_chunk is not None:
+                yield self._first_chunk
+            async for line in self._lines_iter:
+                chunk, err = self._translator.feed_line(line)
+                if err is not None:
+                    err_info = err.get("error") or {}
+                    raise httpx.RemoteProtocolError(
+                        f"Anthropic stream error ({err_info.get('type')}): {err_info.get('message')}"
+                    )
+                if chunk is not None:
+                    yield chunk
+            if not self._translator.emitted_done:
+                yield b"data: [DONE]\n\n"
+        finally:
+            await self.aclose()
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._stream_ctx.__aexit__(None, None, None)
 
 
 class AnthropicMessagesTransport(httpx.AsyncBaseTransport):
@@ -337,43 +383,65 @@ class AnthropicMessagesTransport(httpx.AsyncBaseTransport):
         if self._api_key:
             headers["x-api-key"] = self._api_key
 
-        resp = await self._inner.post(target_url, headers=headers, json=anth_payload)
-        if resp.status_code >= 400:
-            return httpx.Response(
-                status_code=resp.status_code,
-                headers={"content-type": resp.headers.get("content-type", "application/json")},
-                content=resp.content,
-                request=request,
-            )
-
-        if is_stream and "text/event-stream" in resp.headers.get("content-type", ""):
-            converted, stream_err = _anthropic_sse_to_openai_sse(resp.content, model)
-            if stream_err is not None or converted is None:
+        if is_stream:
+            stream_ctx = self._inner.stream("POST", target_url, headers=headers, json=anth_payload)
+            resp = await stream_ctx.__aenter__()
+            if resp.status_code >= 400:
+                err_bytes = await resp.aread()
+                ct = resp.headers.get("content-type", "application/json")
+                await stream_ctx.__aexit__(None, None, None)
                 return httpx.Response(
-                    status_code=502,
-                    headers={"content-type": "application/json"},
-                    content=json.dumps(stream_err or {"error": {"message": "Stream error"}}).encode(
-                        "utf-8"
+                    status_code=resp.status_code,
+                    headers={"content-type": ct},
+                    content=err_bytes,
+                    request=request,
+                )
+
+            if "text/event-stream" in resp.headers.get("content-type", ""):
+                translator = _AnthropicSseTranslator(model)
+                lines_iter = resp.aiter_lines()
+                first_chunk: bytes | None = None
+                try:
+                    async for line in lines_iter:
+                        chunk, err = translator.feed_line(line)
+                        if err is not None:
+                            await stream_ctx.__aexit__(None, None, None)
+                            return httpx.Response(
+                                status_code=502,
+                                headers={"content-type": "application/json"},
+                                content=json.dumps(err).encode("utf-8"),
+                                request=request,
+                            )
+                        if chunk is not None:
+                            first_chunk = chunk
+                            break
+                except Exception:
+                    await stream_ctx.__aexit__(None, None, None)
+                    raise
+                return httpx.Response(
+                    status_code=200,
+                    headers={"content-type": "text/event-stream"},
+                    stream=_AnthropicLiveSseStream(
+                        stream_ctx=stream_ctx,
+                        lines_iter=lines_iter,
+                        translator=translator,
+                        first_chunk=first_chunk,
                     ),
                     request=request,
                 )
-            return httpx.Response(
-                status_code=200,
-                headers={"content-type": "text/event-stream"},
-                content=converted,
-                request=request,
-            )
 
-        anth_json = resp.json()
-        if isinstance(anth_json, dict) and anth_json.get("type") == "error":
-            return httpx.Response(
-                status_code=502,
-                headers={"content-type": "application/json"},
-                content=json.dumps(anth_json).encode("utf-8"),
-                request=request,
-            )
-        oai_json = _anthropic_to_openai_json(anth_json, model)
-        if is_stream:
+            # Non-SSE JSON response to a stream=true request
+            raw_json_bytes = await resp.aread()
+            await stream_ctx.__aexit__(None, None, None)
+            anth_json = json.loads(raw_json_bytes.decode("utf-8"))
+            if isinstance(anth_json, dict) and anth_json.get("type") == "error":
+                return httpx.Response(
+                    status_code=502,
+                    headers={"content-type": "application/json"},
+                    content=json.dumps(anth_json).encode("utf-8"),
+                    request=request,
+                )
+            oai_json = _anthropic_to_openai_json(anth_json, model)
             msg = oai_json["choices"][0]["message"]
             delta: dict[str, Any] = {}
             if msg.get("content"):
@@ -392,6 +460,24 @@ class AnthropicMessagesTransport(httpx.AsyncBaseTransport):
                 content=sse,
                 request=request,
             )
+
+        resp = await self._inner.post(target_url, headers=headers, json=anth_payload)
+        if resp.status_code >= 400:
+            return httpx.Response(
+                status_code=resp.status_code,
+                headers={"content-type": resp.headers.get("content-type", "application/json")},
+                content=resp.content,
+                request=request,
+            )
+        anth_json = resp.json()
+        if isinstance(anth_json, dict) and anth_json.get("type") == "error":
+            return httpx.Response(
+                status_code=502,
+                headers={"content-type": "application/json"},
+                content=json.dumps(anth_json).encode("utf-8"),
+                request=request,
+            )
+        oai_json = _anthropic_to_openai_json(anth_json, model)
         return httpx.Response(
             status_code=200,
             headers={"content-type": "application/json"},
