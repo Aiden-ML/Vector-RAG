@@ -216,3 +216,128 @@ def test_session_to_detail_preserves_paused_approvals_and_clean_rag_history():
     assert detail.pending_run_id == "run-pause"
     assert len(detail.pending_approvals) == 1
     assert detail.pending_approvals[0].tool_name == "vector_query_database"
+
+
+def test_legacy_session_without_run_display_strips_internal_rag_evidence():
+    from types import SimpleNamespace
+
+    from vector_rag.agent.service import VectorAgentService
+
+    svc = object.__new__(VectorAgentService)
+    legacy_run = SimpleNamespace(
+        run_id="legacy-1",
+        messages=[
+            SimpleNamespace(
+                role="user",
+                content=(
+                    "请总结本季度财务风险\n\n"
+                    "[Vector Pre-Retrieved Enterprise Evidence]\n"
+                    "[ref:E1] secret internal evidence dump\n\n"
+                    "Ground your answer in these [ref:E#] blocks."
+                ),
+                created_at=10,
+            ),
+            SimpleNamespace(
+                role="assistant", content="财务风险集中在汇率波动 [ref:E1]。", created_at=11
+            ),
+        ],
+        is_paused=False,
+    )
+    legacy_session = SimpleNamespace(
+        session_id="legacy-sess",
+        created_at=10,
+        updated_at=11,
+        session_data={"session_name": "Legacy"},
+        runs=[legacy_run],
+    )
+    detail = svc._session_to_detail(legacy_session)
+    assert detail.messages[0].content == "请总结本季度财务风险"
+    assert "[Vector Pre-Retrieved Enterprise Evidence]" not in detail.messages[0].content
+    assert detail.messages[1].content == "财务风险集中在汇率波动 [ref:E1]。"
+
+
+def test_anthropic_transport_tools_and_stream_overloaded_error():
+    import asyncio
+    import json
+
+    import httpx
+
+    from vector_rag.agent.anthropic_transport import AnthropicMessagesTransport
+
+    captured: dict = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured["body"] = body
+        if body.get("stream"):
+            sse = (
+                'event: message_start\ndata: {"type":"message_start"}\n\n'
+                'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_tool_1",
+                "model": body["model"],
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_abc",
+                        "name": "ping_tool",
+                        "input": {"target": "db"},
+                    }
+                ],
+                "usage": {"input_tokens": 12, "output_tokens": 8},
+            },
+        )
+
+    async def run():
+        inner = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        transport = AnthropicMessagesTransport(
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant-test",
+            inner_client=inner,
+        )
+        async with httpx.AsyncClient(transport=transport) as client:
+            resp = await client.post(
+                "https://api.anthropic.com/v1/chat/completions",
+                json={
+                    "model": "claude-3-5-sonnet",
+                    "messages": [{"role": "user", "content": "ping db"}],
+                    "tools": [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "ping_tool",
+                                "description": "No-op ping",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {"target": {"type": "string"}},
+                                },
+                            },
+                        }
+                    ],
+                },
+            )
+            assert resp.status_code == 200
+            assert len(captured["body"]["tools"]) == 1
+            assert captured["body"]["tools"][0]["name"] == "ping_tool"
+            choice = resp.json()["choices"][0]
+            assert choice["finish_reason"] == "tool_calls"
+            assert len(choice["message"]["tool_calls"]) == 1
+            assert choice["message"]["tool_calls"][0]["function"]["name"] == "ping_tool"
+
+            stream_err_resp = await client.post(
+                "https://api.anthropic.com/v1/chat/completions",
+                json={
+                    "model": "claude-3-5-sonnet",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            assert stream_err_resp.status_code == 502
+            assert stream_err_resp.json()["error"]["type"] == "overloaded_error"
+        await inner.aclose()
+
+    asyncio.run(run())

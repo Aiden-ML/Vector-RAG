@@ -113,6 +113,7 @@ export default function DataAssetsPage() {
   const [sqlResult, setSqlResult] = useState<SQLQueryResponse | null>(null);
   const [syncSourceId, setSyncSourceId] = useState('');
   const [syncTableKey, setSyncTableKey] = useState('');
+  const [syncWatermark, setSyncWatermark] = useState('');
   const [reconcileDeleted, setReconcileDeleted] = useState(false);
 
   // Permissions state (D5)
@@ -377,6 +378,18 @@ export default function DataAssetsPage() {
     }
   };
 
+  const handleSaveWatermark = async (conn: VectorDBConnection, tableKey: string, wm: string) => {
+    const [schema_name, table_name] = tableKey.split('.', 2);
+    const nextTables = conn.tables.map((t) =>
+      t.schema_name === schema_name && t.table_name === table_name
+        ? { ...t, watermark: wm.trim() || null }
+        : t,
+    );
+    const updated = await vectorApi.updateDbTables(conn.id, nextTables);
+    setConnections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    return updated;
+  };
+
   const handleSyncTable = async () => {
     if (!selectedConnId || !syncSourceId || !syncTableKey.includes('.')) {
       setError('请选择目标 database 类型数据源和白名单表');
@@ -385,6 +398,14 @@ export default function DataAssetsPage() {
     const [schema_name, table_name] = syncTableKey.split('.', 2);
     setError(null);
     try {
+      const conn = connections.find((c) => c.id === selectedConnId);
+      const existingSpec = conn?.tables.find(
+        (t) => t.schema_name === schema_name && t.table_name === table_name,
+      );
+      const effectiveWm = syncWatermark.trim() || existingSpec?.watermark || '';
+      if (conn && effectiveWm && existingSpec?.watermark !== effectiveWm) {
+        await handleSaveWatermark(conn, syncTableKey, effectiveWm);
+      }
       const res = await vectorApi.syncDbTable(selectedConnId, {
         source_id: syncSourceId,
         schema_name,
@@ -1184,7 +1205,14 @@ export default function DataAssetsPage() {
                     </select>
                     <select
                       value={syncTableKey}
-                      onChange={(e) => setSyncTableKey(e.target.value)}
+                      onChange={(e) => {
+                        const nextKey = e.target.value;
+                        setSyncTableKey(nextKey);
+                        const spec = activeConn.tables.find(
+                          (t) => `${t.schema_name}.${t.table_name}` === nextKey,
+                        );
+                        setSyncWatermark(spec?.watermark || '');
+                      }}
                       className="rounded border border-border-medium bg-surface-primary px-2 py-1 font-mono"
                     >
                       {activeConn.tables.map((t) => {
@@ -1196,6 +1224,48 @@ export default function DataAssetsPage() {
                         );
                       })}
                     </select>
+                    <select
+                      aria-label="水位列"
+                      data-testid="db-sync-watermark-select"
+                      value={
+                        syncWatermark ||
+                        activeConn.tables.find(
+                          (t) => `${t.schema_name}.${t.table_name}` === syncTableKey,
+                        )?.watermark ||
+                        ''
+                      }
+                      onChange={(e) => setSyncWatermark(e.target.value)}
+                      className="rounded border border-border-medium bg-surface-primary px-2 py-1 font-mono"
+                    >
+                      <option value="">选择水位列 (watermark)</option>
+                      {(
+                        dbSchema?.tables.find(
+                          (tb) => `${tb.schema_name}.${tb.table_name}` === syncTableKey,
+                        )?.columns || []
+                      ).map((col) => (
+                        <option key={col.name} value={col.name}>
+                          {col.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!syncTableKey || !syncWatermark.trim()) {
+                          setError('请先选择有效的水位列');
+                          return;
+                        }
+                        try {
+                          await handleSaveWatermark(activeConn, syncTableKey, syncWatermark);
+                          setNotice(`已保存 ${syncTableKey} 水位列：${syncWatermark}`);
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : '保存水位列失败');
+                        }
+                      }}
+                      className="rounded border border-border-medium px-2 py-1 hover:bg-surface-hover"
+                    >
+                      保存水位列
+                    </button>
                     <label className="flex items-center gap-1">
                       <input
                         type="checkbox"

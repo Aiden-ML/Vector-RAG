@@ -84,6 +84,7 @@ def test_openapi_schema_has_complete_79_plus_routes():
         "/v1/data/db-connections",
         "/v1/data/db-connections/probe-preview",
         "/v1/data/db-connections/{conn_id}/governance",
+        "/v1/data/db-connections/{conn_id}/tables",
         "/v1/data/permissions",
         "/v1/models",
         "/v1/models/probe",

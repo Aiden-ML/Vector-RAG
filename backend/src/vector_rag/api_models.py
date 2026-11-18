@@ -127,7 +127,7 @@ async def update_model(model_id: UUID, body: UserModelUpdate, user: User, runtim
             select(UserModel).where(UserModel.user_id == user, UserModel.id == model_id)
         )
         if item is None:
-            raise not_found("model")
+            raise not_found()
         if body.is_default is True:
             await lock(session, "user_models", user, user)
             await session.execute(
@@ -162,7 +162,7 @@ async def delete_model(model_id: UUID, user: User, runtime: Runtime):
             select(UserModel).where(UserModel.user_id == user, UserModel.id == model_id)
         )
         if item is None:
-            raise not_found("model")
+            raise not_found()
         await session.delete(item)
         return {"id": model_id, "status": "deleted"}
 
@@ -245,7 +245,7 @@ async def probe_saved_model(model_id: UUID, user: User, runtime: Runtime):
             select(UserModel).where(UserModel.user_id == user, UserModel.id == model_id)
         )
         if item is None:
-            raise not_found("model")
+            raise not_found()
         raw_key = (
             runtime.cipher.decrypt(item.encrypted_api_key).get_secret_value().strip()
             if item.encrypted_api_key
