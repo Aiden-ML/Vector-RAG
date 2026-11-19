@@ -47,7 +47,9 @@ import ChatDirection from '../SettingsTabs/Chat/ChatDirection';
 import { DeleteCache } from '../SettingsTabs/Data/DeleteCache';
 import { ManageFiles } from '../SettingsTabs/Data/ManageFiles';
 import { smoothStreamingAtom } from '~/store/smoothStreaming';
+import BoundEmail from '../SettingsTabs/Account/BoundEmail';
 import ChangeEmail from '../SettingsTabs/Account/ChangeEmail';
+import ChangePassword from '../SettingsTabs/Account/ChangePassword';
 import { RevokeKeys } from '../SettingsTabs/Data/RevokeKeys';
 import { ClearChats } from '../SettingsTabs/Data/ClearChats';
 import { TokenCredits, AutoRefill } from './BillingControls';
@@ -898,12 +900,28 @@ export const registry: SettingEntry[] = [
     Component: DisplayName,
   },
   {
+    id: 'boundEmail',
+    tab: ACCOUNT,
+    section: 'profile',
+    labelKey: 'com_ui_settings_label_change_email',
+    keywords: ['email', 'address', 'account', '邮箱', '绑定'],
+    Component: BoundEmail,
+  },
+  {
+    id: 'changePassword',
+    tab: ACCOUNT,
+    section: 'profile',
+    labelKey: 'com_ui_settings_label_change_password',
+    keywords: ['password', 'security', 'account', '密码', '更改密码'],
+    Component: ChangePassword,
+  },
+  {
     id: 'changeEmail',
     tab: ACCOUNT,
     section: 'profile',
     labelKey: 'com_ui_settings_label_change_email',
     keywords: ['email', 'address', 'account'],
-    show: (ctx) => ctx.isLocalProvider && ctx.emailEnabled && ctx.allowEmailChange,
+    show: () => false,
     Component: ChangeEmail,
   },
   // Account · Security
