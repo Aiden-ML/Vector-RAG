@@ -41,6 +41,7 @@
 /* Letter Pull Up Animation */
 .vector-finrobot-auth .letter-pullup {
   display: inline-flex;
+  align-items: baseline;
 }
 
 .vector-finrobot-auth .letter-pullup span {
@@ -48,6 +49,48 @@
   opacity: 0;
   transform: translateY(100%);
   animation: vectorFinPullUp 0.5s ease forwards;
+}
+
+/* Refined Vector RAG geometric wordmark */
+.vector-finrobot-auth .vector-brand-wordmark {
+  font-family: 'Space Grotesk', 'SF Pro Display', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 1.3rem;
+  line-height: 1;
+  letter-spacing: -0.025em;
+}
+
+.vector-finrobot-auth .vector-brand-primary {
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.vector-finrobot-auth .vector-brand-accent {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  background: linear-gradient(120deg, #6eedde 0%, #56ccf2 55%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Harmonious dual-tone slogan ("做你所想 如你所愿") inspired by reference image */
+.vector-finrobot-auth .vector-slogan {
+  font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Inter', sans-serif;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.vector-finrobot-auth .vector-slogan-lead {
+  color: #e8eef5;
+}
+
+.vector-finrobot-auth .vector-slogan-accent {
+  background: linear-gradient(90deg, #6eedde 0%, #38bdf8 55%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 @keyframes vectorFinPullUp {

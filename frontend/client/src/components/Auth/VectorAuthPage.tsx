@@ -36,17 +36,16 @@ function VectorLogoMark({ className }: { className?: string }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 100 100"
+      viewBox="12 12 76 76"
       aria-hidden="true"
       className={className}
     >
-      <rect x="2" y="2" width="96" height="96" rx="22" fill="#132640" stroke="#3C5C80" strokeWidth="2" />
       <g transform="rotate(-16.9 50 50)">
-        <rect fill="#B2C6DE" x="39.5" y="23" width="28" height="6.8" rx="3.4" ry="3.4" />
-        <rect fill="#B2C6DE" x="26.5" y="34.5" width="54.5" height="6.8" rx="3.4" ry="3.4" />
-        <rect fill="#6EEDDE" x="18" y="46" width="66" height="8.6" rx="4.3" ry="4.3" />
-        <rect fill="#B2C6DE" x="19" y="59.4" width="55.5" height="6.8" rx="3.4" ry="3.4" />
-        <rect fill="#B2C6DE" x="30" y="71.1" width="30.5" height="6.8" rx="3.4" ry="3.4" />
+        <rect fill="#AABDD5" x="39.5" y="23" width="28" height="6.4" rx="3.2" ry="3.2" />
+        <rect fill="#AABDD5" x="26.5" y="34.5" width="54.5" height="6.4" rx="3.2" ry="3.2" />
+        <rect fill="#6EEDDE" x="18" y="46" width="66" height="8.2" rx="4.1" ry="4.1" />
+        <rect fill="#AABDD5" x="19" y="59.4" width="55.5" height="6.4" rx="3.2" ry="3.2" />
+        <rect fill="#AABDD5" x="30" y="71.1" width="30.5" height="6.4" rx="3.2" ry="3.2" />
       </g>
     </svg>
   );
@@ -149,9 +148,31 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
     el.addEventListener('load-complete', () => setSplineLoaded(true), { once: true });
   }, []);
 
-  // Hide Spline watermark inside shadow root cleanly
+  // Hide Spline watermark inside shadow root cleanly (including lazy injection in viewer v1.12+)
   useEffect(() => {
     if (!viewerReady) return;
+    let shadowObserver: MutationObserver | null = null;
+    const hideWatermark = (root: ShadowRoot) => {
+      if (!root.querySelector('[data-vector-killed-logo]')) {
+        const style = document.createElement('style');
+        style.dataset.vectorKilledLogo = '1';
+        style.textContent = `
+          a, #logo, .logo, [part="logo"], a[href*="spline"], [class*="logo" i], [id*="logo" i] {
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
+            width: 0 !important;
+            height: 0 !important;
+            pointer-events: none !important;
+          }
+        `;
+        root.appendChild(style);
+      }
+      root.querySelectorAll('a, #logo, .logo').forEach((node) => {
+        (node as HTMLElement).style.setProperty('display', 'none', 'important');
+      });
+    };
+
     let tries = 0;
     const handle = window.setInterval(() => {
       tries += 1;
@@ -160,25 +181,22 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
         | null;
       const root = viewer?.shadowRoot;
       if (root) {
-        if (!root.querySelector('[data-vector-killed-logo]')) {
-          const style = document.createElement('style');
-          style.dataset.vectorKilledLogo = '1';
-          style.textContent = `
-            a, #logo, .logo, [part="logo"], a[href*="spline"] {
-              display: none !important;
-              opacity: 0 !important;
-              pointer-events: none !important;
-            }
-          `;
-          root.appendChild(style);
+        hideWatermark(root);
+        if (!shadowObserver) {
+          shadowObserver = new MutationObserver(() => hideWatermark(root));
+          shadowObserver.observe(root, { childList: true, subtree: true });
         }
-        if (splineLoaded && tries > 6) window.clearInterval(handle);
-      } else if (tries > 40) {
+        window.clearInterval(handle);
+      } else if (tries > 50) {
         window.clearInterval(handle);
       }
-    }, 200);
-    return () => window.clearInterval(handle);
-  }, [viewerReady, splineLoaded]);
+    }, 150);
+
+    return () => {
+      window.clearInterval(handle);
+      shadowObserver?.disconnect();
+    };
+  }, [viewerReady]);
 
   // Exact Advanced Sleek Line Cursor physics from finrobot_equity/web_app/templates/login.html
   useEffect(() => {
@@ -418,7 +436,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
     const next = isZh ? 'en' : 'zh-Hans';
     void i18n.changeLanguage(next);
     try {
-      localStorage.setItem('lang', next);
+      localStorage.setItem('lang', JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -465,22 +483,26 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
 
       <div className="flex h-full w-full flex-col">
         {/* Global Top Header (Exact h-20 bg-[#0a0a0a] px-6 from login.html) */}
-        <header className="flex h-20 flex-shrink-0 items-center justify-between bg-[#0a0a0a] px-6">
-          <div className="flex items-center gap-3 select-none">
-            <VectorLogoMark className="h-10 w-10 object-contain" />
-            <span className="letter-pullup text-lg font-semibold tracking-tight">
+        <header className="flex h-20 flex-shrink-0 items-center justify-between bg-[#0a0a0a] px-7">
+          <div className="flex items-center gap-2.5 select-none">
+            <VectorLogoMark className="h-9 w-9 shrink-0" />
+            <span className="letter-pullup vector-brand-wordmark">
               {primaryLetters.map((ch, idx) => (
-                <span key={`p-${idx}`} style={{ animationDelay: `${(idx * 0.05).toFixed(2)}s` }}>
+                <span
+                  key={`p-${idx}`}
+                  className="vector-brand-primary"
+                  style={{ animationDelay: `${(idx * 0.045).toFixed(3)}s` }}
+                >
                   {ch}
                 </span>
               ))}
               {accentLetters.map((ch, idx) => (
                 <span
                   key={`a-${idx}`}
-                  className="font-normal text-[#6EEDDE]"
+                  className="vector-brand-accent"
                   style={{
-                    animationDelay: `${(0.35 + idx * 0.05).toFixed(2)}s`,
-                    marginLeft: idx === 0 ? '0.28rem' : undefined,
+                    animationDelay: `${(0.32 + idx * 0.045).toFixed(3)}s`,
+                    marginLeft: idx === 0 ? '0.32rem' : undefined,
                   }}
                 >
                   {ch}
@@ -490,8 +512,18 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="hidden text-sm font-bold text-white sm:block">
-              {isZh ? '做你所想　如你所愿' : 'Agentic RAG Workspace'}
+            <div className="vector-slogan hidden items-center gap-2 select-none sm:inline-flex">
+              {isZh ? (
+                <>
+                  <span className="vector-slogan-lead">做你所想</span>
+                  <span className="vector-slogan-accent">如你所愿</span>
+                </>
+              ) : (
+                <>
+                  <span className="vector-slogan-lead">Build As You Imagine</span>
+                  <span className="vector-slogan-accent">Achieve As You Wish</span>
+                </>
+              )}
             </div>
             <button
               type="button"
@@ -513,8 +545,8 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
             data-spline-status={splineLoaded ? 'ready' : 'loading'}
             className="relative hidden w-[70%] items-center justify-center overflow-hidden bg-[#0a0a0a] lg:flex"
           >
-            <div className="pointer-events-none absolute right-8 bottom-8 left-8 z-10">
-              <h2 className="morphing-text mb-3 text-3xl font-bold text-white">
+            <div className="pointer-events-none absolute right-8 bottom-9 left-8 z-10">
+              <h2 className="morphing-text text-3xl font-bold tracking-tight text-white">
                 {morphTexts.map((text, idx) => (
                   <span
                     key={idx}
@@ -524,11 +556,6 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                   </span>
                 ))}
               </h2>
-              <p className="text-sm text-slate-400">
-                {isZh
-                  ? '集混合检索、多智能体协同、数据资产治理与全链路评测于一体的企业级 AI 工作台'
-                  : 'Generate grounded insights with hybrid retrieval, multi-agent orchestration, data governance, and live evaluation'}
-              </p>
             </div>
 
             <div className="relative flex h-full w-full items-end justify-center overflow-hidden">
