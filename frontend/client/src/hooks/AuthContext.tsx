@@ -419,10 +419,18 @@ const AuthContextProvider = ({
             baseUrl && (rawPath === baseUrl || rawPath.startsWith(baseUrl + '/'))
               ? rawPath.slice(baseUrl.length) || '/'
               : rawPath;
+          const searchParams = new URLSearchParams(window.location.search);
+          const isAuthPreview =
+            strippedPath === '/auth' ||
+            strippedPath.startsWith('/auth/') ||
+            searchParams.get('preview') === '1';
+          if (isAuthPreview) {
+            setUserContext({ user, token, isAuthenticated: true });
+            return;
+          }
           const currentUrl = `${strippedPath}${window.location.search}`;
           const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
-          const redirect =
-            getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? fallbackRedirect;
+          const redirect = getPostLoginRedirect(searchParams) ?? fallbackRedirect;
           setUserContext({ user, token, isAuthenticated: true, redirect });
           return;
         }
