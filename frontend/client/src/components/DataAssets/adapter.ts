@@ -1,3 +1,4 @@
+import { request } from 'librechat-data-provider';
 import {
   vectorApi,
   type VectorAssetPermission,
@@ -242,9 +243,7 @@ export async function fetchRealDataHubState(): Promise<DataHubState> {
     vectorApi.listAssetPermissions(),
     vectorApi.getRagCapabilities().catch(() => null),
     vectorApi.listTelemetryTraces({ limit: 100 }).catch(() => ({ items: [] })),
-    fetch('/api/mcp/servers', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
+    request.get('/api/mcp/servers').catch(() => null),
   ]);
 
   const permMap = new Map<string, VectorAssetPermission>();

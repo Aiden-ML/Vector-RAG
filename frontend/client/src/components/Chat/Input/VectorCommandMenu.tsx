@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
+import { request } from 'librechat-data-provider';
 import { BookOpen, Bot, Database, Plug, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { vectorApi } from '~/services/vectorApi';
@@ -45,12 +46,8 @@ function useVectorResources(enabled: boolean) {
     async () => {
       const [inv, skillsRes, promptsRes] = await Promise.all([
         vectorApi.getAgentInvocations().catch(() => null),
-        fetch('/api/skills?pageSize=100', { credentials: 'include' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        fetch('/api/prompts/groups?pageSize=100', { credentials: 'include' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
+        request.get('/api/skills?pageSize=100').catch(() => null) as Promise<Record<string, unknown> | null>,
+        request.get('/api/prompts/groups?pageSize=100').catch(() => null) as Promise<Record<string, unknown> | null>,
       ]);
 
       // Merge Vector built-in skills + user-enabled LibreChat skills (TOOL-04)
