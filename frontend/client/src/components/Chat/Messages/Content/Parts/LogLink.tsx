@@ -89,6 +89,14 @@ export const useAttachmentLink = ({
 
       const stream = useLocalDownload ? await downloadFromApi() : await downloadFromUrl();
       if (stream.data == null || stream.data === '') {
+        const status = (stream.error as { response?: { status?: number } } | undefined)?.response?.status;
+        if (status === 403 || status === 404) {
+          showToast({
+            status: 'error',
+            message: '该附件原件归属原账号或未随导入迁移，当前账号不可访问原件',
+          });
+          return false;
+        }
         console.error('Error downloading file: No data found');
         showToast({ status: 'error', message: localize('com_ui_download_error') });
         return false;

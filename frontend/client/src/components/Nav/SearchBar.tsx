@@ -45,7 +45,7 @@ const SearchBar = forwardRef((props: SearchBarProps, ref: React.Ref<HTMLDivEleme
 
   const clearSearch = useCallback(
     (pathname?: string) => {
-      const onChat = pathname === '/c/new';
+      const onChat = pathname === '/chat' || pathname === '/c/new';
       if (!onChat && pathname?.includes('/search') !== true) {
         return;
       }
@@ -60,14 +60,14 @@ const SearchBar = forwardRef((props: SearchBarProps, ref: React.Ref<HTMLDivEleme
         !jotaiStore.get(isSubmittingFamily(0));
       if (!unsent) {
         newConvo({ disableFocus: true });
-        navigate('/c/new');
+        navigate('/chat');
         return;
       }
       const projectId = conversation?.chatProjectId;
       const query = projectId ? `?${new URLSearchParams({ projectId })}` : '';
       /** Navigates even when already on the chat, to supersede a move to the results page that a
        *  query typed a moment ago may still have in flight; replacing adds no history entry. */
-      navigate(`/c/new${query}`, { replace: onChat });
+      navigate(`/chat${query}`, { replace: onChat });
     },
     [newConvo, navigate, queryClient, jotaiStore, getConversation],
   );

@@ -11,10 +11,12 @@ export type SlashCategory = 'all' | 'mcp' | 'skill';
 
 export interface CommandItem {
   id: string;
-  category: 'subagent' | 'kb' | 'db' | 'mcp' | 'skill';
+  category: 'subagent' | 'kb' | 'db' | 'mcp' | 'skill' | 'prompt';
   categoryLabel: string;
   name: string;
   insertToken: string;
+  /** When present (e.g. saved slash prompt), replaces the trigger directly with expanded text instead of `/token `. */
+  expandText?: string;
   description: string;
   icon: LucideIcon;
 }
@@ -25,6 +27,7 @@ interface VectorResourcesResponse {
   databases?: Array<{ id?: string; name?: string; description?: string }>;
   mcpServers?: Array<{ name?: string; title?: string; description?: string }>;
   skills?: Array<{ _id?: string; name?: string; displayTitle?: string; description?: string }>;
+  prompts?: Array<{ id?: string; command?: string; name?: string; prompt?: string; description?: string }>;
 }
 
 const EMPTY_RESOURCES: VectorResourcesResponse = {
@@ -33,45 +36,98 @@ const EMPTY_RESOURCES: VectorResourcesResponse = {
   databases: [],
   mcpServers: [],
   skills: [],
+  prompts: [],
 };
 
 function useVectorResources(enabled: boolean) {
   return useQuery<VectorResourcesResponse>(
     ['vector-command-resources'],
     async () => {
-      const inv = await vectorApi.getAgentInvocations();
+      const [inv, skillsRes, promptsRes] = await Promise.all([
+        vectorApi.getAgentInvocations().catch(() => null),
+        fetch('/api/skills?pageSize=100', { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        fetch('/api/prompts/groups?pageSize=100', { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]);
+
+      // Merge Vector built-in skills + user-enabled LibreChat skills (TOOL-04)
+      const builtInSkills = (inv?.commands?.skills || inv?.commands?.skill || []).map((item) => ({
+        _id: item.id,
+        name: item.id,
+        displayTitle: item.label,
+        description: item.description || '',
+      }));
+      const rawUserSkills = Array.isArray(skillsRes?.data)
+        ? skillsRes.data
+        : Array.isArray(skillsRes?.skills)
+          ? skillsRes.skills
+          : Array.isArray(skillsRes)
+            ? skillsRes
+            : [];
+      const seenSkillNames = new Set(builtInSkills.map((s) => s.name));
+      const userSkills = rawUserSkills
+        .filter((s: Record<string, unknown>) => s && s.enabled !== false && s.disabled !== true)
+        .map((s: Record<string, unknown>) => ({
+          _id: String(s._id || s.id || s.name || ''),
+          name: String(s.name || s.slug || s._id || ''),
+          displayTitle: String(s.displayTitle || s.title || s.name || ''),
+          description: String(s.description || ''),
+        }))
+        .filter((s: { name: string }) => s.name && !seenSkillNames.has(s.name));
+
+      // Saved LibreChat slash prompts (TOOL-02)
+      const rawGroups = Array.isArray(promptsRes?.promptGroups)
+        ? promptsRes.promptGroups
+        : Array.isArray(promptsRes?.data)
+          ? promptsRes.data
+          : [];
+      const prompts = rawGroups
+        .filter(
+          (g: Record<string, unknown>) =>
+            g &&
+            typeof g.command === 'string' &&
+            g.command.trim().length > 0 &&
+            (g.productionPrompt as { prompt?: string } | undefined)?.prompt,
+        )
+        .map((g: Record<string, unknown>) => ({
+          id: String(g._id || g.id || g.command),
+          command: String(g.command).trim().replace(/^\/+/, ''),
+          name: String(g.name || g.command),
+          prompt: String((g.productionPrompt as { prompt?: string })?.prompt || ''),
+          description: String(g.oneliner || (g.productionPrompt as { prompt?: string })?.prompt || '').slice(0, 80),
+        }));
+
       return {
-        subagents: (inv.mentions?.subagents || inv.mentions?.subagent || []).map((item) => ({
+        subagents: (inv?.mentions?.subagents || inv?.mentions?.subagent || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        knowledgeBases: (inv.mentions?.knowledge_bases || inv.mentions?.knowledge_base || []).map((item) => ({
+        knowledgeBases: (inv?.mentions?.knowledge_bases || inv?.mentions?.knowledge_base || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        databases: (inv.mentions?.databases || inv.mentions?.database || []).map((item) => ({
+        databases: (inv?.mentions?.databases || inv?.mentions?.database || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        mcpServers: (inv.commands?.mcp_servers || inv.commands?.mcp || []).map((item) => ({
+        mcpServers: (inv?.commands?.mcp_servers || inv?.commands?.mcp || []).map((item) => ({
           name: item.id,
           title: item.label,
           description: item.description || '',
         })),
-        skills: (inv.commands?.skills || inv.commands?.skill || []).map((item) => ({
-          _id: item.id,
-          name: item.id,
-          displayTitle: item.label,
-          description: item.description || '',
-        })),
+        skills: [...userSkills, ...builtInSkills],
+        prompts,
       };
     },
     {
       enabled,
-      staleTime: 30_000,
+      staleTime: 15_000,
       placeholderData: EMPTY_RESOURCES,
     },
   );
@@ -98,13 +154,14 @@ function replaceTriggerInTextarea(
   textarea: HTMLTextAreaElement,
   triggerChar: '@' | '/',
   token: string,
+  expandText?: string,
 ) {
   const value = textarea.value;
   const caret = textarea.selectionStart ?? value.length;
   const found = extractActiveTrigger(value, caret, triggerChar);
   const start = found ? found.start : Math.max(0, caret - 1);
   const end = found ? found.end : caret;
-  const inserted = `${triggerChar}${token} `;
+  const inserted = expandText != null ? expandText : `${triggerChar}${token} `;
   const nextValue = value.slice(0, start) + inserted + value.slice(end);
   const nextCaret = start + inserted.length;
 
@@ -180,6 +237,16 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
       return [...subagents, ...kbs, ...dbs];
     }
 
+    const prompts: CommandItem[] = (src.prompts ?? []).map((p, idx) => ({
+      id: `prompt-${p.id ?? idx}`,
+      category: 'prompt',
+      categoryLabel: '提示词',
+      name: p.name ? `${p.command} · ${p.name}` : (p.command ?? '提示词'),
+      insertToken: p.command ?? p.name ?? 'prompt',
+      expandText: p.prompt ?? '',
+      description: p.description ?? '已保存的斜杠提示词模板',
+      icon: BookOpen,
+    }));
     const mcps: CommandItem[] = (src.mcpServers ?? []).map((m, idx) => ({
       id: `mcp-${m.name ?? idx}`,
       category: 'mcp',
@@ -198,7 +265,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
       description: s.description ?? '可复用的专职技能工作流',
       icon: Sparkles,
     }));
-    return [...mcps, ...skills];
+    return [...prompts, ...mcps, ...skills];
   }, [mode, resources]);
 
   const tabs = useMemo(
@@ -212,6 +279,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
           ]
         : [
             { id: 'all', label: '全部' },
+            { id: 'prompt', label: '提示词' },
             { id: 'mcp', label: 'MCP' },
             { id: 'skill', label: 'Skill' },
           ],
@@ -242,7 +310,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
     (item: CommandItem) => {
       const textarea = textAreaRef.current;
       if (textarea) {
-        replaceTriggerInTextarea(textarea, triggerChar, item.insertToken);
+        replaceTriggerInTextarea(textarea, triggerChar, item.insertToken, item.expandText);
       }
       onClose();
     },

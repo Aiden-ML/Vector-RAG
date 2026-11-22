@@ -54,7 +54,7 @@ export default function SearchButtons({ message }: { message: TMessage }) {
   }
 
   return (
-    <div className="text-text-secondary flex min-w-0 items-center">
+    <div className="text-text-secondary flex max-w-full min-w-0 items-center overflow-hidden">
       {/* The chat this result came from, and the way back to it: the same quiet chip
           the rest of the app uses for a secondary action, holding a title that can
           be any length. */}
@@ -62,7 +62,7 @@ export default function SearchButtons({ message }: { message: TMessage }) {
         type="button"
         className={cn(
           buttonVariants({ variant: 'message-action' }),
-          'max-w-full min-w-0 gap-1.5 text-sm font-normal',
+          'max-w-[24rem] min-w-0 gap-1.5 text-sm font-normal',
         )}
         onClick={clickHandler}
         title={localize('com_ui_go_to_conversation')}
