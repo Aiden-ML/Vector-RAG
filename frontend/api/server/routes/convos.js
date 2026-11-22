@@ -838,6 +838,9 @@ router.post(
       if (isConversationImportError(error)) {
         return res.status(error.statusCode).json(error.body);
       }
+      if (error && typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
+        return res.status(error.statusCode).json(error.body || { message: error.message });
+      }
       logger.error('Error processing file', error);
       res.status(500).send('Error processing file');
     }

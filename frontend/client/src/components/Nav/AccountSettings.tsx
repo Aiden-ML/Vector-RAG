@@ -118,7 +118,8 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
   const railSide = inlineSide(useDirection(), 'end');
 
   return (
-    <Menu.MenuProvider placement={collapsed ? `${railSide}-end` : 'top-start'}>
+    <>
+      <Menu.MenuProvider placement={collapsed ? `${railSide}-end` : 'top-start'}>
       <Menu.MenuButton
         ref={accountSettingsButtonRef}
         aria-label={localize('com_nav_account_settings')}
@@ -161,7 +162,11 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
           privacyPolicyURL={privacyPolicyUrl}
           onShowShortcuts={() => setShowShortcutsDialog(true)}
         />
-        <Menu.MenuItem onClick={() => setShowArchived(true)} className="select-item text-sm">
+        <Menu.MenuItem
+          onClick={() => setShowArchived(true)}
+          className="select-item text-sm"
+          data-testid="nav-archived-chats"
+        >
           <SidebarIcon icon={Archive} className="icon-md" />
           {localize('com_nav_archived_chats')}
         </Menu.MenuItem>
@@ -202,6 +207,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
           {localize('com_nav_log_out')}
         </Menu.MenuItem>
       </Menu.Menu>
+      </Menu.MenuProvider>
       {showArchived && (
         <ArchivedChatsModal
           open={showArchived}
@@ -216,7 +222,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
           triggerRef={accountSettingsButtonRef}
         />
       )}
-    </Menu.MenuProvider>
+    </>
   );
 }
 

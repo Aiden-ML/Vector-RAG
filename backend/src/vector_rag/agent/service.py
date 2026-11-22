@@ -1584,10 +1584,23 @@ class VectorAgentService:
                 ) from None
 
             if getattr(output, "status", None) == RunStatus.error:
-                err_detail = getattr(output, "content", None)
+                err_detail = str(getattr(output, "content", None) or "")
+                lower_err = err_detail.lower()
+                if (
+                    "guardrail" in lower_err
+                    or "prompt injection" in lower_err
+                    or "input check" in lower_err
+                    or "blocked by" in lower_err
+                    or "pii" in lower_err
+                ):
+                    raise VectorError(
+                        "input_guardrail_blocked",
+                        err_detail or "Input rejected by safety guardrail",
+                        422,
+                    )
                 raise VectorError(
                     "llm_provider_error",
-                    str(err_detail or "Upstream model provider rejected the request"),
+                    err_detail or "Upstream model provider rejected the request",
                     502,
                 )
 

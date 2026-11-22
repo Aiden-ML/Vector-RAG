@@ -1,4 +1,4 @@
-import { createBrowserRouter, matchRoutes, Navigate, Outlet } from 'react-router-dom';
+import { createBrowserRouter, matchRoutes, Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import {
   Login,
   VerifyEmail,
@@ -86,6 +86,15 @@ const loadVectorAgent = () =>
     Component: m.default,
   }));
 const EvalHubPlaceholder = () => null;
+const LegacyChatRedirect = () => {
+  const { conversationId } = useParams();
+  const { search } = useLocation();
+  const target =
+    conversationId && conversationId !== 'new'
+      ? `/chat/${encodeURIComponent(conversationId)}${search}`
+      : `/chat${search}`;
+  return <Navigate to={target} replace={true} />;
+};
 const loadEventsRedirect = () =>
   importWithRecovery(() => import('./Automations')).then((m) => ({
     Component: m.EventsRedirect,
@@ -215,15 +224,19 @@ export const router = createBrowserRouter(
               children: [
                 {
                   index: true,
-                  element: <Navigate to="/agent" replace={true} />,
+                  element: <Navigate to="/chat" replace={true} />,
                 },
                 {
-                  path: 'agent',
-                  lazy: loadVectorAgent,
+                  path: 'chat/:conversationId?',
+                  element: <ChatRoute />,
                 },
                 {
                   path: 'c/:conversationId?',
-                  element: <ChatRoute />,
+                  element: <LegacyChatRedirect />,
+                },
+                {
+                  path: 'agent',
+                  element: <Navigate to="/chat" replace={true} />,
                 },
                 {
                   path: 'search',
@@ -235,12 +248,12 @@ export const router = createBrowserRouter(
                 },
                 {
                   path: 'prompts',
-                  element: <Navigate to="/c/new" replace={true} />,
+                  element: <Navigate to="/chat" replace={true} />,
                 },
                 {
                   /** Prompts are created from a dialog, so there is no "new" page to land on */
                   path: 'prompts/new',
-                  element: <Navigate to="/c/new" replace={true} />,
+                  element: <Navigate to="/chat" replace={true} />,
                 },
                 {
                   path: 'prompts/:promptId',

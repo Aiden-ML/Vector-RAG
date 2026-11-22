@@ -175,9 +175,20 @@ export default function useDictation({
         return;
       }
 
+      if (mode === 'compose' && autoSendEnabled) {
+        const currentDraft = (getValues('text') ?? '').trim();
+        if (!currentDraft) {
+          spentRef.current = true;
+          existingTextRef.current = '';
+          return;
+        }
+        submit(currentDraft);
+        return;
+      }
+
       submit(finalText);
     },
-    [autoSendEnabled, reset, setValue, submit, speechToTextEndpoint],
+    [autoSendEnabled, getValues, reset, setValue, submit, speechToTextEndpoint],
   );
 
   const setText = useCallback(

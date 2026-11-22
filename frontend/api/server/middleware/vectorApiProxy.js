@@ -7,16 +7,24 @@ const { URL } = require('url');
  * Mounted before body parsers and compression so multipart uploads and SSE streams flow unbuffered.
  * Handles both upstream mid-stream disconnects and downstream client aborts immediately.
  */
-function createVectorApiProxy(targetBaseUrl) {
+function createVectorApiProxy(targetBaseUrl, options = {}) {
   const resolved = (targetBaseUrl || process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(
     /\/+$/,
     '',
   );
   const target = new URL(resolved);
   const client = target.protocol === 'https:' ? https : http;
+  const { onDemandManager = null, serviceName = 'vector-api', stripPrefix = '' } = options;
 
   return function vectorApiProxy(req, res) {
-    const upstreamPath = req.originalUrl || req.url;
+    const forward = () => {
+      if (onDemandManager) {
+        onDemandManager.touch(serviceName);
+      }
+      let upstreamPath = req.originalUrl || req.url;
+      if (stripPrefix && upstreamPath.startsWith(stripPrefix)) {
+        upstreamPath = upstreamPath.slice(stripPrefix.length) || '/';
+      }
     const headers = { ...req.headers, host: target.host };
     delete headers['accept-encoding'];
 
@@ -120,7 +128,18 @@ function createVectorApiProxy(targetBaseUrl) {
       }
     });
 
-    req.pipe(upstreamReq);
+      req.pipe(upstreamReq);
+    };
+
+    if (onDemandManager) {
+      onDemandManager
+        .ensureAwake(serviceName)
+        .then(() => forward())
+        .catch(() => forward());
+      return;
+    }
+
+    forward();
   };
 }
 

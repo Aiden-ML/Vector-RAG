@@ -343,7 +343,7 @@ function ChatViewPane({
 
 function ChatView(props: ChatViewProps) {
   const { index = 0, historyReady = true } = props;
-  const { conversationId } = useParams();
+  const { conversationId = Constants.NEW_CONVO } = useParams();
 
   return (
     <ChatSessionProvider index={index} conversationId={conversationId} historyReady={historyReady}>

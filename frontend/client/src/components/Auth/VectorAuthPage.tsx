@@ -9,10 +9,16 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useRecoilState } from 'recoil';
 import { useTranslation } from 'react-i18next';
 import { useRegisterUserMutation } from 'librechat-data-provider/react-query';
 import type { TError } from 'librechat-data-provider';
+import { useGetStartupConfig } from '~/data-provider';
 import { useAuthContext } from '~/hooks/AuthContext';
+import { persistRedirectToSession } from '~/utils';
+import { setVectorJwtToken, setVectorUserId, vectorApi } from '~/services/vectorApi';
+import SocialLoginRender from './SocialLoginRender';
+import store from '~/store';
 import './finrobotLogin.css';
 
 const SCENE_SRC = 'https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode';
@@ -59,7 +65,14 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { i18n } = useTranslation();
-  const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase().startsWith('zh');
+  const [storedLang, setStoredLang] = useRecoilState(store.lang);
+  const effectiveLang = storedLang || i18n.resolvedLanguage || i18n.language || 'zh-Hans';
+  const isZh = effectiveLang.toLowerCase().startsWith('zh');
+  const { data: startupConfig } = useGetStartupConfig();
+  const registrationEnabled = startupConfig?.registrationEnabled !== false;
+  const emailLoginEnabled = startupConfig?.emailLoginEnabled !== false;
+  const socialLogins = Array.isArray(startupConfig?.socialLogins) ? startupConfig.socialLogins : [];
+  const socialLoginEnabled = startupConfig?.socialLoginEnabled === true && socialLogins.length > 0;
   const { login, error: authError, setError: setAuthError } = useAuthContext();
 
   const routeIsRegister = initialMode === 'register' || location.pathname.includes('register');
@@ -96,6 +109,20 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
   useEffect(() => {
     setIsRegister(routeIsRegister);
   }, [routeIsRegister]);
+
+  // Preserve redirect_to across failed login attempts (AUTH-07)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const redirectTo = params.get('redirect_to');
+    if (redirectTo) {
+      persistRedirectToSession(redirectTo);
+    } else {
+      const state = location.state as { redirect_to?: string } | null;
+      if (state?.redirect_to) {
+        persistRedirectToSession(state.redirect_to);
+      }
+    }
+  }, [location.search, location.state]);
 
   // Clear error when switching login/register
   useEffect(() => {
@@ -370,17 +397,51 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
     };
   }, []);
 
+  const syncVectorLogin = async (
+    ident: string,
+    pwd: string,
+    displayName?: string,
+    rememberToken = true,
+  ) => {
+    try {
+      const res = await vectorApi.authLogin({ identifier: ident, password: pwd });
+      setVectorJwtToken(res.access_token, rememberToken);
+      setVectorUserId(res.user.user_id);
+      return;
+    } catch {
+      // If the account exists in LibreChat but not yet in Vector-RAG, silently provision it
+      const username =
+        ident
+          .split('@')[0]
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .replace(/^[^a-zA-Z0-9]+/, 'u') || 'vector_user';
+      try {
+        const reg = await vectorApi.authRegister({
+          username: username.slice(0, 64),
+          email: ident,
+          password: pwd,
+          display_name: displayName || username,
+        });
+        setVectorJwtToken(reg.access_token, rememberToken);
+        setVectorUserId(reg.user.user_id);
+      } catch {
+        // Non-fatal if Vector backend is offline in dev mode
+      }
+    }
+  };
+
   const registerMutation = useRegisterUserMutation({
     onMutate: () => {
       setLoading(true);
       setLocalError('');
       setHasRegError(false);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
+      await syncVectorLogin(regEmail.trim(), regPassword, regName.trim() || undefined);
       setLoading(false);
       setRegSuccess(isZh ? '注册成功，正在进入 Vector RAG 工作台…' : 'Account created! Redirecting…');
       window.setTimeout(() => {
-        navigate('/c/new', { replace: true });
+        navigate('/chat', { replace: true });
       }, 900);
     },
     onError: (err: unknown) => {
@@ -397,9 +458,11 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
     setLocalError('');
     setHasError(false);
     try {
-      await login({ email: email.trim(), password });
+      const cleanEmail = email.trim();
+      await login({ email: cleanEmail, password });
+      await syncVectorLogin(cleanEmail, password, undefined, remember);
       if (location.pathname === '/auth' || location.pathname.startsWith('/auth/')) {
-        navigate('/c/new', { replace: true });
+        navigate('/chat', { replace: true });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
@@ -412,6 +475,11 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
 
   const handleRegisterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!registrationEnabled) {
+      setLocalError(isZh ? '当前系统已关闭用户注册' : 'Registration is currently disabled');
+      setHasRegError(true);
+      return;
+    }
     if (regPassword.length < 6) {
       setLocalError(isZh ? '密码长度至少为 6 位' : 'Password must be at least 6 characters');
       setHasRegError(true);
@@ -433,7 +501,8 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
   };
 
   const toggleLanguage = () => {
-    const next = isZh ? 'en' : 'zh-Hans';
+    const next = isZh ? 'en-US' : 'zh-Hans';
+    setStoredLang(next);
     void i18n.changeLanguage(next);
     try {
       localStorage.setItem('lang', JSON.stringify(next));
@@ -588,125 +657,142 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                       </p>
                     </div>
 
-                    <form className="space-y-4" onSubmit={handleLoginSubmit}>
-                      <div className="space-y-3">
-                        {displayError && (
-                          <div
-                            role="alert"
-                            className="error-alert-small error-shake flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-red-400"
-                          >
-                            <svg
-                              className="h-3.5 w-3.5 flex-shrink-0"
-                              fill="currentColor"
-                              viewBox="0 0 20 20"
+                    {emailLoginEnabled ? (
+                      <form className="space-y-4" onSubmit={handleLoginSubmit}>
+                        <div className="space-y-3">
+                          {displayError && (
+                            <div
+                              role="alert"
+                              className="error-alert-small error-shake flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-red-400"
                             >
-                              <path
-                                fillRule="evenodd"
-                                d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 9.586 8.707 8.293z"
-                                clipRule="evenodd"
+                              <svg
+                                className="h-3.5 w-3.5 flex-shrink-0"
+                                fill="currentColor"
+                                viewBox="0 0 20 20"
+                              >
+                                <path
+                                  fillRule="evenodd"
+                                  d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 9.586 8.707 8.293z"
+                                  clipRule="evenodd"
+                                />
+                              </svg>
+                              <span>{displayError}</span>
+                            </div>
+                          )}
+
+                          <div>
+                            <label
+                              htmlFor="email"
+                              className="mb-1 block text-xs font-medium text-slate-400"
+                            >
+                              {isZh ? '邮箱地址' : 'Email Address'}
+                            </label>
+                            <div className="halo-input-wrapper">
+                              <input
+                                id="email"
+                                type="email"
+                                autoComplete="email"
+                                required
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                className={`halo-input block w-full rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 ${
+                                  hasError ? 'input-error' : ''
+                                }`}
+                                placeholder="name@example.com"
                               />
-                            </svg>
-                            <span>{displayError}</span>
+                            </div>
                           </div>
-                        )}
 
-                        <div>
-                          <label
-                            htmlFor="email"
-                            className="mb-1 block text-xs font-medium text-slate-400"
-                          >
-                            {isZh ? '邮箱地址' : 'Email Address'}
-                          </label>
-                          <div className="halo-input-wrapper">
+                          <div>
+                            <label
+                              htmlFor="password"
+                              className="mb-1 block text-xs font-medium text-slate-400"
+                            >
+                              {isZh ? '密码' : 'Password'}
+                            </label>
+                            <div className="halo-input-wrapper">
+                              <input
+                                id="password"
+                                type="password"
+                                autoComplete="current-password"
+                                required
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                className={`halo-input block w-full rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 ${
+                                  hasError ? 'input-error' : ''
+                                }`}
+                                placeholder={isZh ? '请输入密码' : 'Enter password'}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between text-sm">
+                          <div className="flex items-center">
                             <input
-                              id="email"
-                              type="email"
-                              autoComplete="email"
-                              required
-                              value={email}
-                              onChange={(e) => setEmail(e.target.value)}
-                              className={`halo-input block w-full rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 ${
-                                hasError ? 'input-error' : ''
-                              }`}
-                              placeholder="name@example.com"
+                              id="remember-me"
+                              type="checkbox"
+                              checked={remember}
+                              onChange={(e) => setRemember(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 text-blue-500"
                             />
+                            <label htmlFor="remember-me" className="ml-2 text-slate-400">
+                              {isZh ? '记住我' : 'Remember me'}
+                            </label>
                           </div>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="password"
-                            className="mb-1 block text-xs font-medium text-slate-400"
+                          <Link
+                            to="/forgot-password"
+                            className="text-blue-400 transition-colors hover:text-blue-300"
                           >
-                            {isZh ? '密码' : 'Password'}
-                          </label>
-                          <div className="halo-input-wrapper">
-                            <input
-                              id="password"
-                              type="password"
-                              autoComplete="current-password"
-                              required
-                              value={password}
-                              onChange={(e) => setPassword(e.target.value)}
-                              className={`halo-input block w-full rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 ${
-                                hasError ? 'input-error' : ''
-                              }`}
-                              placeholder={isZh ? '请输入密码' : 'Enter password'}
-                            />
-                          </div>
+                            {isZh ? '忘记密码？' : 'Forgot password?'}
+                          </Link>
                         </div>
-                      </div>
 
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center">
-                          <input
-                            id="remember-me"
-                            type="checkbox"
-                            checked={remember}
-                            onChange={(e) => setRemember(e.target.checked)}
-                            className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 text-blue-500"
-                          />
-                          <label htmlFor="remember-me" className="ml-2 text-slate-400">
-                            {isZh ? '记住我' : 'Remember me'}
-                          </label>
-                        </div>
-                        <Link
-                          to="/forgot-password"
-                          className="text-blue-400 transition-colors hover:text-blue-300"
+                        <button
+                          type="submit"
+                          data-testid="login-button"
+                          disabled={loading}
+                          className="shimmer-button flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-all"
                         >
-                          {isZh ? '忘记密码？' : 'Forgot password?'}
-                        </Link>
-                      </div>
+                          <span>
+                            {loading
+                              ? isZh
+                                ? '登录中…'
+                                : 'Signing in…'
+                              : isZh
+                                ? '登录'
+                                : 'Sign In'}
+                          </span>
+                        </button>
+                      </form>
+                    ) : (
+                      !socialLoginEnabled && (
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+                          {isZh
+                            ? '当前未启用邮箱密码登录，请使用管理员配置的登录方式。'
+                            : 'Email login is disabled. Please use a configured sign-in method.'}
+                        </div>
+                      )
+                    )}
 
-                      <button
-                        type="submit"
-                        data-testid="login-button"
-                        disabled={loading}
-                        className="shimmer-button flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-all"
-                      >
-                        <span>
-                          {loading
-                            ? isZh
-                              ? '登录中…'
-                              : 'Signing in…'
-                            : isZh
-                              ? '登录'
-                              : 'Sign In'}
-                        </span>
-                      </button>
-                    </form>
+                    {/* Passkey & OAuth Social Logins (AUTH-03, AUTH-04) */}
+                    <div className="mt-4">
+                      <SocialLoginRender startupConfig={startupConfig} showPasskey={true} />
+                    </div>
 
-                    <p className="mt-6 text-center text-sm text-slate-400">
-                      {isZh ? '还没有账号？' : "Don't have an account?"}
-                      <button
-                        type="button"
-                        data-testid="auth-tab-register"
-                        onClick={() => switchMode(true)}
-                        className="ml-1.5 text-white transition-colors hover:text-blue-400"
-                      >
-                        {isZh ? '立即注册' : 'Sign up'}
-                      </button>
-                    </p>
+                    {registrationEnabled && (
+                      <p className="mt-6 text-center text-sm text-slate-400">
+                        {isZh ? '还没有账号？' : "Don't have an account?"}
+                        <button
+                          type="button"
+                          data-testid="auth-tab-register"
+                          onClick={() => switchMode(true)}
+                          className="ml-1.5 text-white transition-colors hover:text-blue-400"
+                        >
+                          {isZh ? '立即注册' : 'Sign up'}
+                        </button>
+                      </p>
+                    )}
                   </div>
                 ) : (
                   /* Register Form */
@@ -722,6 +808,25 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                       </p>
                     </div>
 
+                    {!registrationEnabled ? (
+                      <div
+                        role="alert"
+                        className="space-y-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200"
+                      >
+                        <p>
+                          {isZh
+                            ? '当前系统已关闭自助注册功能，请联系管理员开通账号或使用已有账号登录。'
+                            : 'Self-registration is currently disabled. Please sign in with an existing account.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => switchMode(false)}
+                          className="shimmer-button flex w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-white"
+                        >
+                          {isZh ? '返回登录' : 'Back to Sign In'}
+                        </button>
+                      </div>
+                    ) : (
                     <form className="space-y-4" onSubmit={handleRegisterSubmit}>
                       {displayError && (
                         <div
@@ -839,6 +944,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                         </span>
                       </button>
                     </form>
+                    )}
 
                     <p className="mt-6 text-center text-sm text-slate-400">
                       {isZh ? '已有账号？' : 'Already have an account?'}

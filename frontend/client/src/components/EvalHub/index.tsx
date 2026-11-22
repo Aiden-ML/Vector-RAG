@@ -115,11 +115,56 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
   const [activeSection, setActiveSection] = useState<EvalSectionId>('dashboards');
   const [iframeSrc, setIframeSrc] = useState<string>('/phoenix/dashboards');
   const [frameReady, setFrameReady] = useState<boolean>(false);
+  const [phoenixReachable, setPhoenixReachable] = useState<'checking' | 'online' | 'sleeping'>(
+    'checking',
+  );
+  const [phoenixError, setPhoenixError] = useState<string | null>(null);
   const [nativeAssistantOpen, setNativeAssistantOpen] = useState<boolean>(false);
   const [assistantModelHost, setAssistantModelHost] = useState<HTMLElement | null>(null);
   const [assistantEnabled, setAssistantEnabled] = useState<boolean>(
     () => loadEvalAssistantSettings().enabled,
   );
+
+  const checkAndWakePhoenix = useCallback(async (triggerWake = false) => {
+    setPhoenixReachable('checking');
+    setPhoenixError(null);
+    try {
+      if (triggerWake) {
+        const wakeRes = await fetch('/api/services/phoenix/wake', { method: 'POST' });
+        const wakeBody = (await wakeRes.json().catch(() => ({}))) as {
+          lastError?: string;
+          message?: string;
+          status?: string;
+        };
+        if (!wakeRes.ok || wakeBody.status !== 'awake') {
+          setPhoenixError(
+            wakeBody.lastError ||
+              wakeBody.message ||
+              `Phoenix 服务当前未启动或未配置自动唤醒命令（HTTP ${wakeRes.status}）`,
+          );
+          setPhoenixReachable('sleeping');
+          setFrameReady(false);
+          return;
+        }
+      }
+      const res = await fetch('/phoenix/dashboards', { method: 'HEAD' });
+      if (res.ok) {
+        setPhoenixReachable('online');
+        return;
+      }
+      setPhoenixError(`Phoenix 仪表盘未就绪（HTTP ${res.status}）`);
+    } catch (err) {
+      setPhoenixError(err instanceof Error ? err.message : '无法连接 Phoenix 服务');
+    }
+    setPhoenixReachable('sleeping');
+    setFrameReady(false);
+  }, []);
+
+  useEffect(() => {
+    if (evalViewMode === 'phoenix') {
+      void checkAndWakePhoenix(true);
+    }
+  }, [evalViewMode, checkAndWakePhoenix]);
 
   // Sync live when user toggles assistant enabled in main Settings -> Eval Assistant
   useEffect(() => {
@@ -355,20 +400,20 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         visible ? 'flex' : 'hidden',
       )}
     >
-      {/* Clean Centered Sliding-Pill Top Bar */}
+      {/* Responsive Centered Sliding-Pill Top Bar */}
       <header
         data-testid="eval-hub-topbar"
-        className="border-border-light bg-surface-canvas grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4"
+        className="border-border-light bg-surface-canvas flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4"
       >
         <div className="flex items-center gap-2">
           {isSmallScreen && <OpenSidebar />}
-          <div className="border-border-light bg-surface-primary/80 inline-flex items-center rounded-lg border p-0.5 text-xs">
+          <div className="border-border-light bg-surface-primary/80 inline-flex shrink-0 items-center rounded-lg border p-0.5 text-xs">
             <button
               type="button"
               data-testid="eval-mode-native"
               onClick={() => setEvalViewMode('native')}
               className={cn(
-                'rounded-md px-2.5 py-1 font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors',
                 evalViewMode === 'native'
                   ? 'bg-surface-hover text-[#6EEDDE]'
                   : 'text-text-secondary hover:text-text-primary',
@@ -381,7 +426,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
               data-testid="eval-mode-phoenix"
               onClick={() => setEvalViewMode('phoenix')}
               className={cn(
-                'rounded-md px-2.5 py-1 font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors',
                 evalViewMode === 'phoenix'
                   ? 'bg-surface-hover text-[#6EEDDE]'
                   : 'text-text-secondary hover:text-text-primary',
@@ -396,7 +441,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
           <div
             role="tablist"
             aria-label={isZh ? '原生评测导航' : 'Native Evaluation Modules'}
-            className="border-border-light bg-surface-primary/85 inline-flex items-center gap-1 rounded-xl border p-1"
+            className="border-border-light bg-surface-primary/85 inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border p-1"
           >
             {(
               [
@@ -485,7 +530,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
               aria-pressed={nativeAssistantOpen}
               onClick={handleToggleNativeAssistant}
               className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors',
+                'inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors',
                 nativeAssistantOpen
                   ? 'border-border-medium bg-surface-hover text-[#6EEDDE]'
                   : 'border-border-light bg-surface-primary/80 text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -508,30 +553,76 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         </div>
       )}
 
-      {/* Keep-alive Arize Phoenix Frontend */}
+      {/* Keep-alive Arize Phoenix Frontend with On-Demand Wake / Standby */}
       <div
         className={cn(
           'relative min-h-0 flex-1 overflow-hidden',
           evalViewMode === 'phoenix' ? 'flex' : 'hidden',
         )}
       >
-        {!frameReady && (
-          <div className="bg-surface-canvas text-text-secondary absolute inset-0 z-10 flex items-center justify-center gap-2 text-xs">
-            <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-            <span>{isZh ? '正在加载评测引擎…' : 'Loading Evaluation Engine…'}</span>
+        {phoenixReachable === 'sleeping' ? (
+          <div className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="text-text-primary text-sm font-medium">
+              {isZh ? 'Phoenix 深度评测引擎当前处于休眠待命状态' : 'Phoenix Engine is in Standby Mode'}
+            </div>
+            <p className="max-w-md text-xs">
+              {isZh
+                ? '为节约内存与 CPU 开销，重型观测引擎在空闲时会自动休眠释放资源；点击下方按钮可按需唤醒，或直接切回原生评测模块。'
+                : 'To conserve memory and CPU, the heavy Phoenix observability engine sleeps while idle. Wake it on demand or use Native Eval.'}
+            </p>
+            {phoenixError && (
+              <div
+                role="alert"
+                data-testid="eval-phoenix-error"
+                className="max-w-md rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+              >
+                {phoenixError}
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="eval-phoenix-wake-btn"
+                onClick={() => void checkAndWakePhoenix(true)}
+                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+              >
+                {isZh ? '唤醒 Phoenix 服务' : 'Wake Phoenix'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEvalViewMode('native')}
+                className="border-border-medium hover:bg-surface-hover rounded-lg border px-3.5 py-1.5 text-xs font-medium"
+              >
+                {isZh ? '返回原生评测' : 'Back to Native Eval'}
+              </button>
+            </div>
           </div>
+        ) : phoenixReachable === 'checking' ? (
+          <div className="bg-surface-canvas text-text-secondary flex flex-1 items-center justify-center gap-2 text-xs">
+            <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
+            <span>{isZh ? '正在检测并唤醒 Phoenix 评测引擎…' : 'Waking Evaluation Engine…'}</span>
+          </div>
+        ) : (
+          <>
+            {!frameReady && (
+              <div className="bg-surface-canvas text-text-secondary absolute inset-0 z-10 flex items-center justify-center gap-2 text-xs">
+                <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
+                <span>{isZh ? '正在加载 Phoenix 评测引擎…' : 'Loading Evaluation Engine…'}</span>
+              </div>
+            )}
+            <iframe
+              ref={iframeRef}
+              data-testid="eval-phoenix-iframe"
+              title="VectorRAG Evaluation Engine"
+              src={iframeSrc}
+              onLoad={handleIframeLoad}
+              className={cn(
+                'h-full w-full border-0 transition-opacity duration-150',
+                frameReady ? 'opacity-100' : 'opacity-0',
+              )}
+            />
+          </>
         )}
-        <iframe
-          ref={iframeRef}
-          data-testid="eval-phoenix-iframe"
-          title="VectorRAG Evaluation Engine"
-          src={iframeSrc}
-          onLoad={handleIframeLoad}
-          className={cn(
-            'h-full w-full border-0 transition-opacity duration-150',
-            frameReady ? 'opacity-100' : 'opacity-0',
-          )}
-        />
 
         {/* Portal our main ComposerModelPicker directly into Phoenix's in-flow toolbar slot so
             Phoenix's permission popover naturally renders on top of it with zero flicker */}

@@ -282,7 +282,10 @@ function Listing({
       </p>
     );
   }
-  const loaded = activity.data?.pages.flatMap((page) => page.activity) ?? [];
+  const loaded =
+    activity.data?.pages.flatMap((page) =>
+      Array.isArray(page?.activity) ? page.activity.filter(Boolean) : [],
+    ) ?? [];
   const entries =
     extra == null || extra.length === 0
       ? loaded

@@ -401,6 +401,22 @@ export function ComposerModelPicker({
 
   const activeModel = models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
 
+  // Sync fallback selection to backend & storage if the previously active model was deleted (CHAT-06)
+  useEffect(() => {
+    if (!activeModel) return;
+    if (activeModelId && activeModel.id !== activeModelId) {
+      setActiveModelId(activeModel.id);
+      try {
+        localStorage.setItem(storageKey, activeModel.id);
+      } catch {
+        // ignore
+      }
+      void import('~/services/vectorApi')
+        .then(({ vectorApi }) => vectorApi.updateModel(activeModel.id, { is_default: true }))
+        .catch(() => undefined);
+    }
+  }, [activeModel?.id, activeModelId, storageKey]);
+
   const handleSelectModel = (id: string) => {
     setActiveModelId(id);
     try {
@@ -409,6 +425,9 @@ export function ComposerModelPicker({
     } catch {
       // ignore
     }
+    void import('~/services/vectorApi')
+      .then(({ vectorApi }) => vectorApi.updateModel(id, { is_default: true }))
+      .catch(() => undefined);
     setOpen(false);
   };
 

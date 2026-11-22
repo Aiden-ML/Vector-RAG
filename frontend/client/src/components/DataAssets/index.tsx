@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Database, Plus } from 'lucide-react';
 import type {
   AssetHubView,
@@ -10,6 +10,8 @@ import type {
   TimeRange,
 } from './types';
 import { INITIAL_DATA_HUB } from './data';
+import { fetchRealDataHubState } from './adapter';
+import { vectorApi } from '~/services/vectorApi';
 import DataCockpit from './DataCockpit';
 import AssetDetailDrawer from './AssetDetailDrawer';
 import KnowledgeBaseView, { type KbSubTab } from './KnowledgeBaseView';
@@ -24,39 +26,49 @@ import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import { cn } from '~/utils';
 
-const STORAGE_KEY = 'vector_data_hub_state_v7';
+const EMPTY_DATA_HUB: DataHubState = {
+  knowledgeBases: [],
+  databases: [],
+  jobs: [],
+  trends: {
+    today: [],
+    '7d': [],
+    '30d': [],
+  },
+  mcpConnectors: [],
+  accessLogs: [],
+};
 
-function loadInitialHubState(): DataHubState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as DataHubState;
-      if (parsed?.knowledgeBases && parsed?.databases) {
-        return {
-          ...INITIAL_DATA_HUB,
-          ...parsed,
-          mcpConnectors: parsed.mcpConnectors ?? INITIAL_DATA_HUB.mcpConnectors,
-          accessLogs: parsed.accessLogs ?? INITIAL_DATA_HUB.accessLogs,
-        };
-      }
+function buildDbGovernancePayload(src: DatabaseSource): Record<string, unknown> {
+  const tablesMap: Record<string, unknown> = {};
+  for (const t of src.tables) {
+    const colsMap: Record<string, unknown> = {};
+    for (const c of t.columns) {
+      colsMap[c.name] = {
+        alias: c.alias,
+        comment: c.comment,
+        mask: c.maskRule,
+        data_type: c.dataType,
+      };
     }
-  } catch {
-    // ignore storage errors
+    tablesMap[t.name] = {
+      alias: t.alias,
+      agent_whitelist: t.agentWhitelist,
+      columns: colsMap,
+      sql_templates: t.sqlTemplates,
+    };
   }
-  return INITIAL_DATA_HUB;
-}
-
-function persistHubState(next: DataHubState) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore quota errors
-  }
+  return {
+    host: src.host,
+    sync_mode: src.syncMode,
+    sync_schedule: src.syncSchedule,
+    tables: tablesMap,
+  };
 }
 
 export default function DataAssetsPage() {
   const isSmallScreen = useDrawerViewport();
-  const [hub, setHub] = useState<DataHubState>(() => loadInitialHubState());
+  const [hub, setHub] = useState<DataHubState>(EMPTY_DATA_HUB);
   const [view, setView] = useState<AssetHubView>('dashboard');
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
 
@@ -71,13 +83,34 @@ export default function DataAssetsPage() {
 
   const [showCreateKb, setShowCreateKb] = useState(false);
   const [showCreateDb, setShowCreateDb] = useState(false);
+  const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const backendConnectedRef = useRef<boolean>(false);
+
+  const refreshFromBackend = useCallback(async () => {
+    try {
+      const realState = await fetchRealDataHubState();
+      backendConnectedRef.current = true;
+      setBackendConnected(true);
+      setBackendError(null);
+      setHub(realState);
+    } catch (err) {
+      backendConnectedRef.current = false;
+      setBackendConnected(false);
+      setBackendError(
+        err instanceof Error
+          ? `数据中台后端暂不可用：${err.message}`
+          : '数据中台后端暂不可用，请检查 Vector API 服务状态',
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshFromBackend();
+  }, [refreshFromBackend]);
 
   const updateHub = useCallback((updater: (prev: DataHubState) => DataHubState) => {
-    setHub((prev) => {
-      const next = updater(prev);
-      persistHubState(next);
-      return next;
-    });
+    setHub((prev) => updater(prev));
   }, []);
 
   const handleNavigateView = useCallback(
@@ -106,23 +139,55 @@ export default function DataAssetsPage() {
   );
 
   const handleReconnectDb = useCallback(
-    (sourceId: string) => {
-      updateHub((prev) => ({
-        ...prev,
-        databases: prev.databases.map((src) =>
-          src.id === sourceId
-            ? {
-                ...src,
-                status: 'online',
-                lastError: undefined,
-                lastSyncAt: '刚刚',
-                lastSyncDurationSec: 0.9,
-              }
-            : src,
-        ),
-      }));
+    async (sourceId: string) => {
+      try {
+        const res = await vectorApi.probeDbConnection(sourceId);
+        if (res && res.ok !== false) {
+          await refreshFromBackend();
+          updateHub((prev) => ({
+            ...prev,
+            databases: prev.databases.map((src) =>
+              src.id === sourceId
+                ? {
+                    ...src,
+                    status: 'online',
+                    lastError: undefined,
+                    lastSyncAt: '刚刚',
+                    lastSyncDurationSec: Number(((res.latency_ms || 0) / 1000).toFixed(2)),
+                  }
+                : src,
+            ),
+          }));
+        } else {
+          updateHub((prev) => ({
+            ...prev,
+            databases: prev.databases.map((src) =>
+              src.id === sourceId
+                ? {
+                    ...src,
+                    status: 'disconnected',
+                    lastError: res?.message || '数据库重连失败',
+                  }
+                : src,
+            ),
+          }));
+        }
+      } catch (err) {
+        updateHub((prev) => ({
+          ...prev,
+          databases: prev.databases.map((src) =>
+            src.id === sourceId
+              ? {
+                  ...src,
+                  status: 'disconnected',
+                  lastError: err instanceof Error ? err.message : '数据库重连失败',
+                }
+              : src,
+          ),
+        }));
+      }
     },
-    [updateHub],
+    [refreshFromBackend, updateHub],
   );
 
   const handleReconnectMcp = useCallback(
@@ -139,16 +204,69 @@ export default function DataAssetsPage() {
 
   const handleUpdateKb = useCallback(
     (kbId: string, updater: (kb: KnowledgeBaseAsset) => KnowledgeBaseAsset) => {
-      updateHub((prev) => ({
-        ...prev,
-        knowledgeBases: prev.knowledgeBases.map((kb) => (kb.id === kbId ? updater(kb) : kb)),
-      }));
+      updateHub((prev) => {
+        const before = prev.knowledgeBases.find((kb) => kb.id === kbId);
+        const nextList = prev.knowledgeBases.map((kb) => (kb.id === kbId ? updater(kb) : kb));
+        const after = nextList.find((kb) => kb.id === kbId);
+        if (backendConnectedRef.current && before && after) {
+          const permChanged =
+            before.enabled !== after.enabled ||
+            JSON.stringify(before.authorizedProjects) !== JSON.stringify(after.authorizedProjects) ||
+            JSON.stringify(before.authorizedSubAgents) !== JSON.stringify(after.authorizedSubAgents);
+          if (permChanged) {
+            void vectorApi
+              .upsertAssetPermission('source', kbId, {
+                enabled: after.enabled,
+                allowed_projects: after.authorizedProjects,
+                allowed_subagents: after.authorizedSubAgents,
+              })
+              .catch(() => undefined);
+          }
+          const cfgChanged =
+            before.name !== after.name ||
+            before.domain !== after.domain ||
+            before.description !== after.description ||
+            before.chunkSize !== after.chunkSize ||
+            before.chunkOverlap !== after.chunkOverlap ||
+            before.chunkStrategy !== after.chunkStrategy ||
+            before.enableOcr !== after.enableOcr ||
+            before.tableToMarkdown !== after.tableToMarkdown ||
+            before.defaultRetrieval !== after.defaultRetrieval;
+          if (cfgChanged) {
+            void vectorApi
+              .updateSource(kbId, {
+                name: after.name,
+                config: {
+                  domain: after.domain,
+                  description: after.description,
+                  chunk_size: Math.max(256, after.chunkSize),
+                  chunk_overlap: Math.max(0, after.chunkOverlap),
+                  chunk_strategy: after.chunkStrategy,
+                  enable_ocr: after.enableOcr,
+                  table_to_markdown: after.tableToMarkdown,
+                  default_retrieval: after.defaultRetrieval,
+                },
+              })
+              .catch(() => undefined);
+          }
+        }
+        return {
+          ...prev,
+          knowledgeBases: nextList,
+        };
+      });
     },
     [updateHub],
   );
 
   const handleDeleteKb = useCallback(
     (kbId: string) => {
+      if (backendConnectedRef.current) {
+        void vectorApi
+          .deleteSource(kbId)
+          .then(() => refreshFromBackend())
+          .catch(() => undefined);
+      }
       setDrawerTarget((curr) => (curr?.kind === 'kb' && curr.id === kbId ? null : curr));
       updateHub((prev) => {
         const remaining = prev.knowledgeBases.filter((kb) => kb.id !== kbId);
@@ -162,21 +280,76 @@ export default function DataAssetsPage() {
         };
       });
     },
-    [updateHub, selectedKbId],
+    [updateHub, selectedKbId, refreshFromBackend],
   );
 
   const handleUpdateSource = useCallback(
     (sourceId: string, updater: (src: DatabaseSource) => DatabaseSource) => {
-      updateHub((prev) => ({
-        ...prev,
-        databases: prev.databases.map((src) => (src.id === sourceId ? updater(src) : src)),
-      }));
+      updateHub((prev) => {
+        const before = prev.databases.find((s) => s.id === sourceId);
+        const nextDatabases = prev.databases.map((src) =>
+          src.id === sourceId ? updater(src) : src,
+        );
+        const after = nextDatabases.find((s) => s.id === sourceId);
+        if (backendConnectedRef.current && before && after) {
+          const govChanged =
+            before.host !== after.host ||
+            before.syncMode !== after.syncMode ||
+            before.syncSchedule !== after.syncSchedule ||
+            JSON.stringify(before.tables.map((t) => ({ id: t.id, wl: t.agentWhitelist, cols: t.columns, tpl: t.sqlTemplates }))) !==
+              JSON.stringify(after.tables.map((t) => ({ id: t.id, wl: t.agentWhitelist, cols: t.columns, tpl: t.sqlTemplates })));
+          if (govChanged) {
+            void vectorApi
+              .updateDbGovernance(sourceId, buildDbGovernancePayload(after))
+              .catch(() => undefined);
+          }
+          const firstBefore = before.tables[0];
+          const firstAfter = after.tables[0];
+          if (
+            firstBefore &&
+            firstAfter &&
+            (JSON.stringify(firstBefore.authorizedProjects) !==
+              JSON.stringify(firstAfter.authorizedProjects) ||
+              JSON.stringify(firstBefore.authorizedSubAgents) !==
+                JSON.stringify(firstAfter.authorizedSubAgents))
+          ) {
+            void vectorApi
+              .upsertAssetPermission('db_connection', sourceId, {
+                enabled: after.tables.some((t) => t.agentWhitelist),
+                allowed_projects: firstAfter.authorizedProjects,
+                allowed_subagents: firstAfter.authorizedSubAgents,
+              })
+              .catch(() => undefined);
+          }
+          if (before.tables.length !== after.tables.length) {
+            const specs = after.tables.map((t) => {
+              const dot = t.name.indexOf('.');
+              return {
+                schema_name: dot >= 0 ? t.name.slice(0, dot) : 'public',
+                table_name: dot >= 0 ? t.name.slice(dot + 1) : t.name,
+                index_mode: 'batch' as const,
+              };
+            });
+            void vectorApi.updateDbTables(sourceId, specs).catch(() => undefined);
+          }
+        }
+        return {
+          ...prev,
+          databases: nextDatabases,
+        };
+      });
     },
     [updateHub],
   );
 
   const handleDeleteSource = useCallback(
     (sourceId: string) => {
+      if (backendConnectedRef.current) {
+        void vectorApi
+          .deleteDbConnection(sourceId)
+          .then(() => refreshFromBackend())
+          .catch(() => undefined);
+      }
       updateHub((prev) => {
         const removedTableIds = new Set(
           prev.databases.find((s) => s.id === sourceId)?.tables.map((t) => t.id) ?? [],
@@ -201,13 +374,51 @@ export default function DataAssetsPage() {
 
   const handleUpdateTable = useCallback(
     (tableId: string, updater: (tbl: DataTableAsset) => DataTableAsset) => {
-      updateHub((prev) => ({
-        ...prev,
-        databases: prev.databases.map((src) => ({
-          ...src,
-          tables: src.tables.map((t) => (t.id === tableId ? updater(t) : t)),
-        })),
-      }));
+      updateHub((prev) => {
+        let changedSource: DatabaseSource | null = null;
+        let changedTableBefore: DataTableAsset | null = null;
+        let changedTableAfter: DataTableAsset | null = null;
+        const nextDatabases = prev.databases.map((src) => {
+          const hit = src.tables.find((t) => t.id === tableId);
+          if (!hit) return src;
+          changedTableBefore = hit;
+          const updatedTable = updater(hit);
+          changedTableAfter = updatedTable;
+          const nextSrc = {
+            ...src,
+            tables: src.tables.map((t) => (t.id === tableId ? updatedTable : t)),
+          };
+          changedSource = nextSrc;
+          return nextSrc;
+        });
+        if (backendConnectedRef.current && changedSource && changedTableBefore && changedTableAfter) {
+          const src = changedSource as DatabaseSource;
+          const tbBefore = changedTableBefore as DataTableAsset;
+          const tbAfter = changedTableAfter as DataTableAsset;
+          void vectorApi
+            .updateDbGovernance(src.id, buildDbGovernancePayload(src))
+            .catch(() => undefined);
+          if (
+            tbBefore.agentWhitelist !== tbAfter.agentWhitelist ||
+            JSON.stringify(tbBefore.authorizedProjects) !==
+              JSON.stringify(tbAfter.authorizedProjects) ||
+            JSON.stringify(tbBefore.authorizedSubAgents) !==
+              JSON.stringify(tbAfter.authorizedSubAgents)
+          ) {
+            void vectorApi
+              .upsertAssetPermission('db_connection', src.id, {
+                enabled: src.tables.some((t) => t.agentWhitelist),
+                allowed_projects: tbAfter.authorizedProjects,
+                allowed_subagents: tbAfter.authorizedSubAgents,
+              })
+              .catch(() => undefined);
+          }
+        }
+        return {
+          ...prev,
+          databases: nextDatabases,
+        };
+      });
     },
     [updateHub],
   );
@@ -216,10 +427,28 @@ export default function DataAssetsPage() {
     (tableId: string) => {
       setDrawerTarget((curr) => (curr?.kind === 'table' && curr.id === tableId ? null : curr));
       updateHub((prev) => {
-        const nextDatabases = prev.databases.map((src) => ({
-          ...src,
-          tables: src.tables.filter((t) => t.id !== tableId),
-        }));
+        let ownerId: string | null = null;
+        let remainingSpecs: Array<{ schema_name: string; table_name: string; index_mode: 'batch' }> = [];
+        const nextDatabases = prev.databases.map((src) => {
+          if (!src.tables.some((t) => t.id === tableId)) return src;
+          ownerId = src.id;
+          const remainingTables = src.tables.filter((t) => t.id !== tableId);
+          remainingSpecs = remainingTables.map((t) => {
+            const dot = t.name.indexOf('.');
+            return {
+              schema_name: dot >= 0 ? t.name.slice(0, dot) : 'public',
+              table_name: dot >= 0 ? t.name.slice(dot + 1) : t.name,
+              index_mode: 'batch' as const,
+            };
+          });
+          return {
+            ...src,
+            tables: remainingTables,
+          };
+        });
+        if (backendConnectedRef.current && ownerId) {
+          void vectorApi.updateDbTables(ownerId, remainingSpecs).catch(() => undefined);
+        }
         if (selectedTableId === tableId) {
           const nextTbl = nextDatabases.flatMap((s) => s.tables)[0];
           if (nextTbl) setSelectedTableId(nextTbl.id);
@@ -247,6 +476,12 @@ export default function DataAssetsPage() {
 
   const handleRetryJob = useCallback(
     (jobId: string) => {
+      if (backendConnected) {
+        void vectorApi
+          .retryJob(jobId)
+          .then(() => refreshFromBackend())
+          .catch(() => undefined);
+      }
       updateHub((prev) => ({
         ...prev,
         jobs: prev.jobs.map((j) =>
@@ -260,6 +495,33 @@ export default function DataAssetsPage() {
   );
 
   const handleCreateKb = (payload: CreateKbPayload) => {
+    if (backendConnectedRef.current) {
+      void vectorApi
+        .createSource({
+          name: payload.name,
+          kind: 'file',
+          config: {
+            domain: payload.domain,
+            description: payload.description,
+            chunk_size: payload.chunkSize,
+            chunk_overlap: payload.chunkOverlap,
+          },
+        })
+        .then(async (created) => {
+          await vectorApi
+            .upsertAssetPermission('source', created.id, {
+              enabled: true,
+              allowed_projects: payload.authorizedProjects,
+              allowed_subagents: ['Vector 主智能体'],
+            })
+            .catch(() => undefined);
+          await refreshFromBackend();
+          setSelectedKbId(created.id);
+          setView('kb');
+        })
+        .catch(() => undefined);
+      return;
+    }
     const newKb: KnowledgeBaseAsset = {
       id: `kb-${Date.now()}`,
       name: payload.name,
@@ -289,6 +551,32 @@ export default function DataAssetsPage() {
   };
 
   const handleCreateDb = (payload: CreateDbPayload) => {
+    if (backendConnectedRef.current && payload.dsn) {
+      const tables =
+        payload.discoveredTables && payload.discoveredTables.length > 0
+          ? payload.discoveredTables
+          : [];
+      void vectorApi
+        .createDbConnection({
+          name: payload.name,
+          dsn: payload.dsn,
+          tables,
+        })
+        .then(async (created) => {
+          await vectorApi
+            .upsertAssetPermission('db_connection', created.id, {
+              enabled: true,
+              allowed_projects: ['数据分析与 SQL 审计'],
+              allowed_subagents: ['数据查询 SubAgent'],
+            })
+            .catch(() => undefined);
+          await refreshFromBackend();
+          setSelectedTableId('');
+          setView('db');
+        })
+        .catch(() => undefined);
+      return;
+    }
     const tblId = `tbl-${Date.now()}`;
     const srcId = `src-${Date.now()}`;
     const newSource: DatabaseSource = {
@@ -466,6 +754,23 @@ export default function DataAssetsPage() {
         )}
       </header>
 
+      {backendError && (
+        <div
+          role="alert"
+          data-testid="assets-backend-error"
+          className="border-b border-red-500/30 bg-red-500/10 px-5 py-2.5 text-xs text-red-300 flex items-center justify-between gap-3"
+        >
+          <span>{backendError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshFromBackend()}
+            className="shrink-0 rounded-md border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-100 hover:bg-red-500/30"
+          >
+            重试连接
+          </button>
+        </div>
+      )}
+
       {/* Main Content Canvas — Breathable page scroll + generous internal list caps */}
       <main className="flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto w-full max-w-[1600px]">
@@ -491,6 +796,7 @@ export default function DataAssetsPage() {
               onUpdateKb={handleUpdateKb}
               onDeleteKb={handleDeleteKb}
               onOpenCreateKb={() => setShowCreateKb(true)}
+              onRefreshBackend={refreshFromBackend}
             />
           )}
 

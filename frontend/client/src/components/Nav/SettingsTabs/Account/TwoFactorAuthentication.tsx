@@ -97,9 +97,22 @@ const TwoFactorAuthentication: React.FC = () => {
 
   const handleGenerateQRCode = useCallback(() => {
     enable2FAMutate(undefined, {
-      onSuccess: ({ otpauthUrl, backupCodes }) => {
+      onSuccess: (res) => {
+        const otpauthUrl = res?.otpauthUrl;
+        const backupCodes = Array.isArray(res?.backupCodes) ? res.backupCodes : [];
+        const extractedSecret =
+          typeof otpauthUrl === 'string' && otpauthUrl.includes('secret=')
+            ? otpauthUrl.split('secret=')[1]?.split('&')[0] ?? ''
+            : '';
+        if (!otpauthUrl || !extractedSecret) {
+          showToast({
+            message: localize('com_ui_2fa_generate_error'),
+            status: 'error',
+          });
+          return;
+        }
         setOtpauthUrl(otpauthUrl);
-        setSecret(otpauthUrl.split('secret=')[1].split('&')[0]);
+        setSecret(extractedSecret);
         setBackupCodes(backupCodes);
         setPhase('qr');
       },

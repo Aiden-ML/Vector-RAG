@@ -139,7 +139,7 @@ function RootLayout() {
     },
     [setSidebarExpanded],
   );
-  const { isAuthenticated, logout, user } = useAuthContext();
+  const { isAuthenticated, isAuthReady, logout, user } = useAuthContext();
   /** Releases feature-catalog queries after first paint on browser idle. */
   useCatalogWarmup(isAuthenticated);
 
@@ -195,8 +195,12 @@ function RootLayout() {
     logout('/login?redirect=false');
   };
 
-  if (!isAuthenticated) {
+  if (!isAuthReady) {
     return null;
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace={true} />;
   }
 
   return (

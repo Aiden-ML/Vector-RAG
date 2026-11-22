@@ -33,18 +33,29 @@ export function setVectorUserId(userId: string): void {
 
 export function getVectorJwtToken(): string | null {
   try {
-    return window.localStorage.getItem(JWT_TOKEN_KEY) || null;
+    return (
+      window.localStorage.getItem(JWT_TOKEN_KEY) ||
+      window.sessionStorage.getItem(JWT_TOKEN_KEY) ||
+      null
+    );
   } catch {
     return null;
   }
 }
 
-export function setVectorJwtToken(token: string | null): void {
+export function setVectorJwtToken(token: string | null, remember = true): void {
   try {
     if (token) {
-      window.localStorage.setItem(JWT_TOKEN_KEY, token);
+      if (remember) {
+        window.localStorage.setItem(JWT_TOKEN_KEY, token);
+        window.sessionStorage.removeItem(JWT_TOKEN_KEY);
+      } else {
+        window.sessionStorage.setItem(JWT_TOKEN_KEY, token);
+        window.localStorage.removeItem(JWT_TOKEN_KEY);
+      }
     } else {
       window.localStorage.removeItem(JWT_TOKEN_KEY);
+      window.sessionStorage.removeItem(JWT_TOKEN_KEY);
     }
     window.dispatchEvent(new CustomEvent('vector-auth-changed'));
   } catch {
@@ -785,6 +796,16 @@ export const vectorApi = {
     }>('/v1/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   authMe: () =>
     requestJson<{ user_id: string; email: string | null; display_name: string }>('/v1/auth/me'),
+  authUpdateMe: (body: { email?: string; display_name?: string }) =>
+    requestJson<{ user_id: string; email: string | null; display_name: string }>('/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  authChangePassword: (body: { current_password: string; new_password: string }) =>
+    requestJson<{ status: string }>('/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // User Models (D2)
   listUserModels: () => requestJson<VectorUserModel[]>('/v1/models'),

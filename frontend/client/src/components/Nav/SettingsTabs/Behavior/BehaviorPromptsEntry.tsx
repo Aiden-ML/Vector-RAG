@@ -1,4 +1,5 @@
 import { Suspense, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { NotebookPen } from 'lucide-react';
 import {
   Button,
@@ -7,7 +8,9 @@ import {
   OGDialogHeader,
   OGDialogTitle,
 } from '@librechat/client';
+import type { ChatFormValues } from '~/common';
 import { lazyWithRecovery } from '~/lib/assets/lazy';
+import { ChatFormProvider, PromptGroupsProvider } from '~/Providers';
 import { useLocalize } from '~/hooks';
 
 const PromptsPanel = lazyWithRecovery(() => import('~/components/SidePanel/Prompts/Panel'));
@@ -15,6 +18,9 @@ const PromptsPanel = lazyWithRecovery(() => import('~/components/SidePanel/Promp
 export default function BehaviorPromptsEntry() {
   const localize = useLocalize();
   const [open, setOpen] = useState(false);
+  const methods = useForm<ChatFormValues>({
+    defaultValues: { text: '' },
+  });
 
   return (
     <>
@@ -49,9 +55,13 @@ export default function BehaviorPromptsEntry() {
               <OGDialogTitle>{localize('com_ui_prompts')}</OGDialogTitle>
             </OGDialogHeader>
             <div className="flex h-[65vh] min-h-[24rem] flex-col overflow-y-auto px-1">
-              <Suspense fallback={null}>
-                <PromptsPanel />
-              </Suspense>
+              <ChatFormProvider {...methods}>
+                <PromptGroupsProvider>
+                  <Suspense fallback={null}>
+                    <PromptsPanel />
+                  </Suspense>
+                </PromptGroupsProvider>
+              </ChatFormProvider>
             </div>
           </OGDialogContent>
         </OGDialog>

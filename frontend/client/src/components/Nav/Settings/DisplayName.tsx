@@ -14,6 +14,7 @@ import {
 import type { TUser } from 'librechat-data-provider';
 import { useGetUserQuery } from '~/data-provider';
 import { useLocalize } from '~/hooks';
+import { getVectorJwtToken, vectorApi } from '~/services/vectorApi';
 
 export default function DisplayName() {
   const localize = useLocalize();
@@ -26,6 +27,9 @@ export default function DisplayName() {
   const invalid = !parsed.success && draft !== (user?.name ?? '');
   const mutation = useMutation([MutationKeys.updateDisplayName], dataService.updateDisplayName, {
     onSuccess: async ({ name }) => {
+      if (getVectorJwtToken() && name) {
+        await vectorApi.authUpdateMe({ display_name: name }).catch(() => undefined);
+      }
       await client.cancelQueries([QueryKeys.user]);
       client.setQueryData<TUser>([QueryKeys.user], (current) => current && { ...current, name });
       setOpen(false);

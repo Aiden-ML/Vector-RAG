@@ -58,6 +58,7 @@ import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilte
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
 import { resetFacetsAtom } from '~/components/Conversations/facets';
 import { resetMCPStateAtom } from '~/store/mcp';
+import { setVectorJwtToken } from '~/services/vectorApi';
 import useTimeout from './useTimeout';
 import store from '~/store';
 
@@ -232,7 +233,7 @@ const AuthContextProvider = ({
       clearLogoutPending();
       setError(undefined);
       const redirect =
-        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/c/new';
+        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/chat';
       setUserContext({ token, isAuthenticated: true, user, redirect });
     },
     onError: (error: TResError | unknown) => {
@@ -290,6 +291,12 @@ const AuthContextProvider = ({
     (redirect?: string) => {
       clearPostLoginRedirect();
       clearTwoFactorSetupToken();
+      setVectorJwtToken(null);
+      try {
+        window.localStorage.setItem('vector_logout_broadcast', String(Date.now()));
+      } catch {
+        // ignore storage errors
+      }
       if (redirect) {
         logoutRedirectRef.current = redirect;
       }
@@ -298,10 +305,28 @@ const AuthContextProvider = ({
     [logoutMutate],
   );
 
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'vector_logout_broadcast' && ev.newValue) {
+        setVectorJwtToken(null);
+        setToken(undefined);
+        setTokenHeader(undefined);
+        setUser(undefined);
+        setIsAuthenticated(false);
+        setQueriesEnabled(false);
+        if (!isLoginRoute(window.location.pathname)) {
+          navigate('/login', { replace: true });
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [navigate, setQueriesEnabled, setUser]);
+
   const completeAuthentication = useCallback(
     (authenticatedToken: string, authenticatedUser: t.TUser) => {
       const redirect =
-        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/c/new';
+        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/chat';
       /** The enrollment credential has done its job; do not leave it live in the tab. */
       clearTwoFactorSetupToken();
       clearLogoutPending();

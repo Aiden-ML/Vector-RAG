@@ -38,6 +38,7 @@ import type {
 } from './types';
 import { AVAILABLE_PROJECTS, AVAILABLE_SUBAGENTS } from './data';
 import { DarkCheckbox } from './Controls';
+import { vectorApi } from '~/services/vectorApi';
 import { cn } from '~/utils';
 
 export type KbSubTab = 'docs' | 'chunking' | 'recall' | 'permissions';
@@ -51,6 +52,7 @@ interface KnowledgeBaseViewProps {
   onUpdateKb: (kbId: string, updater: (kb: KnowledgeBaseAsset) => KnowledgeBaseAsset) => void;
   onDeleteKb: (kbId: string) => void;
   onOpenCreateKb: () => void;
+  onRefreshBackend?: () => Promise<void>;
 }
 
 const STRATEGY_LABELS: Record<ChunkStrategy, string> = {
@@ -124,6 +126,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   onUpdateKb,
   onDeleteKb,
   onOpenCreateKb,
+  onRefreshBackend,
 }: KnowledgeBaseViewProps) {
   const [subTab, setSubTab] = useState<KbSubTab>(initialSubTab);
   const [kbSearch, setKbSearch] = useState('');
@@ -139,8 +142,20 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   const [chunkDraft, setChunkDraft] = useState('');
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadName, setUploadName] = useState('');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadType, setUploadType] = useState<KnowledgeDocument['fileType']>('pdf');
   const [uploadSimulateError, setUploadSimulateError] = useState(false);
+
+  // Real recall sandbox state (KB-04)
+  const [recallLoading, setRecallLoading] = useState(false);
+  const [recallError, setRecallError] = useState<string | null>(null);
+  const [realRecallHits, setRealRecallHits] = useState<
+    Array<{ docName: string; chunk: KnowledgeChunk; score: number }>
+  >([]);
+  const [reindexing, setReindexing] = useState(false);
 
   // Error recovery state inside slide-over drawer
   const [fixDraftText, setFixDraftText] = useState('');
@@ -216,6 +231,83 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     }
   }, [taskDrawerDoc?.id]);
 
+  // Hydrate real document lineage & parent chunks when inspecting a ready document (KB-03)
+  useEffect(() => {
+    if (!activeKb || !inspectedDoc) return;
+    if (inspectedDoc.rawText && inspectedDoc.chunks.length > 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const lineage = await vectorApi.getDocLineage(inspectedDoc.id);
+        if (cancelled) return;
+        const parentTexts: string[] = [];
+        const chunks: KnowledgeChunk[] = [];
+        const rawParents = (lineage as unknown as {
+          parent_chunks?: Array<{ id?: string; chunk_id?: string; content?: string; text?: string; section?: string; tokens?: number }>;
+          chunks?: Array<{ id?: string; chunk_id?: string; content?: string; text?: string; section?: string; tokens?: number }>;
+          raw_text?: string;
+        });
+        const list = rawParents.parent_chunks || rawParents.chunks || [];
+        if (Array.isArray(list) && list.length > 0) {
+          list.forEach((item, idx) => {
+            const text = item.content || item.text || '';
+            if (text) parentTexts.push(text);
+            chunks.push({
+              id: item.id || item.chunk_id || `chunk-${inspectedDoc.id}-${idx + 1}`,
+              index: idx + 1,
+              section: item.section || `分段 ${idx + 1}`,
+              content: text,
+              tokens: item.tokens || Math.max(10, Math.round(text.length * 0.7)),
+              vectorReady: true,
+              enabled: true,
+            });
+          });
+        } else {
+          // Try fetching via RAG search scoped to this source as fallback for published content
+          const versions = await vectorApi.listDocVersions(inspectedDoc.id).catch(() => []);
+          const activeVer = versions.find((v) => v.status === 'published') || versions[0];
+          const fallbackText =
+            rawParents.raw_text ||
+            (activeVer
+              ? `文档：${inspectedDoc.name}\n版本：v${activeVer.version} (${activeVer.status})\n状态：已发布并完成向量索引`
+              : '');
+          if (fallbackText) {
+            parentTexts.push(fallbackText);
+            chunks.push({
+              id: `ver-${inspectedDoc.id}`,
+              index: 1,
+              section: activeVer ? `v${activeVer.version}` : '已发布版本',
+              content: fallbackText,
+              tokens: Math.max(10, Math.round(fallbackText.length * 0.7)),
+              vectorReady: true,
+              enabled: true,
+            });
+          }
+        }
+        if (parentTexts.length > 0 || chunks.length > 0) {
+          onUpdateKb(activeKb.id, (kb) => ({
+            ...kb,
+            documents: kb.documents.map((d) =>
+              d.id === inspectedDoc.id
+                ? {
+                    ...d,
+                    rawText: rawParents.raw_text || parentTexts.join('\n\n'),
+                    chunks,
+                    chunkCount: chunks.length,
+                  }
+                : d,
+            ),
+          }));
+        }
+      } catch {
+        // ignore lineage fetch error
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeKb?.id, inspectedDoc?.id]);
+
   const overviewStats = useMemo(() => {
     const allDocs = knowledgeBases.flatMap((kb) => kb.documents);
     const readyDocs = allDocs.filter((d) => d.status === 'ready').length;
@@ -253,37 +345,43 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     });
   }, [activeKb, docSearch, docFilter]);
 
-  const recallResults = useMemo(() => {
-    if (!activeKb || !recallQuery.trim()) return [];
-    const tokens = recallQuery
-      .toLowerCase()
-      .split(/[\s,，。？?、/]+/)
-      .filter((t) => t.length >= 2);
-    const modeBoost =
-      recallMode === 'hybrid_rerank' ? 0.08 : recallMode === 'vector' ? 0.03 : 0.0;
-
-    const scored: Array<{ docName: string; chunk: KnowledgeChunk; score: number }> = [];
-    for (const doc of activeKb.documents) {
-      if (doc.status !== 'ready') continue;
-      for (const chunk of doc.chunks) {
-        if (!chunk.enabled) continue;
-        const lower = `${chunk.section ?? ''} ${chunk.content}`.toLowerCase();
-        const matched = tokens.filter((t) => lower.includes(t));
-        const base =
-          matched.length > 0
-            ? 0.64 + Math.min(0.27, matched.length * 0.085)
-            : recallMode === 'bm25'
-              ? 0.18
-              : 0.42;
-        scored.push({
-          docName: doc.name,
-          chunk,
-          score: Math.min(0.99, Number((base + modeBoost).toFixed(2))),
-        });
-      }
+  const handleRunRecall = async () => {
+    if (!activeKb || !recallQuery.trim()) return;
+    setRecallLoading(true);
+    setRecallError(null);
+    setRecallRan(true);
+    try {
+      const apiMode =
+        recallMode === 'vector' ? 'dense' : recallMode === 'bm25' ? 'bm25' : 'hybrid';
+      const res = await vectorApi.searchRag({
+        query: recallQuery.trim(),
+        source_ids: [activeKb.id],
+        mode: apiMode,
+        top_k: 6,
+      });
+      const hits = (res.hits || []).map((h, idx) => ({
+        docName: h.file_path || h.doc_id || '文档片段',
+        score: typeof h.score === 'number' ? h.score : 0,
+        chunk: {
+          id: h.chunk_id || `hit-${idx}`,
+          index: idx + 1,
+          section: h.version ? `v${h.version}` : undefined,
+          content: h.content || h.parent_content || '',
+          tokens: Math.max(10, Math.round((h.content || '').length * 0.7)),
+          vectorReady: true,
+          enabled: true,
+        },
+      }));
+      setRealRecallHits(hits);
+    } catch (err) {
+      setRealRecallHits([]);
+      setRecallError(err instanceof Error ? err.message : '召回检索请求失败');
+    } finally {
+      setRecallLoading(false);
     }
-    return scored.sort((a, b) => b.score - a.score).slice(0, 6);
-  }, [activeKb, recallQuery, recallMode, recallRan]);
+  };
+
+  const recallResults = realRecallHits;
 
   const scheduleStep = (fn: () => void, delayMs: number) => {
     const id = window.setTimeout(fn, delayMs);
@@ -439,102 +537,110 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     }, elapsed + 400);
   };
 
-  const handleAddUpload = () => {
+  const handleAddUpload = async () => {
     if (!activeKb) return;
-    const trimmed = uploadName.trim();
-    if (!trimmed) return;
-    const docId = `doc-${Date.now()}`;
-    const newDoc: KnowledgeDocument = {
-      id: docId,
-      name: trimmed,
-      fileType: uploadType,
-      sizeLabel: uploadType === 'web' ? '480 KB' : '1.6 MB',
-      status: 'parsing',
-      progress: 12,
-      pipelineMode: 'ingest',
-      pipelineStages: [
-        { key: 'upload', label: '文件上传', status: 'running' },
-        { key: 'parse', label: '文档解析', status: 'pending' },
-        { key: 'chunk', label: '切片分块', status: 'pending' },
-        { key: 'embed', label: '向量写入', status: 'pending' },
-      ],
-      chunkCount: 0,
-      enabled: false,
-      updatedAt: '刚刚',
-      metadata: { 部门: activeKb.domain, 年份: '2026', 类型: uploadType.toUpperCase() },
-      rawText: `# ${trimmed}\n\n正在执行解析与向量化…`,
-      chunks: [],
-    };
-    const simulateFail = uploadSimulateError;
-    onUpdateKb(activeKb.id, (kb) => ({ ...kb, documents: [newDoc, ...kb.documents] }));
-    setUploadName('');
-    setUploadSimulateError(false);
-    setShowUploadModal(false);
-    runIngestPipeline(activeKb.id, docId, 0, {
-      simulateFailAtChunk: simulateFail,
-      chunkStrategyLabel: STRATEGY_LABELS[activeKb.chunkStrategy],
-      vectorDim: activeKb.vectorDim,
-    });
+    if (uploadType === 'web') {
+      setUploadError('当前后端暂不支持直接抓取网页 URL，请将网页内容保存为 Markdown/PDF 文件后上传');
+      return;
+    }
+    const filesToUpload = uploadFiles.length > 0 ? uploadFiles : uploadFile ? [uploadFile] : [];
+    if (filesToUpload.length === 0) {
+      setUploadError('请先选择真实的本地文件后再上传（不允许仅输入文件名）');
+      return;
+    }
+    setUploading(true);
+    setUploadError(null);
+    try {
+      for (const file of filesToUpload) {
+        await vectorApi.uploadDocument(activeKb.id, file, {
+          file_path: file.name,
+        });
+      }
+      setUploadName('');
+      setUploadFile(null);
+      setUploadFiles([]);
+      setUploadSimulateError(false);
+      setShowUploadModal(false);
+      if (onRefreshBackend) {
+        await onRefreshBackend();
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '文档上传失败，请检查后端服务状态');
+    } finally {
+      setUploading(false);
+    }
   };
 
-  const handleDeleteDoc = (docId: string) => {
+  const handleDeleteDoc = async (docId: string) => {
     if (!activeKb) return;
     if (inspectDocId === docId) setInspectDocId(null);
     if (taskDrawerDocId === docId) setTaskDrawerDocId(null);
-    const deleteStages: Array<{ key: DocPipelineStage['key']; label: string; progress: number }> = [
-      { key: 'detach', label: '摘除路由', progress: 28 },
-      { key: 'purge_vector', label: '清理向量', progress: 68 },
-      { key: 'remove_file', label: '删除原文件', progress: 96 },
-    ];
-    deleteStages.forEach((step, idx) => {
-      scheduleStep(() => {
-        onUpdateKb(activeKb.id, (kb) => ({
-          ...kb,
-          documents: kb.documents.map((d) =>
-            d.id === docId
-              ? {
-                  ...d,
-                  status: 'deleting',
-                  pipelineMode: 'delete',
-                  enabled: false,
-                  progress: step.progress,
-                  pipelineStages: deleteStages.map((s, sIdx) => ({
-                    key: s.key,
-                    label: s.label,
-                    status: sIdx < idx ? 'done' : sIdx === idx ? 'running' : 'pending',
-                  })),
-                }
-              : d,
-          ),
-        }));
-      }, idx * 360);
-    });
-    scheduleStep(() => {
+    try {
+      await vectorApi.deleteDocument(docId);
+      setSelectedDocIds((prev) => prev.filter((id) => id !== docId));
       onUpdateKb(activeKb.id, (kb) => ({
         ...kb,
         documents: kb.documents.filter((d) => d.id !== docId),
       }));
-    }, deleteStages.length * 360 + 240);
+      if (onRefreshBackend) {
+        await onRefreshBackend();
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '删除文档失败');
+    }
   };
 
-  const handleResumeDoc = (doc: KnowledgeDocument, patchedRawText?: string) => {
+  const handleResumeDoc = async (doc: KnowledgeDocument, _patchedRawText?: string) => {
     if (!activeKb) return;
-    const stages = getDocumentStages(doc);
-    const failedIdx = stages.findIndex((s) => s.status === 'failed');
-    runIngestPipeline(activeKb.id, doc.id, failedIdx >= 0 ? failedIdx : 1, {
-      patchedRawText,
-      chunkStrategyLabel: STRATEGY_LABELS[activeKb.chunkStrategy],
-      vectorDim: activeKb.vectorDim,
-    });
+    try {
+      await vectorApi.rebuildDocument(doc.id);
+      if (onRefreshBackend) {
+        await onRefreshBackend();
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '重试解析任务失败');
+    }
   };
 
-  const handleRestartDoc = (doc: KnowledgeDocument, patchedRawText?: string) => {
+  const handleRestartDoc = async (doc: KnowledgeDocument, _patchedRawText?: string) => {
     if (!activeKb) return;
-    runIngestPipeline(activeKb.id, doc.id, 0, {
-      patchedRawText,
-      chunkStrategyLabel: STRATEGY_LABELS[activeKb.chunkStrategy],
-      vectorDim: activeKb.vectorDim,
-    });
+    try {
+      await vectorApi.rebuildDocument(doc.id);
+      if (onRefreshBackend) {
+        await onRefreshBackend();
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '重新解析任务失败');
+    }
+  };
+
+  const handleReindexAll = async () => {
+    if (!activeKb || reindexing) return;
+    setReindexing(true);
+    try {
+      await vectorApi.updateSource(activeKb.id, {
+        name: activeKb.name,
+        config: {
+          domain: activeKb.domain,
+          description: activeKb.description,
+          chunk_size: Math.max(256, activeKb.chunkSize),
+          chunk_overlap: Math.max(0, activeKb.chunkOverlap),
+          chunk_strategy: activeKb.chunkStrategy,
+          enable_ocr: activeKb.enableOcr,
+          table_to_markdown: activeKb.tableToMarkdown,
+          default_retrieval: activeKb.defaultRetrieval,
+        },
+      });
+      for (const doc of activeKb.documents) {
+        await vectorApi.rebuildDocument(doc.id).catch(() => undefined);
+      }
+      onUpdateKb(activeKb.id, (kb) => ({ ...kb, needsReindex: false }));
+      if (onRefreshBackend) {
+        await onRefreshBackend();
+      }
+    } finally {
+      setReindexing(false);
+    }
   };
 
   const handleSaveChunkEdit = (docId: string, chunkId: string) => {
@@ -810,11 +916,12 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
             {activeKb.needsReindex && (
               <button
                 type="button"
-                onClick={() => onUpdateKb(activeKb.id, (kb) => ({ ...kb, needsReindex: false }))}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 text-xs font-medium text-amber-300"
+                disabled={reindexing}
+                onClick={() => void handleReindexAll()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 text-xs font-medium text-amber-300 disabled:opacity-50"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>应用新分块规则</span>
+                <RefreshCw className={cn('h-3.5 w-3.5', reindexing && 'animate-spin')} />
+                <span>{reindexing ? '重建中…' : '应用新分块规则'}</span>
               </button>
             )}
             <button
@@ -1064,11 +1171,17 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                     <th className="w-10 py-2.5 pr-2">
                       <DarkCheckbox
                         checked={
-                          filteredDocs.length > 0 && selectedDocIds.length === filteredDocs.length
+                          filteredDocs.length > 0 &&
+                          filteredDocs.every((d) => selectedDocIds.includes(d.id))
                         }
-                        onChange={(checked) =>
-                          setSelectedDocIds(checked ? filteredDocs.map((d) => d.id) : [])
-                        }
+                        onChange={(checked) => {
+                          const filteredIds = filteredDocs.map((d) => d.id);
+                          setSelectedDocIds((prev) =>
+                            checked
+                              ? Array.from(new Set([...prev, ...filteredIds]))
+                              : prev.filter((id) => !filteredIds.includes(id)),
+                          );
+                        }}
                         ariaLabel="全选文档"
                       />
                     </th>
@@ -1277,16 +1390,32 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
             </div>
             <button
               type="button"
-              onClick={() => setRecallRan((v) => !v)}
+              disabled={recallLoading || !recallQuery.trim()}
+              onClick={() => void handleRunRecall()}
               data-testid="recall-run-btn"
-              className="bg-text-primary text-surface-canvas inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-medium"
+              className="bg-text-primary text-surface-canvas inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-medium disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>测试</span>
+              {recallLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{recallLoading ? '检索中…' : '测试'}</span>
             </button>
           </div>
 
+          {recallError && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {recallError}
+            </div>
+          )}
+
           <div className="divide-border-light/40 divide-y">
+            {recallResults.length === 0 && !recallLoading && !recallError && (
+              <div className="text-text-tertiary py-6 text-center text-xs">
+                输入问题并点击「测试」执行真实向量/混合检索
+              </div>
+            )}
             {recallResults.map((hit, idx) => (
               <div key={`${hit.chunk.id}-${idx}`} data-testid={`recall-hit-${idx}`} className="py-3">
                 <div className="mb-1 flex items-center justify-between gap-2 text-xs">
@@ -1377,10 +1506,10 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                   </span>
                   <input
                     type="range"
-                    min={128}
+                    min={256}
                     max={1536}
                     step={64}
-                    value={activeKb.chunkSize}
+                    value={Math.max(256, activeKb.chunkSize)}
                     onChange={(e) =>
                       onUpdateKb(activeKb.id, (kb) => ({
                         ...kb,
@@ -1439,11 +1568,12 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
             <div className="border-border-light/50 flex items-center justify-between border-t pt-4">
               <button
                 type="button"
-                onClick={() => onUpdateKb(activeKb.id, (kb) => ({ ...kb, needsReindex: false }))}
-                className="border-border-light bg-surface-primary/60 text-text-primary hover:bg-surface-hover inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium"
+                disabled={reindexing}
+                onClick={() => void handleReindexAll()}
+                className="border-border-light bg-surface-primary/60 text-text-primary hover:bg-surface-hover inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium disabled:opacity-50"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>重建全库索引</span>
+                <RefreshCw className={cn('h-3.5 w-3.5', reindexing && 'animate-spin')} />
+                <span>{reindexing ? '重建中…' : '重建全库索引'}</span>
               </button>
               <button
                 type="button"
@@ -1877,22 +2007,42 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                 );
               })}
             </div>
-            <input
-              type="text"
-              data-testid="upload-doc-name-input"
-              value={uploadName}
-              onChange={(e) => setUploadName(e.target.value)}
-              placeholder={uploadType === 'web' ? '输入网页 URL' : '输入文件名'}
-              className="border-border-light bg-surface-secondary text-text-primary h-9 w-full rounded-xl border px-3 text-xs focus:outline-none"
-            />
-            <label className="text-text-secondary mt-3 inline-flex cursor-pointer items-center gap-2 text-xs">
-              <DarkCheckbox
-                testId="upload-simulate-error"
-                checked={uploadSimulateError}
-                onChange={setUploadSimulateError}
+            <div className="mb-3 space-y-2">
+              <input
+                type="file"
+                multiple={uploadType === 'local'}
+                data-testid="upload-doc-file-input"
+                onChange={(e) => {
+                  const list = e.target.files ? Array.from(e.target.files) : [];
+                  const f = list[0] ?? null;
+                  setUploadFile(f);
+                  setUploadFiles(list);
+                  if (list.length > 1) {
+                    setUploadName(`已选择 ${list.length} 个文件`);
+                  } else if (f) {
+                    setUploadName(f.name);
+                  }
+                  setUploadError(null);
+                }}
+                className="border-border-light bg-surface-secondary text-text-secondary file:bg-surface-hover file:text-text-primary w-full rounded-xl border px-3 py-2 text-xs file:mr-2 file:rounded-lg file:border-0 file:px-2.5 file:py-1 file:text-xs"
               />
-              <span>模拟切片阶段异常</span>
-            </label>
+              <input
+                type="text"
+                data-testid="upload-doc-name-input"
+                value={uploadName}
+                onChange={(e) => {
+                  setUploadName(e.target.value);
+                  setUploadError(null);
+                }}
+                placeholder={uploadType === 'web' ? '输入网页 URL' : '或直接输入文件名'}
+                className="border-border-light bg-surface-secondary text-text-primary h-9 w-full rounded-xl border px-3 text-xs focus:outline-none"
+              />
+            </div>
+            {uploadError && (
+              <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {uploadError}
+              </div>
+            )}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
@@ -1904,10 +2054,11 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
               <button
                 type="button"
                 data-testid="upload-doc-submit"
-                onClick={handleAddUpload}
-                className="bg-text-primary text-surface-canvas rounded-lg px-4 py-1.5 text-xs font-medium"
+                disabled={uploading}
+                onClick={() => void handleAddUpload()}
+                className="bg-text-primary text-surface-canvas rounded-lg px-4 py-1.5 text-xs font-medium disabled:opacity-50"
               >
-                开始入库
+                {uploading ? '上传中…' : '开始入库'}
               </button>
             </div>
           </div>

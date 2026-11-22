@@ -555,38 +555,19 @@ export default function VectorAgentWorkbench() {
           </button>
         </div>
 
-        {/* Multi-tenant X-User-ID Switcher + JWT Auth */}
-        <div className="border-b border-border-light p-2.5 text-[11px]">
-          <div className="mb-1 flex items-center justify-between text-text-secondary">
-            <span className="flex items-center gap-1">
-              <UserCheck className="h-3 w-3" /> 租户 ({tenantId})
-            </span>
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="text-emerald-400 hover:underline"
-            >
-              JWT 登录
-            </button>
-          </div>
-          <div className="flex gap-1">
-            <input
-              value={tenantInput}
-              onChange={(e) => setTenantInput(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-border-medium bg-surface-primary px-2 py-1 font-mono text-[11px]"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setVectorUserId(tenantInput);
-                setTenantId(getVectorUserId());
-                startNewSession();
-              }}
-              className="rounded border border-border-medium px-2 py-1 hover:bg-surface-hover"
-            >
-              切换
-            </button>
-          </div>
+        {/* Current signed-in workspace identity */}
+        <div className="flex items-center justify-between border-b border-border-light px-3 py-2 text-[11px] text-text-secondary">
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="truncate font-medium text-text-primary">{tenantId}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="shrink-0 text-emerald-400 hover:underline"
+          >
+            账号切换
+          </button>
         </div>
 
         <div className="flex-1 space-y-1 overflow-auto p-2 text-xs">
@@ -792,9 +773,9 @@ export default function VectorAgentWorkbench() {
           {turns.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-text-secondary">
               <Bot className="mb-2 h-8 w-8 text-emerald-500/70" />
-              <div className="text-sm font-medium text-text-primary">Vector Agent 真实对话工作台</div>
+              <div className="text-sm font-medium text-text-primary">Vector Agent 智能工作台</div>
               <p className="mt-1 max-w-md">
-                直连 FastAPI /v1/agent/chat/stream · 支持 5 种模式、4 级权限审批流、真实持久化分支、隔离工作区、后台长任务与跨会话记忆。
+                支持企业知识库混合检索、数据库只读分析、任务规划、人机审批流、隔离工作区与跨会话记忆。
               </p>
             </div>
           ) : (

@@ -77,7 +77,7 @@ export default function ChatRoute() {
   );
   const index = 0;
   const [searchParams, setSearchParams] = useSearchParams();
-  const { conversationId = '' } = useParams();
+  const { conversationId = Constants.NEW_CONVO } = useParams();
   const { key } = useLocation();
   const navigationType = useNavigationType();
   const projectIdParam = searchParams.get('projectId');
@@ -223,16 +223,33 @@ export default function ChatRoute() {
 
   const isTemporaryChat = isTemporaryConversation(conversation);
   const forceTemporaryChat = isForcedTemporaryRetention(startupConfig?.interface?.retentionMode);
+  const prevConvoIdRef = useRef<string | undefined>(conversationId);
 
   useEffect(() => {
+    const prevConvoId = prevConvoIdRef.current;
+    prevConvoIdRef.current = conversationId;
     if (conversationId === Constants.NEW_CONVO) {
       setIsTemporary(forceTemporaryChat || defaultTemporaryChat);
     } else if (forceTemporaryChat || isTemporaryChat) {
       setIsTemporary(true);
+    } else if (
+      prevConvoId === Constants.NEW_CONVO &&
+      conversation?.isTemporary !== false
+    ) {
+      // Preserve temporary chat flag when transitioning from /chat (NEW_CONVO) to the
+      // newly created conversationId before server metadata hydrates expiredAt.
+      setIsTemporary((prev) => prev);
     } else {
       setIsTemporary(false);
     }
-  }, [conversationId, isTemporaryChat, setIsTemporary, defaultTemporaryChat, forceTemporaryChat]);
+  }, [
+    conversationId,
+    isTemporaryChat,
+    conversation?.isTemporary,
+    setIsTemporary,
+    defaultTemporaryChat,
+    forceTemporaryChat,
+  ]);
 
   /** This effect is mainly for the first conversation state change on first load of the page.
    *  Adjusting this may have unintended consequences on the conversation state.

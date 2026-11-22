@@ -113,14 +113,19 @@
   top: 0;
   left: 0;
   opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   transform: translateY(10px);
-  transition: opacity 0.6s ease, transform 0.6s ease;
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0s linear 0.18s;
   white-space: nowrap;
 }
 
 .vector-finrobot-auth .morphing-text .text-item.active {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
   transform: translateY(0);
+  transition: opacity 0.42s ease 0.2s, transform 0.42s ease 0.2s, visibility 0s linear 0.2s;
 }
 
 /* Halo Input Effect */

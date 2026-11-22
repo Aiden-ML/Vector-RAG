@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { ChunkStrategy, DbEngine, RetrievalMode, SyncMode } from './types';
 import { AVAILABLE_PROJECTS } from './data';
+import { vectorApi, type TableAccessSpec } from '~/services/vectorApi';
 import { DarkCheckbox, DarkSelect } from './Controls';
 import { cn } from '~/utils';
 
@@ -139,7 +140,7 @@ export const CreateKbModal = memo(function CreateKbModal({
     stripHeadersFooters,
   ].filter(Boolean).length;
 
-  const clampedChunkSize = Math.max(128, Math.min(2048, Number(chunkSize) || 512));
+  const clampedChunkSize = Math.max(256, Math.min(2048, Number(chunkSize) || 512));
   const clampedOverlap = Math.max(
     0,
     Math.min(Math.min(256, Math.floor(clampedChunkSize / 2)), Number(chunkOverlap) || 0),
@@ -638,6 +639,8 @@ export interface CreateDbPayload {
   host: string;
   syncMode: SyncMode;
   readOnlyVerified: boolean;
+  dsn?: string;
+  discoveredTables?: TableAccessSpec[];
 }
 
 interface CreateDbModalProps {
@@ -762,6 +765,7 @@ export const CreateDbModal = memo(function CreateDbModal({
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [discoveredTables, setDiscoveredTables] = useState<TableAccessSpec[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -775,13 +779,27 @@ export const CreateDbModal = memo(function CreateDbModal({
   if (!open) return null;
 
   const isCsv = engine === 'CSV 托管表';
+  const isClickHouse = engine === 'ClickHouse';
+  const isUnsupportedEngine = isCsv || isClickHouse;
   const activeEngineMeta = ENGINE_CARDS.find((c) => c.id === engine) ?? ENGINE_CARDS[0];
 
   const handleSelectEngine = (next: DbEngine) => {
     setEngine(next);
     const meta = ENGINE_CARDS.find((c) => c.id === next);
     if (meta?.defaultPort) setPort(meta.defaultPort);
-    setTestResult(null);
+    if (next === 'ClickHouse') {
+      setTestResult({
+        ok: false,
+        text: '当前后端数据库引擎仅支持 PostgreSQL 与 MySQL，ClickHouse 暂未接入，请切换为 PostgreSQL 或 MySQL。',
+      });
+    } else if (next === 'CSV 托管表') {
+      setTestResult({
+        ok: false,
+        text: 'CSV / Excel 托管表暂未接入数据库引擎，请前往「知识库」上传 CSV/表格文档。',
+      });
+    } else {
+      setTestResult(null);
+    }
   };
 
   const handleParseUri = () => {
@@ -810,17 +828,39 @@ export const CreateDbModal = memo(function CreateDbModal({
     });
   };
 
-  const canSubmit = isCsv
-    ? name.trim().length > 0 && csvFileName.trim().length > 0
+  const canSubmit = isUnsupportedEngine
+    ? false
     : name.trim().length > 0 && host.trim().length > 0 && databaseName.trim().length > 0;
 
+  const buildDsn = () => {
+    const scheme =
+      engine === 'MySQL'
+        ? 'mysql'
+        : engine === 'ClickHouse'
+          ? 'clickhouse'
+          : 'postgresql';
+    const resolvedPort =
+      Number(port.trim() || activeEngineMeta.defaultPort) || (engine === 'MySQL' ? 3306 : 5432);
+    const authPart = username.trim()
+      ? `${encodeURIComponent(username.trim())}:${encodeURIComponent(password)}@`
+      : '';
+    const sslSuffix = useSsl ? (engine === 'MySQL' ? '?ssl=true' : '?sslmode=require') : '';
+    return `${scheme}://${authPart}${host.trim()}:${resolvedPort}/${encodeURIComponent(databaseName.trim())}${sslSuffix}`;
+  };
+
   const handleTestConnection = async () => {
+    if (isClickHouse) {
+      setTestResult({
+        ok: false,
+        text: '当前后端仅支持 PostgreSQL / MySQL 协议探测，暂不支持 ClickHouse。',
+      });
+      return;
+    }
     if (isCsv) {
-      if (!csvFileName.trim()) {
-        setTestResult({ ok: false, text: '请先选择或输入本地 CSV / Excel 文件名' });
-        return;
-      }
-      setTestResult({ ok: true, text: `已识别本地表格文件 ${csvFileName.trim()}，可直接托管接入` });
+      setTestResult({
+        ok: false,
+        text: 'CSV 托管表暂不支持数据库直连，请在「知识库」中上传真实文件。',
+      });
       return;
     }
 
@@ -831,30 +871,30 @@ export const CreateDbModal = memo(function CreateDbModal({
 
     setTesting(true);
     setTestResult(null);
+    setDiscoveredTables([]);
     try {
-      const resp = await fetch('/api/data-assets/test-connection', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          engine,
-          host: host.trim(),
-          port: port.trim(),
-          database: databaseName.trim(),
-          username: username.trim(),
-          password,
-          useSsl,
-        }),
-      });
-      const data = (await resp.json()) as { ok?: boolean; message?: string };
-      if (data.ok) {
+      const dsn = buildDsn();
+      const data = await vectorApi.probePreviewDbConnection({ dsn });
+      const rawTables = (data as unknown as { tables?: Array<{ schema_name: string; table_name: string }>; discovered_tables?: Array<{ schema_name: string; table_name: string }> }).tables
+        || data.discovered_tables
+        || [];
+      const specs: TableAccessSpec[] = rawTables.map((t) => ({
+        schema_name: t.schema_name,
+        table_name: t.table_name,
+        index_mode: 'batch',
+      }));
+      setDiscoveredTables(specs);
+      if (data.ok !== false) {
         setTestResult({
           ok: true,
-          text: data.message || `真实连接成功 (${host.trim()}:${port || activeEngineMeta.defaultPort}/${databaseName.trim()})`,
+          text:
+            data.message ||
+            `真实连接成功 (${host.trim()}:${port.trim() || activeEngineMeta.defaultPort}/${databaseName.trim()} · 探测到 ${specs.length} 张表)`,
         });
       } else {
         setTestResult({
           ok: false,
-          text: data.message || '数据库连接失败，请核对地址、端口与账号密码',
+          text: '数据库连接失败，请核对地址、端口与账号密码',
         });
       }
     } catch (err) {
@@ -869,15 +909,19 @@ export const CreateDbModal = memo(function CreateDbModal({
 
   const handleSubmit = () => {
     if (!canSubmit) return;
+    const resolvedPort =
+      Number(port.trim() || activeEngineMeta.defaultPort) || (engine === 'MySQL' ? 3306 : 5432);
     const formattedHost = isCsv
       ? `managed://${csvFileName.trim()}`
-      : `${host.trim()}:${port.trim() || activeEngineMeta.defaultPort}/${databaseName.trim()}`;
+      : `${host.trim()}:${resolvedPort}/${databaseName.trim()}`;
     onCreate({
       name: name.trim(),
       engine,
       host: formattedHost,
       syncMode,
       readOnlyVerified: Boolean(testResult?.ok),
+      dsn: isCsv ? undefined : buildDsn(),
+      discoveredTables,
     });
     setName('');
     setHost('');
@@ -885,6 +929,7 @@ export const CreateDbModal = memo(function CreateDbModal({
     setPassword('');
     setCsvFileName('');
     setUriText('');
+    setDiscoveredTables([]);
     setTestResult(null);
     onClose();
   };
