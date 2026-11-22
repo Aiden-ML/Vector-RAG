@@ -1,6 +1,37 @@
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
+const jwt = require('jsonwebtoken');
+const cookies = require('cookie');
+
+function mintVectorJwtFromLibreChatCookie(req) {
+  try {
+    const rawCookie = req.headers?.cookie;
+    if (!rawCookie) return null;
+    const parsed = cookies.parse(rawCookie);
+    const refresh = parsed.refreshToken;
+    if (!refresh) return null;
+    const refreshSecret = process.env.JWT_REFRESH_SECRET;
+    if (!refreshSecret) return null;
+    const decoded = jwt.verify(refresh, refreshSecret);
+    const rawId = decoded?.id || decoded?.sub;
+    if (!rawId || typeof rawId !== 'string') return null;
+    const cleanSub = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 127);
+    if (!cleanSub) return null;
+    const vectorSecret =
+      process.env.VRAG_JWT_SECRET || 'vector-rag-local-dev-jwt-secret-change-me-32b';
+    const issuer = process.env.VRAG_JWT_ISSUER || 'vector';
+    const audience = process.env.VRAG_JWT_AUDIENCE || 'vector-data';
+    return jwt.sign({ sub: cleanSub }, vectorSecret, {
+      algorithm: 'HS256',
+      issuer,
+      audience,
+      expiresIn: 300,
+    });
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Streaming HTTP/SSE reverse proxy forwarding /v1/* requests to the Vector-RAG FastAPI backend.
@@ -27,6 +58,18 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
       }
     const headers = { ...req.headers, host: target.host };
     delete headers['accept-encoding'];
+    // Automatically bridge authenticated LibreChat session cookies to a valid Vector JWT
+    // when the browser has not yet acquired a dedicated Vector token (e.g. cold wake / OAuth).
+    if (
+      serviceName !== 'phoenix' &&
+      !headers['authorization'] &&
+      !upstreamPath.startsWith('/v1/auth/')
+    ) {
+      const bridgedJwt = mintVectorJwtFromLibreChatCookie(req);
+      if (bridgedJwt) {
+        headers['authorization'] = `Bearer ${bridgedJwt}`;
+      }
+    }
 
     let finished = false;
     let activeUpstreamRes = null;
