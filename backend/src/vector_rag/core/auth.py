@@ -28,27 +28,31 @@ def is_owner_id(value: object) -> bool:
     )
 
 
+def verified_bearer_claims(settings: Settings, authorization: str | None) -> dict | None:
+    """Return verified Vector JWT claims, or None for missing or invalid credentials."""
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token or not settings.jwt_secret:
+        return None
+    try:
+        return jwt.decode(
+            token,
+            settings.jwt_secret.get_secret_value(),
+            algorithms=["HS256"],
+            issuer=settings.jwt_issuer,
+            audience=settings.jwt_audience,
+            options={"require": ["exp", "sub", "iss", "aud"]},
+        )
+    except jwt.InvalidTokenError:
+        return None
+
+
 async def get_user(request: Request) -> str:
     """Return the authenticated subject, or fail closed with HTTP 401."""
     settings: Settings = request.app.state.platform.settings
     authorization = request.headers.get("Authorization")
-    subject = None
-    if authorization is not None:
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() == "bearer" and token and settings.jwt_secret:
-            try:
-                claims = jwt.decode(
-                    token,
-                    settings.jwt_secret.get_secret_value(),
-                    algorithms=["HS256"],
-                    issuer=settings.jwt_issuer,
-                    audience=settings.jwt_audience,
-                    options={"require": ["exp", "sub", "iss", "aud"]},
-                )
-                subject = claims["sub"]
-            except jwt.InvalidTokenError:
-                pass
-    elif settings.allow_debug_header:
+    claims = verified_bearer_claims(settings, authorization)
+    subject = claims["sub"] if claims and claims.get("purpose") is None else None
+    if authorization is None and settings.allow_debug_header:
         subject = request.headers.get("X-User-ID")
     if not is_owner_id(subject):
         raise VectorError("unauthorized", "Valid authentication is required", 401)

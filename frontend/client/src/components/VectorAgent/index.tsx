@@ -373,7 +373,12 @@ export default function VectorAgentWorkbench() {
               applyFinalResponse(assistantId, data as AgentChatResponse);
             } else if (event === 'error' && data && typeof data === 'object') {
               receivedTerminalEvent = true;
-              setError(String((data as { message?: string }).message || 'Agent 执行出错'));
+              const failure = data as { code?: string; message?: string };
+              setError(
+                failure.code === 'llm_auth_failed'
+                  ? '模型服务拒绝了认证，请在设置 → 模型中更新 API Key 后重试。'
+                  : failure.message || 'Agent 执行出错',
+              );
             }
           },
           onError: (err) => {

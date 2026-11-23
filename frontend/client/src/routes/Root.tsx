@@ -56,6 +56,7 @@ import useDrawerSwipe from '~/hooks/Nav/useDrawerSwipe';
 import ChatSettingsProvider from './ChatSettings';
 import { useHealthCheck } from '~/data-provider';
 import Settings from '~/components/Nav/Settings';
+import RecoverySetupPrompt from '~/components/Auth/RecoverySetupPrompt';
 import { Banner } from '~/components/Banners';
 import ChatRecord from './Record';
 import store from '~/store';
@@ -257,7 +258,7 @@ function RootLayout() {
                         ready={isConfigReady && configError == null}
                         userId={user?.id}
                       >
-                        {hasMountedEvals && <EvalHubPage visible={isEvalsRoute} />}
+                        {(isEvalsRoute || hasMountedEvals) && <EvalHubPage visible={isEvalsRoute} />}
                         {!isEvalsRoute &&
                           (workspaceMode && /^\/(skills|prompts)\/?$/.test(location.pathname) ? (
                             <Navigate
@@ -288,6 +289,7 @@ function RootLayout() {
                 </div>
               </PromptGroupsProvider>
               <Settings />
+              <RecoverySetupPrompt />
               {!workspaceMode && <EditorHost />}
               <KeyboardShortcutsProvider />
               <ReplyNotifications />

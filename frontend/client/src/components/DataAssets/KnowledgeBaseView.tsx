@@ -136,6 +136,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
 
   // Chunk Inspector (for ready docs) vs Task/Recovery Drawer (for processing/failed docs)
   const [inspectDocId, setInspectDocId] = useState<string | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
   const [taskDrawerDocId, setTaskDrawerDocId] = useState<string | null>(null);
 
   const [editingChunkId, setEditingChunkId] = useState<string | null>(null);
@@ -231,82 +232,61 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     }
   }, [taskDrawerDoc?.id]);
 
-  // Hydrate real document lineage & parent chunks when inspecting a ready document (KB-03)
+  const inspectedKbId = activeKb?.id;
+  const inspectedId = inspectedDoc?.id;
+  const inspectedVersion = Number(
+    inspectedDoc?.metadata.active_version || inspectedDoc?.metadata.latest_version,
+  );
+  const hasInspectedChunks = Boolean(inspectedDoc?.chunks.length);
+
+  // Lineage lists the indexed children. Load each distinct parent to display its stored text.
   useEffect(() => {
-    if (!activeKb || !inspectedDoc) return;
-    if (inspectedDoc.rawText && inspectedDoc.chunks.length > 0) return;
+    setInspectError(null);
+    if (!inspectedKbId || !inspectedId || !inspectedVersion || hasInspectedChunks) return;
     let cancelled = false;
     void (async () => {
       try {
-        const lineage = await vectorApi.getDocLineage(inspectedDoc.id);
+        const lineage = await vectorApi.getDocLineage(inspectedId, inspectedVersion);
         if (cancelled) return;
-        const parentTexts: string[] = [];
-        const chunks: KnowledgeChunk[] = [];
-        const rawParents = (lineage as unknown as {
-          parent_chunks?: Array<{ id?: string; chunk_id?: string; content?: string; text?: string; section?: string; tokens?: number }>;
-          chunks?: Array<{ id?: string; chunk_id?: string; content?: string; text?: string; section?: string; tokens?: number }>;
-          raw_text?: string;
-        });
-        const list = rawParents.parent_chunks || rawParents.chunks || [];
-        if (Array.isArray(list) && list.length > 0) {
-          list.forEach((item, idx) => {
-            const text = item.content || item.text || '';
-            if (text) parentTexts.push(text);
-            chunks.push({
-              id: item.id || item.chunk_id || `chunk-${inspectedDoc.id}-${idx + 1}`,
-              index: idx + 1,
-              section: item.section || `分段 ${idx + 1}`,
-              content: text,
-              tokens: item.tokens || Math.max(10, Math.round(text.length * 0.7)),
-              vectorReady: true,
-              enabled: true,
-            });
-          });
-        } else {
-          // Try fetching via RAG search scoped to this source as fallback for published content
-          const versions = await vectorApi.listDocVersions(inspectedDoc.id).catch(() => []);
-          const activeVer = versions.find((v) => v.status === 'published') || versions[0];
-          const fallbackText =
-            rawParents.raw_text ||
-            (activeVer
-              ? `文档：${inspectedDoc.name}\n版本：v${activeVer.version} (${activeVer.status})\n状态：已发布并完成向量索引`
-              : '');
-          if (fallbackText) {
-            parentTexts.push(fallbackText);
-            chunks.push({
-              id: `ver-${inspectedDoc.id}`,
-              index: 1,
-              section: activeVer ? `v${activeVer.version}` : '已发布版本',
-              content: fallbackText,
-              tokens: Math.max(10, Math.round(fallbackText.length * 0.7)),
-              vectorReady: true,
-              enabled: true,
-            });
-          }
+        const parentIds = [...new Set(lineage.chunks.map((chunk) => chunk.parent_id))];
+        const parents = await Promise.all(
+          parentIds.map((id) => vectorApi.getParentChunk(inspectedId, inspectedVersion, id)),
+        );
+        if (cancelled) return;
+        if (parents.length === 0) {
+          setInspectError('当前版本没有可预览的切片。');
+          return;
         }
-        if (parentTexts.length > 0 || chunks.length > 0) {
-          onUpdateKb(activeKb.id, (kb) => ({
-            ...kb,
-            documents: kb.documents.map((d) =>
-              d.id === inspectedDoc.id
-                ? {
-                    ...d,
-                    rawText: rawParents.raw_text || parentTexts.join('\n\n'),
-                    chunks,
-                    chunkCount: chunks.length,
-                  }
-                : d,
-            ),
-          }));
-        }
+        const chunks: KnowledgeChunk[] = parents.map((parent, index) => ({
+          id: parent.id,
+          index: index + 1,
+          section: typeof parent.locator.heading === 'string' ? parent.locator.heading : undefined,
+          content: parent.content,
+          tokens: Math.max(1, Math.round(parent.content.length * 0.7)),
+          vectorReady: true,
+          enabled: true,
+        }));
+        onUpdateKb(inspectedKbId, (kb) => ({
+          ...kb,
+          documents: kb.documents.map((doc) =>
+            doc.id === inspectedId
+              ? {
+                  ...doc,
+                  rawText: chunks.map((chunk) => chunk.content).join('\n\n'),
+                  chunks,
+                  chunkCount: lineage.chunks.length,
+                }
+              : doc,
+          ),
+        }));
       } catch {
-        // ignore lineage fetch error
+        if (!cancelled) setInspectError('切片加载失败，请返回文档列表后重试。');
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeKb?.id, inspectedDoc?.id]);
+  }, [inspectedKbId, inspectedId, inspectedVersion, hasInspectedChunks, onUpdateKb]);
 
   const overviewStats = useMemo(() => {
     const allDocs = knowledgeBases.flatMap((kb) => kb.documents);
@@ -353,15 +333,16 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     try {
       const apiMode =
         recallMode === 'vector' ? 'dense' : recallMode === 'bm25' ? 'sparse' : 'hybrid';
-      const res = await vectorApi.searchRag({
+      const res = await vectorApi.ragSearch({
         query: recallQuery.trim(),
-        source_ids: [activeKb.id],
+        filters: { source_ids: [activeKb.id] },
+        use_rerank: recallMode === 'hybrid_rerank',
         mode: apiMode,
         top_k: 6,
       });
-      const hits = (res.hits || []).map((h, idx) => ({
+      const hits = res.evidences.map((h, idx) => ({
         docName: h.file_path || h.doc_id || '文档片段',
-        score: typeof h.score === 'number' ? h.score : 0,
+        score: h.rerank_score ?? h.score,
         chunk: {
           id: h.chunk_id || `hit-${idx}`,
           index: idx + 1,
@@ -553,7 +534,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     try {
       for (const file of filesToUpload) {
         await vectorApi.uploadDocument(activeKb.id, file, {
-          file_path: file.name,
+          path: file.name,
         });
       }
       setUploadName('');
@@ -625,10 +606,6 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
           description: activeKb.description,
           chunk_size: Math.max(256, activeKb.chunkSize),
           chunk_overlap: Math.max(0, activeKb.chunkOverlap),
-          chunk_strategy: activeKb.chunkStrategy,
-          enable_ocr: activeKb.enableOcr,
-          table_to_markdown: activeKb.tableToMarkdown,
-          default_retrieval: activeKb.defaultRetrieval,
         },
       });
       for (const doc of activeKb.documents) {
@@ -1007,9 +984,9 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
 
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               <div className="border-border-light bg-surface-primary/40 rounded-xl border p-4">
-                <div className="text-text-secondary mb-2.5 text-xs font-semibold">原文</div>
+                <div className="text-text-secondary mb-2.5 text-xs font-semibold">解析文本</div>
                 <pre className="text-text-primary max-h-[30rem] overflow-y-auto font-sans text-xs leading-6 whitespace-pre-wrap">
-                  {inspectedDoc.rawText}
+                  {inspectedDoc.rawText || inspectError || '正在加载切片…'}
                 </pre>
               </div>
 

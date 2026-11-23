@@ -17,7 +17,7 @@ from agno.approval.types import ApprovalType
 from agno.db.base import SessionType
 from agno.db.postgres import AsyncPostgresDb
 from agno.db.schemas.memory import UserMemory
-from agno.exceptions import InputCheckError
+from agno.exceptions import InputCheckError, ModelProviderError
 from agno.models.openai import OpenAILike
 from agno.run.agent import RunEvent
 from agno.run.base import RunStatus
@@ -99,6 +99,18 @@ class _TurnBudget:
     calls: int = 0
     exceeded_code: str | None = None
     exceeded_message: str | None = None
+    provider_auth_failed: bool = False
+
+    def provider_error(self) -> VectorError:
+        if self.provider_auth_failed:
+            return VectorError(
+                "llm_auth_failed",
+                "The model provider rejected authentication. Update the API key in Settings → Models.",
+                502,
+            )
+        return VectorError(
+            "llm_provider_error", "Upstream model provider rejected the request", 502
+        )
 
     def remaining_seconds(self) -> float:
         return max(0.05, self.deadline - perf_counter())
@@ -140,23 +152,31 @@ class _VectorOpenAILike(OpenAILike):
     async def ainvoke(self, *args, **kwargs):
         if self.turn_budget is not None:
             self.turn_budget.consume()
-        return await super().ainvoke(*args, **kwargs)
+        try:
+            return await super().ainvoke(*args, **kwargs)
+        except ModelProviderError as error:
+            self._record_provider_error(error)
+            raise
+
+    def _record_provider_error(self, error: ModelProviderError) -> None:
+        if self.turn_budget is not None and error.status_code == 401:
+            self.turn_budget.provider_auth_failed = True
 
     async def ainvoke_stream(self, *args, **kwargs):
         if self.turn_budget is not None:
             self.turn_budget.consume()
-        async for chunk in super().ainvoke_stream(*args, **kwargs):
-            if self.turn_budget is not None and perf_counter() > self.turn_budget.deadline:
-                self.turn_budget.exceeded_code = "agent_turn_timeout"
-                self.turn_budget.exceeded_message = (
-                    "Vector Agent turn exceeded maximum execution time"
-                )
-                raise _TurnBudgetExceeded(
-                    self.turn_budget.exceeded_code,
-                    self.turn_budget.exceeded_message,
-                    504,
-                )
-            yield chunk
+        try:
+            async for chunk in super().ainvoke_stream(*args, **kwargs):
+                if self.turn_budget is not None and perf_counter() > self.turn_budget.deadline:
+                    self.turn_budget.exceeded_code = "agent_turn_timeout"
+                    self.turn_budget.exceeded_message = (
+                        "Vector Agent turn exceeded maximum execution time"
+                    )
+                    self.turn_budget.raise_if_exceeded()
+                yield chunk
+        except ModelProviderError as error:
+            self._record_provider_error(error)
+            raise
 
 
 VECTOR_AGENT_INSTRUCTIONS = [
@@ -343,12 +363,19 @@ class VectorAgentService:
             deadline=perf_counter() + settings.agent_turn_timeout_seconds,
         )
 
-    async def resolve_user_model(self, user_id: str) -> tuple[str, str, str, str] | None:
-        """Resolve an owner's active default UserModel (protocol, model_id, base_url, api_key)."""
+    async def resolve_user_model(
+        self, user_id: str, *, configuration_id: UUID | None = None
+    ) -> tuple[str, str, str, str] | None:
+        """Resolve an owner's default model or an explicitly pinned configuration."""
+        selection = (
+            UserModel.is_default.is_(True)
+            if configuration_id is None
+            else UserModel.id == configuration_id
+        )
         async with self._platform.sessions() as session:
             row = await session.scalar(
                 select(UserModel)
-                .where(UserModel.user_id == user_id, UserModel.is_default.is_(True))
+                .where(UserModel.user_id == user_id, selection)
                 .order_by(UserModel.created_at.desc(), UserModel.id)
                 .limit(1)
             )
@@ -770,6 +797,7 @@ class VectorAgentService:
         run_id: str | None,
         mode: str,
         permission_mode: VectorPermissionMode,
+        enable_mcp: bool,
         invocations: VectorResolvedInvocations | None,
         effective_filters: VectorSearchFilters | None,
         ledger: VectorTurnLedger,
@@ -798,6 +826,7 @@ class VectorAgentService:
             "mode": mode,
             "phase": phase,
             "permission_mode": permission_mode,
+            "enable_mcp": enable_mcp,
             "execute_plan": execute_plan,
             "cleaned_message": cleaned_message,
             "plan": [p.model_dump(mode="json") for p in (plan_steps or [])],
@@ -1166,6 +1195,7 @@ class VectorAgentService:
                         mode="plan",
                         phase="plan_planning",
                         permission_mode=request.permission_mode,
+                        enable_mcp=request.enable_mcp,
                         execute_plan=request.execute_plan,
                         cleaned_message=cleaned_message,
                         plan_steps=plan_steps,
@@ -1295,6 +1325,7 @@ class VectorAgentService:
                         mode="plan",
                         phase="plan_execution",
                         permission_mode=request.permission_mode,
+                        enable_mcp=request.enable_mcp,
                         execute_plan=True,
                         cleaned_message=cleaned_message,
                         plan_steps=plan_steps,
@@ -1457,6 +1488,7 @@ class VectorAgentService:
                             mode="goal",
                             phase="goal",
                             permission_mode=request.permission_mode,
+                            enable_mcp=request.enable_mcp,
                             cleaned_message=cleaned_message,
                             plan_steps=plan_steps,
                             top_k=request.top_k,
@@ -1579,11 +1611,15 @@ class VectorAgentService:
                 ) from None
             except Exception:
                 turn_budget.raise_if_exceeded()
+                if turn_budget.provider_auth_failed:
+                    raise turn_budget.provider_error() from None
                 raise VectorError(
                     "agent_execution_failed", "Vector Agent could not complete the request", 503
                 ) from None
 
             if getattr(output, "status", None) == RunStatus.error:
+                if turn_budget.provider_auth_failed:
+                    raise turn_budget.provider_error()
                 err_detail = str(getattr(output, "content", None) or "")
                 lower_err = err_detail.lower()
                 if (
@@ -1598,11 +1634,7 @@ class VectorAgentService:
                         err_detail or "Input rejected by safety guardrail",
                         422,
                     )
-                raise VectorError(
-                    "llm_provider_error",
-                    err_detail or "Upstream model provider rejected the request",
-                    502,
-                )
+                raise turn_budget.provider_error()
 
             if getattr(output, "is_paused", False):
                 paused_run_id = getattr(output, "run_id", None)
@@ -1614,6 +1646,7 @@ class VectorAgentService:
                     mode=request.mode,
                     phase="standard",
                     permission_mode=request.permission_mode,
+                    enable_mcp=request.enable_mcp,
                     cleaned_message=cleaned_message,
                     top_k=request.top_k,
                     use_rerank=request.use_rerank,
@@ -1820,6 +1853,8 @@ class VectorAgentService:
                                 paused_event = event
                             elif ev_name == RunEvent.run_error.value:
                                 turn_budget.raise_if_exceeded()
+                                if turn_budget.provider_auth_failed:
+                                    raise turn_budget.provider_error()
                                 guardrail_msg = _guardrail_error_message(event)
                                 if guardrail_msg is not None:
                                     await self._platform.telemetry.record_trace(
@@ -1925,6 +1960,7 @@ class VectorAgentService:
                         mode=request.mode,
                         phase="standard",
                         permission_mode=request.permission_mode,
+                        enable_mcp=request.enable_mcp,
                         cleaned_message=cleaned_message,
                         top_k=request.top_k,
                         use_rerank=request.use_rerank,
@@ -2132,9 +2168,14 @@ class VectorAgentService:
                         req.reject(note=decision.note or "Rejected by user")
 
             turn_budget = self._new_turn_budget()
+            enable_mcp = (
+                request.enable_mcp
+                if request.enable_mcp is not None
+                else saved_ctx.get("enable_mcp") is True
+            )
             async with open_mcp_toolkits(
                 self._platform.settings,
-                enabled=request.enable_mcp or bool(selected_mcp_servers),
+                enabled=enable_mcp or bool(selected_mcp_servers),
                 server_names=selected_mcp_servers,
             ) as (
                 mcp_toolkits,
@@ -2213,12 +2254,7 @@ class VectorAgentService:
 
                 out_run_id = getattr(output, "run_id", run_id)
                 if getattr(output, "status", None) == RunStatus.error:
-                    err_detail = getattr(output, "content", None)
-                    raise VectorError(
-                        "llm_provider_error",
-                        str(err_detail or "Upstream model provider rejected the request"),
-                        502,
-                    )
+                    raise turn_budget.provider_error()
 
                 if getattr(output, "is_paused", False):
                     pending = self._extract_pending_approvals(output)
@@ -2229,6 +2265,7 @@ class VectorAgentService:
                         mode=saved_mode,
                         phase=saved_phase,
                         permission_mode=effective_permission_mode,
+                        enable_mcp=enable_mcp,
                         execute_plan=saved_execute_plan,
                         cleaned_message=saved_cleaned_message,
                         plan_steps=saved_plan_steps,
@@ -2381,6 +2418,7 @@ class VectorAgentService:
                             mode="plan",
                             phase="plan_execution",
                             permission_mode=effective_permission_mode,
+                            enable_mcp=enable_mcp,
                             execute_plan=True,
                             cleaned_message=saved_cleaned_message,
                             plan_steps=plan_steps,
@@ -2504,17 +2542,24 @@ class VectorAgentService:
 
     def _session_to_summary(self, item: object) -> VectorAgentSessionSummary:
         sdata = getattr(item, "session_data", None) or {}
+        if not isinstance(sdata, dict):
+            sdata = {}
         runs = getattr(item, "runs", None) or []
+        title = sdata.get("session_name")
+        if not title:
+            run_display = sdata.get("run_display")
+            if isinstance(run_display, dict):
+                first_turn = next(iter(run_display.values()), None)
+                if isinstance(first_turn, dict):
+                    first_message = first_turn.get("user_message")
+                    if isinstance(first_message, str):
+                        title = " ".join(first_message.split())[:80] or None
         return VectorAgentSessionSummary(
             session_id=item.session_id,
-            title=sdata.get("session_name") if isinstance(sdata, dict) else None,
-            parent_session_id=sdata.get("parent_session_id") if isinstance(sdata, dict) else None,
-            branched_from_run_id=(
-                sdata.get("branched_from_run_id") if isinstance(sdata, dict) else None
-            ),
-            branched_from_run_index=(
-                sdata.get("branched_from_run_index") if isinstance(sdata, dict) else None
-            ),
+            title=title,
+            parent_session_id=sdata.get("parent_session_id"),
+            branched_from_run_id=sdata.get("branched_from_run_id"),
+            branched_from_run_index=sdata.get("branched_from_run_index"),
             created_at=getattr(item, "created_at", None),
             updated_at=getattr(item, "updated_at", None),
             run_count=len(runs),

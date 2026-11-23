@@ -818,6 +818,7 @@ describe('createAdminLangfuseHandlers', () => {
       expect(res.statusCode).toBe(400);
       expect(res.body).toEqual({
         error: 'secretKey is required when changing the destination or publicKey',
+        errorCode: 'missing_secret',
       });
       expect(global.fetch).not.toHaveBeenCalled();
       expect(deps.patchConfigFields).not.toHaveBeenCalled();
@@ -882,6 +883,7 @@ describe('createAdminLangfuseHandlers', () => {
       expect(res.statusCode).toBe(400);
       expect(res.body).toEqual({
         error: 'Langfuse rejected these keys. Check the destination and keys',
+        errorCode: 'invalid_credentials',
       });
       expect(deps.patchConfigFields).not.toHaveBeenCalled();
       expect(deps.recordConnectionUpdate).not.toHaveBeenCalled();
@@ -909,7 +911,10 @@ describe('createAdminLangfuseHandlers', () => {
       );
 
       expect(res.statusCode).toBe(400);
-      expect(res.body).toEqual({ error: 'Langfuse did not return a project identity' });
+      expect(res.body).toEqual({
+        error: 'Langfuse did not return a project identity',
+        errorCode: 'unexpected_response',
+      });
       expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(deps.patchConfigFields).not.toHaveBeenCalled();
     });

@@ -34,6 +34,7 @@ const sessionSchema: Schema<ISession> = new Schema({
   authMethod: {
     type: String,
   },
+  rememberMe: Boolean,
 });
 
 sessionSchema.index({ user: 1, refreshTokenHash: 1 }, { unique: true });

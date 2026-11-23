@@ -818,6 +818,7 @@ export type TRegisterUser = {
 export type TLoginUser = {
   email: string;
   password: string;
+  rememberMe?: boolean;
   token?: string;
   backupCode?: string;
 };

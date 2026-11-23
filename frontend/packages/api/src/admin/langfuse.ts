@@ -529,7 +529,10 @@ export function createAdminLangfuseHandlers(deps: AdminLangfuseDeps): {
       if (!secretKey && !hasStoredSecret) {
         return res
           .status(400)
-          .json({ error: 'secretKey is required for first-time configuration' });
+          .json({
+            error: 'secretKey is required for first-time configuration',
+            errorCode: 'missing_secret',
+          });
       }
 
       const persistedDestination = tenantDestination?.key ?? destination;
@@ -543,9 +546,10 @@ export function createAdminLangfuseHandlers(deps: AdminLangfuseDeps): {
           return res.status(400).json({ error: 'destination is not configured' });
         }
         if (!secretKey) {
-          return res
-            .status(400)
-            .json({ error: 'secretKey is required when changing the destination or publicKey' });
+          return res.status(400).json({
+            error: 'secretKey is required when changing the destination or publicKey',
+            errorCode: 'missing_secret',
+          });
         }
         const verification = await verifyLangfuseCredentials(
           tenantDestination,
@@ -559,7 +563,7 @@ export function createAdminLangfuseHandlers(deps: AdminLangfuseDeps): {
         if (!verification.success) {
           return res
             .status(verification.responseStatus ?? 400)
-            .json({ error: verification.message });
+            .json({ error: verification.message, errorCode: verification.errorCode });
         }
         verifiedProjectId = verification.projectId;
       }

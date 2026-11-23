@@ -134,6 +134,18 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
       type: [BackupCodeSchema],
       select: false,
     },
+    recoveryQuestions: {
+      type: [{ _id: false, questionId: String, answerHash: String }],
+      select: false,
+      default: undefined,
+    },
+    recoveryLastTotpStep: {
+      type: Number,
+      select: false,
+    },
+    recoveryGrantHash: { type: String, select: false },
+    recoveryGrantExpiresAt: { type: Date, select: false },
+    recoveryGrantBinding: { type: String, select: false },
     pendingTotpSecret: {
       type: String,
       select: false,

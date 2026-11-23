@@ -16,6 +16,7 @@ export interface ISession extends Document {
   user: Types.ObjectId;
   tenantId?: string;
   authMethod?: AuthMethod;
+  rememberMe?: boolean;
 }
 
 export interface CreateSessionOptions {
@@ -23,6 +24,7 @@ export interface CreateSessionOptions {
   /** Duration in milliseconds for session expiry. Default: 7 days */
   expiresIn?: number;
   authMethod?: AuthMethod;
+  rememberMe?: boolean;
 }
 
 export interface UpsertSessionOptions {

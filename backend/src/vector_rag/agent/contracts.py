@@ -46,7 +46,7 @@ class VectorAgentChatRequest(Input):
     execute_plan: bool = False
     max_goal_iterations: int = Field(default=3, ge=1, le=5)
     enable_subagents: bool = True
-    enable_mcp: bool = True
+    enable_mcp: bool = False
     target_subagent: VectorSubagentRole | None = None
     selected_db_connection_ids: list[UUID] = Field(default_factory=list, max_length=10)
     selected_source_ids: list[UUID] = Field(default_factory=list, max_length=20)
@@ -112,7 +112,7 @@ class VectorAgentContinueRequest(Input):
     enable_memory: bool = True
     async_memory: bool = True
     enable_subagents: bool = True
-    enable_mcp: bool = True
+    enable_mcp: bool | None = None
 
 
 class VectorPermissionModeSpec(BaseModel):

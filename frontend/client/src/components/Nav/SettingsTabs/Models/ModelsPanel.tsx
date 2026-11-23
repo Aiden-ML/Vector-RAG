@@ -1,51 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link2, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { useToastContext } from '@librechat/client';
-import { vectorApi, type ModelProtocol } from '~/services/vectorApi';
-import {
-  fetchServerModels,
-  getProviderById,
-  type CustomModelItem,
-} from './providers';
+import { useLocalize } from '~/hooks';
+import { vectorApi, VectorApiError, type ModelProtocol } from '~/services/vectorApi';
+import { getProviderById, type CustomModelItem } from './providers';
 import { ProviderIcon } from './ProviderIcon';
 import { ModelModal } from './ModelModal';
+import useVectorModels from './useVectorModels';
 
 export default function ModelsPanel() {
   const { showToast } = useToastContext();
-  const [models, setModels] = useState<CustomModelItem[]>([]);
+  const localize = useLocalize();
+  const {
+    data: models = [],
+    isFetching,
+    isLoading,
+    error,
+    refetch,
+    refreshAfterChange,
+  } = useVectorModels();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<CustomModelItem | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [backendOffline, setBackendOffline] = useState(false);
-  const [waking, setWaking] = useState(false);
-
-  const reloadModels = useCallback(async (triggerWake = false) => {
-    try {
-      if (triggerWake) {
-        setWaking(true);
-        await fetch('/api/services/vector-api/wake', { method: 'POST' }).catch(() => undefined);
-      }
-      const list = await fetchServerModels();
-      setModels(list);
-      setBackendOffline(false);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('502') || msg.includes('503') || msg.includes('Failed to fetch')) {
-        setBackendOffline(true);
-      } else {
-        showToast({
-          message: `加载模型列表失败：${msg}`,
-          status: 'error',
-        });
-      }
-    } finally {
-      setWaking(false);
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    void reloadModels();
-  }, [reloadModels]);
 
   const handleOpenAdd = () => {
     setEditingModel(null);
@@ -105,7 +81,7 @@ export default function ModelsPanel() {
           status: 'success',
         });
       }
-      await reloadModels();
+      await refreshAfterChange();
       setModalOpen(false);
       setEditingModel(null);
     } catch (err) {
@@ -119,7 +95,7 @@ export default function ModelsPanel() {
   const handleDelete = async (item: CustomModelItem) => {
     try {
       await vectorApi.deleteUserModel(item.id);
-      await reloadModels();
+      await refreshAfterChange();
       showToast({ message: `已删除模型 ${item.modelName}`, status: 'info' });
     } catch (err) {
       showToast({
@@ -140,7 +116,10 @@ export default function ModelsPanel() {
         });
       } else {
         showToast({
-          message: `${item.modelName} 连接失败：${data.error || '请检查配置'}`,
+          message:
+            data.error === 'HTTP 401'
+              ? `${item.modelName} 认证失败，请检查并更新 API Key。`
+              : `${item.modelName} 连接失败：${data.error || '请检查配置'}`,
           status: 'error',
         });
       }
@@ -157,8 +136,7 @@ export default function ModelsPanel() {
   const handleSetDefault = async (item: CustomModelItem) => {
     try {
       await vectorApi.updateUserModel(item.id, { is_default: true });
-      await reloadModels();
-      window.dispatchEvent(new CustomEvent('vector-models-updated'));
+      await refreshAfterChange();
       showToast({ message: `已将 ${item.modelName} 设为当前默认对话模型`, status: 'success' });
     } catch (err) {
       showToast({
@@ -175,7 +153,8 @@ export default function ModelsPanel() {
         <div className="min-w-0">
           <h3 className="text-text-primary text-sm font-semibold">自定义模型</h3>
           <p className="text-text-secondary mt-1 text-xs leading-relaxed">
-            内置厂商无需填写接口地址，输入 API Key 后支持自动探测可用模型并多选添加；也支持自定义 OpenAI 兼容接口。
+            内置厂商无需填写接口地址，输入 API Key 后支持自动探测可用模型并多选添加；也支持自定义
+            OpenAI 兼容接口。
           </p>
         </div>
         <button
@@ -188,35 +167,45 @@ export default function ModelsPanel() {
         </button>
       </div>
 
-      {backendOffline && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs">
-          <div className="text-text-primary">
-            <span className="font-medium">Vector 后端模型服务当前未连接或处于休眠状态</span>
-            <span className="text-text-secondary ml-1.5">
-              （需启动 8000 端口后端服务以读写持久化模型列表）
-            </span>
-          </div>
+      {error != null && (
+        <div
+          role="alert"
+          className="border-border-medium bg-surface-secondary mb-4 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs"
+        >
+          <span className="text-text-primary">
+            {localize(
+              error instanceof VectorApiError && error.status === 401
+                ? 'com_ui_models_list_auth_required'
+                : 'com_ui_models_list_unavailable',
+            )}
+          </span>
           <button
             type="button"
-            disabled={waking}
-            onClick={() => void reloadModels(true)}
-            className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+            className="border-border-medium hover:bg-surface-hover text-text-primary shrink-0 rounded-lg border px-3 py-1 font-medium disabled:opacity-50"
           >
-            {waking ? '唤醒中…' : '唤醒并重试'}
+            {localize('com_ui_retry')}
           </button>
         </div>
       )}
 
       {/* Model List */}
       <div className="border-border-light border-t">
-        {models.length === 0 ? (
+        {isLoading && (
+          <p role="status" className="text-text-secondary py-4 text-sm">
+            {localize('com_ui_loading')}
+          </p>
+        )}
+        {!isLoading && models.length === 0 && error == null && (
           <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
             <p className="text-text-secondary text-sm">暂未添加自定义模型</p>
             <p className="text-text-tertiary text-xs">
               点击右上角「添加模型」，选择厂商并输入密钥即可自动探测可用模型。
             </p>
           </div>
-        ) : (
+        )}
+        {models.length > 0 && (
           <ul className="divide-border-light divide-y">
             {models.map((item) => {
               const builtin = getProviderById(item.providerId);
@@ -245,7 +234,7 @@ export default function ModelsPanel() {
                       <button
                         type="button"
                         onClick={() => void handleSetDefault(item)}
-                        className="rounded-md border border-border-medium px-2 py-0.5 text-[11px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                        className="border-border-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary rounded-md border px-2 py-0.5 text-[11px]"
                       >
                         应用到对话
                       </button>

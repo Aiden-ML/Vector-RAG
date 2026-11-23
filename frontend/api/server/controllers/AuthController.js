@@ -203,15 +203,19 @@ const resetPasswordRequestController = async (req, res) => {
   }
 };
 
-const baseResetPasswordController = createResetPasswordController({
-  resetPassword,
+const resetDependencies = {
   deleteAllUserSessions,
   deletePasskeysByUser,
   awaitAuthUserDocEviction,
   updateUser,
+};
+
+const baseResetPasswordController = createResetPasswordController({
+  ...resetDependencies,
+  resetPassword,
 });
 
-const resetPasswordController = async (req, res) => {
+const sendPasswordResetResult = async (req, res, controller) => {
   const originalStatus = res.status.bind(res);
   const originalJson = res.json.bind(res);
   let capturedStatus = 200;
@@ -228,7 +232,7 @@ const resetPasswordController = async (req, res) => {
     return res;
   };
 
-  await baseResetPasswordController(req, res);
+  await controller(req, res);
 
   res.status = originalStatus;
   res.json = originalJson;
@@ -282,6 +286,17 @@ const resetPasswordController = async (req, res) => {
 
   return originalStatus(capturedStatus).json(capturedBody);
 };
+
+const resetPasswordController = (req, res) =>
+  sendPasswordResetResult(req, res, baseResetPasswordController);
+
+/** Reuses session retirement and Vector password synchronization after a verified recovery. */
+const finishPasswordRecovery = (req, res, recoverPassword) =>
+  sendPasswordResetResult(
+    req,
+    res,
+    createResetPasswordController({ ...resetDependencies, resetPassword: recoverPassword }),
+  );
 
 const refreshLocalSession = createLocalRefreshHandler({
   getAppConfig,
@@ -671,6 +686,7 @@ module.exports = {
   refreshController,
   registrationController,
   resetPasswordController,
+  finishPasswordRecovery,
   resetPasswordRequestController,
   graphTokenController,
 };

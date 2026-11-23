@@ -802,6 +802,7 @@ export const CreateDbModal = memo(function CreateDbModal({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [discoveredTables, setDiscoveredTables] = useState<TableAccessSpec[]>([]);
+  const [testedDsn, setTestedDsn] = useState<string | null>(null);
 
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -854,6 +855,7 @@ export const CreateDbModal = memo(function CreateDbModal({
 
   const handleSelectEngine = (next: DbEngine) => {
     setEngine(next);
+    setTestedDsn(null);
     const meta = ENGINE_CARDS.find((c) => c.id === next);
     if (meta?.defaultPort) setPort(meta.defaultPort);
     if (next === 'ClickHouse') {
@@ -897,10 +899,6 @@ export const CreateDbModal = memo(function CreateDbModal({
     });
   };
 
-  const canSubmit = isUnsupportedEngine
-    ? false
-    : name.trim().length > 0 && host.trim().length > 0 && databaseName.trim().length > 0;
-
   const buildDsn = () => {
     const scheme =
       engine === 'MySQL'
@@ -917,53 +915,38 @@ export const CreateDbModal = memo(function CreateDbModal({
     return `${scheme}://${authPart}${host.trim()}:${resolvedPort}/${encodeURIComponent(databaseName.trim())}${sslSuffix}`;
   };
 
+  const canTest =
+    !isUnsupportedEngine && inputMode === 'form' && !!host.trim() && !!databaseName.trim();
+  const canSubmit =
+    canTest && !testing && !!name.trim() && testedDsn === buildDsn() && discoveredTables.length > 0;
+
   const handleTestConnection = async () => {
-    if (isClickHouse) {
-      setTestResult({
-        ok: false,
-        text: '当前后端仅支持 PostgreSQL / MySQL 协议探测，暂不支持 ClickHouse。',
-      });
-      return;
-    }
-    if (isCsv) {
-      setTestResult({
-        ok: false,
-        text: 'CSV 托管表暂不支持数据库直连，请在「知识库」中上传真实文件。',
-      });
-      return;
-    }
-
-    if (!host.trim() || !databaseName.trim()) {
-      setTestResult({ ok: false, text: '请先填写主机地址 (Host) 与数据库名 (Database)' });
-      return;
-    }
-
+    if (!canTest || testing) return;
     setTesting(true);
     setTestResult(null);
+    setTestedDsn(null);
     setDiscoveredTables([]);
     try {
       const dsn = buildDsn();
       const data = await vectorApi.probePreviewDbConnection({ dsn });
-      const rawTables = (data as unknown as { tables?: Array<{ schema_name: string; table_name: string }>; discovered_tables?: Array<{ schema_name: string; table_name: string }> }).tables
-        || data.discovered_tables
-        || [];
-      const specs: TableAccessSpec[] = rawTables.map((t) => ({
-        schema_name: t.schema_name,
-        table_name: t.table_name,
+      const specs: TableAccessSpec[] = data.tables.slice(0, 100).map((table) => ({
+        schema_name: table.schema_name,
+        table_name: table.table_name,
         index_mode: 'batch',
       }));
-      setDiscoveredTables(specs);
-      if (data.ok !== false) {
+      if (data.ok && specs.length > 0) {
+        setTestedDsn(dsn);
+        setDiscoveredTables(specs);
         setTestResult({
           ok: true,
-          text:
-            data.message ||
-            `真实连接成功 (${host.trim()}:${port.trim() || activeEngineMeta.defaultPort}/${databaseName.trim()} · 探测到 ${specs.length} 张表)`,
+          text: `连接成功，发现 ${data.tables.length} 张表，接入后将纳管 ${specs.length} 张表。`,
         });
       } else {
         setTestResult({
           ok: false,
-          text: '数据库连接失败，请核对地址、端口与账号密码',
+          text: data.ok
+            ? '连接成功，但未发现可接入的业务表。请检查连接账号的权限。'
+            : '数据库连接失败，请核对地址、端口与账号密码。',
         });
       }
     } catch (err) {
@@ -999,6 +982,7 @@ export const CreateDbModal = memo(function CreateDbModal({
     setCsvFileName('');
     setUriText('');
     setDiscoveredTables([]);
+    setTestedDsn(null);
     setTestResult(null);
     onClose();
   };
@@ -1335,7 +1319,7 @@ export const CreateDbModal = memo(function CreateDbModal({
             type="button"
             data-testid="create-db-test-btn"
             onClick={handleTestConnection}
-            disabled={testing || (!isCsv && inputMode === 'uri')}
+            disabled={testing || !canTest}
             className="border-border-medium bg-surface-primary/80 hover:bg-surface-hover text-text-primary inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           >
             {testing ? (

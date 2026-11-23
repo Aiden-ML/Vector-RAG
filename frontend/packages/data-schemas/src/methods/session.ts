@@ -80,6 +80,7 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
         user: userId,
         expiration: options.expiration || new Date(Date.now() + expiresIn),
         ...(options.authMethod ? { authMethod: options.authMethod } : {}),
+        rememberMe: options.rememberMe,
       });
       const refreshToken = await generateRefreshToken(currentSession);
 

@@ -98,7 +98,9 @@ const DataCockpit = memo(function DataCockpit({
     const kbCalls7d = state.knowledgeBases.reduce((sum, kb) => sum + kb.calls7d, 0);
 
     const allTables = state.databases.flatMap((s) => s.tables);
-    const totalRows = allTables.reduce((sum, t) => sum + t.rowCount, 0);
+    const totalRows = allTables.some((table) => table.rowCount == null)
+      ? null
+      : allTables.reduce((sum, table) => sum + (table.rowCount ?? 0), 0);
     const maskedFieldCount = allTables.reduce(
       (sum, t) => sum + t.columns.filter((c) => c.maskRule !== 'none').length,
       0,
@@ -406,7 +408,7 @@ const DataCockpit = memo(function DataCockpit({
                   data-testid="cockpit-asset-scale"
                   className="text-text-primary font-mono text-4xl font-bold tracking-tight tabular-nums"
                 >
-                  {formatCompactCount(metrics.totalRows)}
+                  {metrics.totalRows == null ? '未统计' : formatCompactCount(metrics.totalRows)}
                 </div>
                 <div className="text-text-secondary mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs">
                   <span>

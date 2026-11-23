@@ -173,7 +173,9 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
               <div className="text-text-primary mt-1 font-mono text-lg font-semibold tabular-nums">
                 {isKb
                   ? `${kb.vectorDim}d`
-                  : table!.rowCount >= 10000
+                  : table!.rowCount == null
+                    ? '未统计'
+                    : table!.rowCount >= 10000
                     ? `${(table!.rowCount / 10000).toFixed(1)}万`
                     : table!.rowCount.toLocaleString()}
               </div>

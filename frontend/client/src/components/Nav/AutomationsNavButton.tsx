@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { Workflow } from 'lucide-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Button, TooltipAnchor } from '@librechat/client';
 import { Permissions, PermissionTypes, getConfigDefaults } from 'librechat-data-provider';
 import { schedulesEnabled } from '~/components/SidePanel/Schedules/enabled';
@@ -8,6 +8,7 @@ import { leaveGuardAtom } from '~/components/Workspace/Page/guard';
 import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
 import { useGetStartupConfig } from '~/data-provider';
 import { useHasAccess, useLocalize } from '~/hooks';
+import usePlatformNavigation from '~/hooks/Nav/usePlatformNavigation';
 import { cn } from '~/utils';
 
 const defaultInterface = getConfigDefaults().interface;
@@ -26,7 +27,7 @@ export default function AutomationsNavButton({
 }: AutomationsNavButtonProps) {
   const localize = useLocalize();
   const location = useLocation();
-  const navigate = useNavigate();
+  const { openPlatform } = usePlatformNavigation();
   const guard = useAtomValue(leaveGuardAtom);
   const { data: startupConfig } = useGetStartupConfig();
   const interfaceConfig = startupConfig?.interface ?? defaultInterface;
@@ -65,18 +66,25 @@ export default function AutomationsNavButton({
         aria-pressed={isActive}
         aria-label={isRow ? undefined : localize('com_ui_automations')}
         onClick={(event) => {
-          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
+          if (
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
             return;
           }
+          event.preventDefault();
+          const open = () => {
+            openPlatform('/automations');
+            onNavigate?.();
+          };
           if (guard) {
-            event.preventDefault();
-            guard(() => {
-              navigate('/automations');
-              onNavigate?.();
-            });
-            return;
+            guard(open);
+          } else {
+            open();
           }
-          onNavigate?.();
         }}
       >
         <SidebarIcon icon={Workflow} className="h-5 w-5 shrink-0" />

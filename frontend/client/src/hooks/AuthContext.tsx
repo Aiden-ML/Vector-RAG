@@ -314,7 +314,7 @@ const AuthContextProvider = ({
         setUser(undefined);
         setIsAuthenticated(false);
         setQueriesEnabled(false);
-        if (!isLoginRoute(window.location.pathname)) {
+        if (!isLoginRoute()) {
           navigate('/login', { replace: true });
         }
       }

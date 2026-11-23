@@ -24,6 +24,7 @@ import {
 } from '../SettingsTabs/Speech/STT';
 import { EngineSTTSetting, EngineTTSSetting, SpeechInputPresetSetting } from './SpeechControls';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
+import RecoveryQuestions from '../SettingsTabs/Account/RecoveryQuestions';
 import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection';
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
@@ -932,6 +933,15 @@ export const registry: SettingEntry[] = [
     labelKey: 'com_ui_settings_label_2fa',
     show: (ctx) => ctx.isTwoFactorPolicyProvider,
     Component: EnableTwoFactorItem,
+  },
+  {
+    id: 'recoveryQuestions',
+    tab: ACCOUNT,
+    section: 'security',
+    labelKey: 'com_ui_settings_label_recovery_questions',
+    keywords: ['password', 'recovery', 'security', '密保', '忘记密码'],
+    show: (ctx) => ctx.isTwoFactorPolicyProvider,
+    Component: RecoveryQuestions,
   },
   {
     id: 'backupCodes',

@@ -4,8 +4,9 @@ import { replaceSpecialVars } from 'librechat-data-provider';
 import type { TMessage, TReasoningOverride } from 'librechat-data-provider';
 import { useChatContext, useChatFormContext, useAddedChatContext } from '~/Providers';
 import { useGetLatestMessage } from '~/hooks/Messages/useLatestMessage';
-import { notifyDraftSubmission } from '~/utils/drafts';
+import { clearDraft, getConversationDraftId, notifyDraftSubmission } from '~/utils/drafts';
 import { useAuthContext } from '~/hooks/AuthContext';
+import { useTargetContext } from '~/Providers/TargetContext';
 import { composerTextareaId } from '~/common';
 import store from '~/store';
 
@@ -14,6 +15,7 @@ export default function useSubmitMessage() {
   const methods = useChatFormContext();
   const { conversation: addedConvo } = useAddedChatContext();
   const { ask, index, getMessages, setMessages } = useChatContext();
+  const { sendVectorMessage } = useTargetContext();
   const getLatestMessage = useGetLatestMessage(index);
 
   const autoSendPrompts = useRecoilValue(store.autoSendPrompts);
@@ -33,6 +35,13 @@ export default function useSubmitMessage() {
     }) => {
       if (!data) {
         return console.warn('No data provided to submitMessage');
+      }
+      if (sendVectorMessage) {
+        if (data.overrideFiles?.length || sendVectorMessage(data.text) === false) return false;
+        notifyDraftSubmission(index);
+        clearDraft(getConversationDraftId(index));
+        methods.reset();
+        return;
       }
       const latestMessage = getLatestMessage();
       const rootMessages = getMessages();
@@ -72,7 +81,7 @@ export default function useSubmitMessage() {
       }
       methods.reset();
     },
-    [ask, methods, addedConvo, setMessages, getMessages, getLatestMessage, index],
+    [ask, methods, addedConvo, setMessages, getMessages, getLatestMessage, index, sendVectorMessage],
   );
 
   const submitPrompt = useCallback(

@@ -147,6 +147,7 @@ export default function useDictation({
         return;
       }
       const mode = modeRef.current;
+      const wasTranscriptStaged = heardRef.current;
 
       if (text) {
         heardRef.current = true;
@@ -176,7 +177,10 @@ export default function useDictation({
       }
 
       if (mode === 'compose' && autoSendEnabled) {
-        const currentDraft = (getValues('text') ?? '').trim();
+        // Prefer the editable draft once speech has reached it, including a deliberate clear.
+        const currentDraft = wasTranscriptStaged
+          ? (getValues('text') ?? '').trim()
+          : [existingTextRef.current, text].filter(Boolean).join(' ').trim();
         if (!currentDraft) {
           spentRef.current = true;
           existingTextRef.current = '';

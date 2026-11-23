@@ -686,6 +686,7 @@ export interface EvalCapabilities {
 
 export interface TraceSummary {
   id: string;
+  trace_id?: string;
   otel_trace_id: string;
   kind: string;
   status: string;
@@ -744,6 +745,7 @@ export interface EvalRunSummary {
   metrics: Record<string, number>;
   thresholds: Record<string, number>;
   gate_decision: Record<string, unknown> | null;
+  phoenix?: { dataset_id: string; dataset_version_id: string; experiment_id: string | null } | null;
   error_code: string | null;
   created_at: string;
   finished_at: string | null;
@@ -751,6 +753,13 @@ export interface EvalRunSummary {
 
 export interface EvalRunDetail extends EvalRunSummary {
   samples: Array<Record<string, unknown>>;
+}
+
+export interface PhoenixEvalDataset {
+  id: string;
+  name: string;
+  version_id: string;
+  sample_count: number;
 }
 
 export interface EvalCompareResponse {
@@ -948,7 +957,7 @@ export const vectorApi = {
       enabled: boolean;
       allowed_projects: string[];
       allowed_subagents: string[];
-      allowed_roles: string[];
+      allowed_roles?: string[];
     },
   ) =>
     requestJson<VectorAssetPermission>(
@@ -1166,6 +1175,12 @@ export const vectorApi = {
   listEvalRuns: (limit = 50) =>
     requestJson<EvalRunSummary[]>(`/v1/eval/runs${toQuery({ limit })}`),
   getEvalRun: (evalId: string) => requestJson<EvalRunDetail>(`/v1/eval/runs/${evalId}`),
+  getPhoenixEvalDataset: () => requestJson<PhoenixEvalDataset>('/v1/eval/phoenix/dataset'),
+  queuePhoenixEval: (datasetVersionId: string) =>
+    requestJson<EvalRunSummary>('/v1/eval/runs', {
+      method: 'POST',
+      body: JSON.stringify({ engine: 'phoenix', dataset_version_id: datasetVersionId }),
+    }),
   compareEvalRuns: (run_a: string, run_b: string) =>
     requestJson<EvalCompareResponse>(`/v1/eval/compare${toQuery({ run_a, run_b })}`),
   runVersionGate: (

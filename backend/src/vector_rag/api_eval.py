@@ -18,6 +18,7 @@ from .eval_center import (
     VectorTraceSummary,
     VectorVersionGateRequest,
 )
+from .eval_center.contracts import PhoenixEvalDataset, PhoenixEvalRunRequest
 
 router = APIRouter(prefix="/v1/eval", tags=["Vector Evaluation & Observability"])
 
@@ -84,13 +85,24 @@ async def telemetry_live_stream(
 
 
 @router.post("/runs")
-async def create_eval_run(body: VectorEvalRunRequest, user: User, runtime: Runtime):
-    """Run a Ragas + TrustRAG evaluation batch synchronously or enqueue on PG SKIP LOCKED."""
+async def create_eval_run(
+    body: VectorEvalRunRequest | PhoenixEvalRunRequest, user: User, runtime: Runtime
+):
+    """Run a local evaluation or queue a versioned Phoenix experiment."""
+    if isinstance(body, PhoenixEvalRunRequest):
+        run = await runtime.eval_center.enqueue_phoenix_evaluation(user, body)
+        return JSONResponse(run.model_dump(mode="json"), status_code=202)
     if body.async_run:
         summary = await runtime.eval_center.enqueue_evaluation(user, body)
         return JSONResponse(summary.model_dump(mode="json"), status_code=202)
     detail = await runtime.eval_center.run_evaluation(user, body)
     return detail
+
+
+@router.get("/phoenix/dataset", response_model=PhoenixEvalDataset)
+async def phoenix_eval_dataset(user: User, runtime: Runtime):
+    """Show the authenticated evaluation account the dataset eligible for regression."""
+    return await runtime.eval_center.phoenix.dataset(user)
 
 
 @router.get("/runs", response_model=list[VectorEvalRunSummary])

@@ -156,6 +156,73 @@ async def eval_env(tmp_path):
         otlp_server.shutdown()
 
 
+async def test_phoenix_dataset_runs_through_authenticated_agent_worker(eval_env):
+    from phoenix.client import AsyncClient
+
+    phoenix_url = os.getenv("VRAG_TEST_PHOENIX_API_URL")
+    if not phoenix_url:
+        pytest.skip("Configure VRAG_TEST_PHOENIX_API_URL for the SDK integration test")
+    platform, api, _ = eval_env
+    alice, source = await _source(api)
+    platform.settings.phoenix_api_url = phoenix_url
+    platform.settings.phoenix_collector_endpoint = f"{phoenix_url}/v1/traces"
+    platform.settings.phoenix_eval_owner = alice["X-User-ID"]
+    async with httpx.AsyncClient(base_url=phoenix_url, timeout=15) as http:
+        phoenix = AsyncClient(http_client=http)
+        dataset = await phoenix.datasets.create_dataset(
+            name=f"vector-worker-test-{uuid4().hex}",
+            inputs=[{"question": "Where does Vector export OpenInference spans?"}],
+            outputs=[
+                {"expected_answer": "Vector records PostgreSQL traces and exports OTLP to Phoenix"}
+            ],
+        )
+        platform.settings.phoenix_eval_dataset_id = dataset.id
+        try:
+            foreign = {"X-User-ID": "unrelated_evaluation_account"}
+            dataset_url = f"{EVAL_PREFIX}/phoenix/dataset"
+            assert (await api.get(dataset_url, headers=foreign)).status_code == 404
+            available = await api.get(dataset_url, headers=alice)
+            assert available.status_code == 200, available.text
+            assert available.json()["version_id"] == dataset.version_id
+
+            await _upload(
+                api,
+                alice,
+                source,
+                "# Vector telemetry\nVector records OpenInference traces and exports OTLP to Phoenix.",
+                path="docs/phoenix.md",
+            )
+            await _drain(platform)
+            run = await api.post(
+                f"{EVAL_PREFIX}/runs",
+                headers=alice,
+                json={"engine": "phoenix", "dataset_version_id": dataset.version_id},
+            )
+            assert run.status_code == 202, run.text
+            await _drain(platform)
+            detail_url = f"{EVAL_PREFIX}/runs/{run.json()['eval_id']}"
+            assert (await api.get(detail_url, headers=foreign)).status_code == 404
+            detail = (await api.get(detail_url, headers=alice)).json()
+            assert detail["status"] == "succeeded", detail
+            assert detail["passed_count"] == 1
+            experiment_id = detail["phoenix"]["experiment_id"]
+            experiment = await phoenix.experiments.get_experiment(experiment_id=experiment_id)
+            task = experiment["task_runs"][0]
+            assert task.get("trace_id")
+            assert task["output"]["citation_count"] == 1
+            assert task["output"]["vector_trace_id"]
+            trace_id = task["output"]["vector_trace_id"]
+            trace = await api.get(f"{EVAL_PREFIX}/telemetry/traces/{trace_id}", headers=alice)
+            assert trace.status_code == 200
+            assert trace.json()["otel_trace_id"] == task["trace_id"]
+            assert {item.name for item in experiment["evaluation_runs"]} == {
+                "passed",
+                "citation_accuracy",
+            }
+        finally:
+            await http.delete(f"/v1/datasets/{dataset.id}")
+
+
 async def test_eval_capabilities_full_link_traces_and_phoenix_otlp(eval_env):
     platform, api, otlp_batches = eval_env
     alice, source = await _source(api)

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
-import { BarChart3, MessagesSquare } from 'lucide-react';
+import { ChartColumn, MessagesSquare } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useUserKeyQuery } from 'librechat-data-provider/react-query';
 import { getConfigDefaults, getEndpointField } from 'librechat-data-provider';
@@ -110,7 +110,7 @@ export default function useUnifiedSidebarLinks() {
     const insightsLink: NavLink = {
       title: 'com_insights_navigation',
       label: '',
-      icon: BarChart3,
+      icon: ChartColumn,
       id: 'insights',
       disabled: !isInsightsRoute && isInsightsAccessLoading,
       navigates: true,
@@ -120,11 +120,7 @@ export default function useUnifiedSidebarLinks() {
         }
       },
     };
-    const mcpIndex = sideNavLinks.findIndex((link) => link.id === 'mcp-builder');
-    const nextLinks = [...sideNavLinks];
-    nextLinks.splice(mcpIndex >= 0 ? mcpIndex + 1 : nextLinks.length, 0, insightsLink);
-
-    return [conversationLink, ...nextLinks];
+    return [conversationLink, ...sideNavLinks, insightsLink];
   }, [
     insightsAccess?.access,
     insightsFeatureEnabled,

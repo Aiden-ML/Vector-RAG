@@ -63,7 +63,7 @@ export const OPENID_USER_ID_COOKIE = 'openid_user_id';
  * gone, so a rotated refresh token must land here too — otherwise a later
  * session loss replays an invalidated token and signs the user out.
  */
-export function setRefreshTokenCookie(res: Response, refreshToken: string, expires: Date): void {
+export function setRefreshTokenCookie(res: Response, refreshToken: string, expires?: Date): void {
   res.cookie(REFRESH_TOKEN_COOKIE, refreshToken, {
     expires,
     httpOnly: true,
@@ -86,6 +86,7 @@ export function setSessionHintCookie(
   res: Response,
   expires: Date,
   { userId, tenantId }: SessionHintOwner,
+  rememberMe = true,
 ): void {
   if (!userId) {
     res.clearCookie(SESSION_HINT_COOKIE);
@@ -93,7 +94,7 @@ export function setSessionHintCookie(
   }
   const owner = themeOwnerKey(userId.toString(), tenantId);
   res.cookie(SESSION_HINT_COOKIE, formatSessionHint({ expires: expires.getTime(), owner }), {
-    expires,
+    expires: rememberMe ? expires : undefined,
     secure: shouldUseSecureCookie(),
     sameSite: 'strict',
   });
@@ -102,6 +103,8 @@ export function setSessionHintCookie(
 export interface LocalSessionCookieOptions extends SessionHintOwner {
   refreshToken: string;
   expires: Date;
+  /** When false, omit expiry from browser cookies while keeping the server-side session TTL. */
+  rememberMe?: boolean;
 }
 
 /**
@@ -110,16 +113,17 @@ export interface LocalSessionCookieOptions extends SessionHintOwner {
  */
 export function setLocalSessionCookies(
   res: Response,
-  { refreshToken, expires, userId, tenantId }: LocalSessionCookieOptions,
+  { refreshToken, expires, userId, tenantId, rememberMe = true }: LocalSessionCookieOptions,
 ): void {
-  setRefreshTokenCookie(res, refreshToken, expires);
+  const cookieExpiry = rememberMe ? expires : undefined;
+  setRefreshTokenCookie(res, refreshToken, cookieExpiry);
   res.cookie(TOKEN_PROVIDER_COOKIE, 'librechat', {
-    expires,
+    expires: cookieExpiry,
     httpOnly: true,
     secure: shouldUseSecureCookie(),
     sameSite: 'strict',
   });
-  setSessionHintCookie(res, expires, { userId, tenantId });
+  setSessionHintCookie(res, expires, { userId, tenantId }, rememberMe);
 }
 
 /** Retires the readable session hint when a request proves there is no session to vouch for. */

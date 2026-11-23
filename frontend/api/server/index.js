@@ -447,54 +447,20 @@ const startServer = async () => {
   app.use(noIndex);
   /** Signed provider deliveries: before every body parser, since the signature covers the raw body. */
   const { createVectorApiProxy } = require('./middleware/vectorApiProxy');
-  const { OnDemandServiceManager } = require('./middleware/onDemandServiceManager');
-  const parseCmd = (raw) => (raw ? raw.trim().split(/\s+/) : []);
-  const vectorCmd = parseCmd(process.env.VECTOR_API_START_CMD);
-  const phoenixCmd = parseCmd(process.env.PHOENIX_START_CMD);
-  const onDemandManager = new OnDemandServiceManager({
-    'vector-api': {
-      healthUrl: `${(process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')}/health/live`,
-      command: vectorCmd[0] || null,
-      args: vectorCmd.slice(1),
-      idleTimeoutMs: Number(process.env.VECTOR_IDLE_SLEEP_MS || 0),
-    },
-    phoenix: {
-      healthUrl: `${(process.env.PHOENIX_URL || 'http://127.0.0.1:6006').replace(/\/+$/, '')}/`,
-      command: phoenixCmd[0] || null,
-      args: phoenixCmd.slice(1),
-      idleTimeoutMs: Number(process.env.PHOENIX_IDLE_SLEEP_MS || 600_000),
-      env: {
-        PHOENIX_HOST_ROOT_PATH: process.env.PHOENIX_HOST_ROOT_PATH || '/phoenix',
-      },
-    },
-  });
-  app.get('/api/services/status', (_req, res) => {
-    res.json(onDemandManager.getAllStatuses());
-  });
-  app.post('/api/services/:name/wake', async (req, res) => {
-    const ok = await onDemandManager.ensureAwake(req.params.name);
-    const status = onDemandManager.getStatus(req.params.name);
-    if (!status) {
-      return res.status(404).json({ message: 'Unknown service' });
-    }
-    return res.status(ok ? 200 : 503).json(status);
-  });
-  app.post('/api/services/:name/sleep', (req, res) => {
-    const ok = onDemandManager.sleep(req.params.name);
-    if (!ok) {
-      return res.status(404).json({ message: 'Unknown service' });
-    }
-    return res.status(200).json(onDemandManager.getStatus(req.params.name));
-  });
-  app.use('/v1', createVectorApiProxy(undefined, { onDemandManager, serviceName: 'vector-api' }));
-  app.use(
-    '/phoenix',
-    createVectorApiProxy(process.env.PHOENIX_URL || 'http://127.0.0.1:6006', {
-      onDemandManager,
-      serviceName: 'phoenix',
-      stripPrefix: '/phoenix',
-    }),
-  );
+  app.use('/v1', createVectorApiProxy());
+  // Only the loopback development server uses the unauthenticated local Phoenix container.
+  // Other deployments opt in by setting PHOENIX_URL to an authenticated Phoenix instance.
+  const phoenixUrl =
+    process.env.PHOENIX_URL ||
+    (['localhost', '127.0.0.1', '::1'].includes(host) ? 'http://127.0.0.1:6006' : undefined);
+  if (phoenixUrl) {
+    app.use(
+      '/phoenix',
+      createVectorApiProxy(phoenixUrl, { serviceName: 'phoenix', stripPrefix: '/phoenix' }),
+    );
+  } else {
+    app.use('/phoenix', (_req, res) => res.sendStatus(503));
+  }
   app.use('/api/agents/events/in', routes.ingress);
   app.use(excludeRumBodyParser(express.json({ limit: '3mb' })));
   app.use(excludeRumBodyParser(express.urlencoded({ extended: true, limit: '3mb' })));
@@ -559,6 +525,7 @@ const startServer = async () => {
   app.use('/oauth', preAuthTenantMiddleware, routes.oauth);
   /* API Endpoints */
   app.use('/api', attachAuditPolicy);
+  app.use('/api/auth/recovery', preAuthTenantMiddleware, require('./routes/authRecovery'));
   app.use('/api/auth', preAuthTenantMiddleware, routes.auth);
   app.use('/api/insights', routes.insights);
   app.use('/api/admin', routes.adminAuth);

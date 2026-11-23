@@ -1,24 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSetAtom } from 'jotai';
+import { useToastContext } from '@librechat/client';
 import { useTranslation } from 'react-i18next';
-import {
-  Check,
-  ChevronDown,
-  Eye,
-  Info,
-  Lock,
-  Plus,
-  Shield,
-  ShieldAlert,
-} from 'lucide-react';
+import { Check, ChevronDown, Eye, Info, Lock, Plus, Shield, ShieldAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { openSettingsAtom } from '~/components/Nav/Settings';
-import {
-  loadSavedModels,
-  type CustomModelItem,
-} from '~/components/Nav/SettingsTabs/Models/providers';
 import { ProviderIcon } from '~/components/Nav/SettingsTabs/Models/ProviderIcon';
+import useVectorModels from '~/components/Nav/SettingsTabs/Models/useVectorModels';
+import { vectorApi } from '~/services/vectorApi';
 import { cn } from '~/utils';
 
 export type LocalPermissionMode = 'review' | 'default' | 'auto' | 'full_auto';
@@ -63,13 +53,7 @@ const PERMISSION_OPTIONS: PermissionOption[] = [
 ];
 
 /** Symmetrical brain / neural-tree icon matching the user's reference mark. */
-function BrainModelIcon({
-  className,
-  style,
-}: {
-  className?: string;
-  style?: React.CSSProperties;
-}) {
+function BrainModelIcon({ className, style }: { className?: string; style?: React.CSSProperties }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -99,7 +83,7 @@ function BrainModelIcon({
   );
 }
 
-function readStoredPermission(): LocalPermissionMode {
+export function readStoredPermission(): LocalPermissionMode {
   try {
     const raw = localStorage.getItem(PERMISSION_STORAGE_KEY) as LocalPermissionMode | null;
     if (raw && PERMISSION_OPTIONS.some((o) => o.id === raw)) return raw;
@@ -240,7 +224,10 @@ export function LocalPermissionsPicker({ disabled = false }: { disabled?: boolea
         <CurrentIcon className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
         <span className="whitespace-nowrap">{current.label}</span>
         <ChevronDown
-          className={cn('h-3.5 w-3.5 shrink-0 opacity-65 transition-transform duration-150', open && 'rotate-180')}
+          className={cn(
+            'h-3.5 w-3.5 shrink-0 opacity-65 transition-transform duration-150',
+            open && 'rotate-180',
+          )}
           aria-hidden="true"
         />
       </button>
@@ -284,7 +271,7 @@ export function LocalPermissionsPicker({ disabled = false }: { disabled?: boolea
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-text-primary text-[13px] font-medium leading-snug">
+                        <span className="text-text-primary text-[13px] leading-snug font-medium">
                           {opt.label}
                         </span>
                         {opt.isRecommendedDefault && (
@@ -299,7 +286,10 @@ export function LocalPermissionsPicker({ disabled = false }: { disabled?: boolea
                       </p>
                     </div>
                     {selected && (
-                      <Check className="text-text-primary h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <Check
+                        className="text-text-primary h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
                     )}
                   </button>
                 );
@@ -321,6 +311,7 @@ export function ComposerModelPicker({
   compact = false,
   portalHost = null,
   portalIframe = null,
+  allowDefault = false,
 }: {
   disabled?: boolean;
   storageKey?: string;
@@ -331,11 +322,15 @@ export function ComposerModelPicker({
   /** Optional DOM node inside a same-origin iframe so the trigger lives in-flow & shares z-order with iframe popovers. */
   portalHost?: HTMLElement | null;
   portalIframe?: HTMLIFrameElement | null;
+  allowDefault?: boolean;
 }) {
   const { i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase().startsWith('zh');
   const openSettings = useSetAtom(openSettingsAtom);
-  const [models, setModels] = useState<CustomModelItem[]>(() => loadSavedModels());
+  const { data: models = [], isLoading, isError, refreshAfterChange } = useVectorModels();
+  const { showToast } = useToastContext();
+  const [isSelecting, setIsSelecting] = useState(false);
+  const isChatModelPicker = storageKey === ACTIVE_MODEL_STORAGE_KEY;
   const readActiveId = useCallback(() => {
     try {
       const own = localStorage.getItem(storageKey);
@@ -356,15 +351,10 @@ export function ComposerModelPicker({
   const coords = useFloatingMenuPosition(open, triggerRef, align, portalIframe);
 
   useEffect(() => {
-    const sync = () => {
-      setModels(loadSavedModels());
-      setActiveModelId(readActiveId());
-    };
-    window.addEventListener('vector-models-updated', sync);
+    const sync = () => setActiveModelId(readActiveId());
     window.addEventListener('vector-active-model-updated', sync);
     window.addEventListener('storage', sync);
     return () => {
-      window.removeEventListener('vector-models-updated', sync);
       window.removeEventListener('vector-active-model-updated', sync);
       window.removeEventListener('storage', sync);
     };
@@ -399,25 +389,27 @@ export function ComposerModelPicker({
     };
   }, [open, portalIframe]);
 
-  const activeModel = models.find((m) => m.id === activeModelId) ?? models[0] ?? null;
+  const defaultModel = models.find((model) => model.isDefault);
+  const activeModel = isChatModelPicker
+    ? defaultModel
+    : (models.find((model) => model.id === activeModelId) ?? defaultModel);
 
-  // Sync fallback selection to backend & storage if the previously active model was deleted (CHAT-06)
-  useEffect(() => {
-    if (!activeModel) return;
-    if (activeModelId && activeModel.id !== activeModelId) {
-      setActiveModelId(activeModel.id);
+  const handleSelectModel = async (id: string) => {
+    if (isChatModelPicker) {
+      setIsSelecting(true);
       try {
-        localStorage.setItem(storageKey, activeModel.id);
+        await vectorApi.updateUserModel(id, { is_default: true });
+        await refreshAfterChange();
       } catch {
-        // ignore
+        showToast({
+          message: isZh ? '设置模型失败，请重试。' : 'Could not select model.',
+          status: 'error',
+        });
+        return;
+      } finally {
+        setIsSelecting(false);
       }
-      void import('~/services/vectorApi')
-        .then(({ vectorApi }) => vectorApi.updateModel(activeModel.id, { is_default: true }))
-        .catch(() => undefined);
     }
-  }, [activeModel?.id, activeModelId, storageKey]);
-
-  const handleSelectModel = (id: string) => {
     setActiveModelId(id);
     try {
       localStorage.setItem(storageKey, id);
@@ -425,9 +417,6 @@ export function ComposerModelPicker({
     } catch {
       // ignore
     }
-    void import('~/services/vectorApi')
-      .then(({ vectorApi }) => vectorApi.updateModel(id, { is_default: true }))
-      .catch(() => undefined);
     setOpen(false);
   };
 
@@ -453,9 +442,7 @@ export function ComposerModelPicker({
         maxWidth: '176px',
         padding: '0 10px',
         borderRadius: '9999px',
-        border: isDark
-          ? '1px solid rgba(255, 255, 255, 0.12)'
-          : '1px solid rgba(15, 23, 42, 0.14)',
+        border: isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(15, 23, 42, 0.14)',
         backgroundColor:
           open || hovered
             ? isDark
@@ -566,21 +553,46 @@ export function ComposerModelPicker({
             <div className="text-text-tertiary px-2.5 py-1 text-[11px] font-medium tracking-wide">
               {isZh ? '模型' : 'Models'}
             </div>
-            {models.length === 0 ? (
+            {isLoading && (
+              <div role="status" className="text-text-tertiary px-2.5 py-2.5 text-xs">
+                {isZh ? '正在加载模型…' : 'Loading models…'}
+              </div>
+            )}
+            {isError && (
+              <div role="status" className="text-text-tertiary px-2.5 py-2.5 text-xs">
+                {isZh
+                  ? '模型列表加载失败，请在设置中重试。'
+                  : 'Could not load models. Retry in Settings.'}
+              </div>
+            )}
+            {!isLoading && !isError && models.length === 0 && (
               <div className="text-text-tertiary px-2.5 py-2.5 text-xs leading-relaxed">
                 {isZh ? '尚未添加模型，点击下方前往配置。' : 'No models configured yet.'}
               </div>
-            ) : (
+            )}
+            {models.length > 0 && (
               <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+                {allowDefault && defaultModel && (
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!models.some((model) => model.id === activeModelId)}
+                    onClick={() => void handleSelectModel('')}
+                    className="text-text-secondary hover:bg-surface-hover rounded-lg px-2.5 py-1.5 text-left text-[13px]"
+                  >
+                    {isZh ? '跟随默认模型' : 'Use default model'}
+                  </button>
+                )}
                 {models.map((item) => {
-                  const selected = activeModel?.id === item.id;
+                  const selected = (allowDefault ? activeModelId : activeModel?.id) === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       role="menuitemradio"
                       aria-checked={selected}
-                      onClick={() => handleSelectModel(item.id)}
+                      disabled={isSelecting}
+                      onClick={() => void handleSelectModel(item.id)}
                       className={cn(
                         'hover:bg-surface-hover flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors',
                         selected && 'bg-surface-hover/80',

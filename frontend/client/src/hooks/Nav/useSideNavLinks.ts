@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Activity, ArrowRightToLine, Blocks, Database, Plug, Sparkles } from 'lucide-react';
+import { MCPIcon } from '@librechat/client';
+import { Activity, ArrowRightToLine, Bot, Database, ScrollText } from 'lucide-react';
 import type { EModelEndpoint, TEndpointsConfig, TInterfaceConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
 import { lazyWithRecovery } from '~/lib/assets/lazy';
+import usePlatformNavigation from './usePlatformNavigation';
 
 const AgentPanelSwitch = lazyWithRecovery(
   () => import('~/components/SidePanel/Agents/AgentPanelSwitch'),
@@ -28,28 +29,28 @@ export default function useSideNavLinks({
   includeHidePanel?: boolean;
   workspace?: boolean;
 }) {
-  const navigate = useNavigate();
+  const { openPlatform } = usePlatformNavigation();
 
   const Links = useMemo(() => {
     const links: NavLink[] = [
       {
         title: 'com_sidepanel_agent_builder',
         label: '',
-        icon: Blocks,
+        icon: Bot,
         id: 'agents',
         Component: AgentPanelSwitch,
       },
       {
         title: 'com_ui_mcp_servers',
         label: '',
-        icon: Plug,
+        icon: MCPIcon,
         id: 'mcp-builder',
         Component: MCPBuilderPanel,
       },
       {
         title: 'com_ui_skills',
         label: '',
-        icon: Sparkles,
+        icon: ScrollText,
         id: 'skills',
         Component: SkillsSidePanel,
       },
@@ -59,7 +60,7 @@ export default function useSideNavLinks({
         icon: Database,
         id: 'data-assets',
         navigates: true,
-        onClick: () => navigate('/assets'),
+        onClick: () => openPlatform('/assets'),
       },
       {
         title: 'com_nav_eval_dashboard',
@@ -67,7 +68,7 @@ export default function useSideNavLinks({
         icon: Activity,
         id: 'eval-dashboard',
         navigates: true,
-        onClick: () => navigate('/evals'),
+        onClick: () => openPlatform('/evals'),
       },
     ];
 
@@ -82,7 +83,7 @@ export default function useSideNavLinks({
     }
 
     return links;
-  }, [navigate, includeHidePanel, hidePanel]);
+  }, [openPlatform, includeHidePanel, hidePanel]);
 
   return Links;
 }

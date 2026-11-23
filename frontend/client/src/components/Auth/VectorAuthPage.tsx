@@ -14,9 +14,10 @@ import { useTranslation } from 'react-i18next';
 import { useRegisterUserMutation } from 'librechat-data-provider/react-query';
 import type { TError } from 'librechat-data-provider';
 import { useGetStartupConfig } from '~/data-provider';
-import { useAuthContext } from '~/hooks/AuthContext';
+import { AuthContext } from '~/hooks/AuthContext';
 import { persistRedirectToSession } from '~/utils';
 import { setVectorJwtToken, setVectorUserId, vectorApi } from '~/services/vectorApi';
+import VectorOrbIcon from '~/components/VectorOrbIcon';
 import SocialLoginRender from './SocialLoginRender';
 import store from '~/store';
 import './finrobotLogin.css';
@@ -38,30 +39,13 @@ declare global {
   }
 }
 
-function VectorLogoMark({ className }: { className?: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="12 12 76 76"
-      aria-hidden="true"
-      className={className}
-    >
-      <g transform="rotate(-16.9 50 50)">
-        <rect fill="#AABDD5" x="39.5" y="23" width="28" height="6.4" rx="3.2" ry="3.2" />
-        <rect fill="#AABDD5" x="26.5" y="34.5" width="54.5" height="6.4" rx="3.2" ry="3.2" />
-        <rect fill="#6EEDDE" x="18" y="46" width="66" height="8.2" rx="4.1" ry="4.1" />
-        <rect fill="#AABDD5" x="19" y="59.4" width="55.5" height="6.4" rx="3.2" ry="3.2" />
-        <rect fill="#AABDD5" x="30" y="71.1" width="30.5" height="6.4" rx="3.2" ry="3.2" />
-      </g>
-    </svg>
-  );
-}
-
 interface VectorAuthPageProps {
   initialMode?: 'login' | 'register';
+  children?: React.ReactNode;
 }
 
-export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
+/** Renders the Vector sign-in shell with either its default form or an account recovery screen. */
+export default function VectorAuthPage({ initialMode, children }: VectorAuthPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { i18n } = useTranslation();
@@ -73,7 +57,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
   const emailLoginEnabled = startupConfig?.emailLoginEnabled !== false;
   const socialLogins = Array.isArray(startupConfig?.socialLogins) ? startupConfig.socialLogins : [];
   const socialLoginEnabled = startupConfig?.socialLoginEnabled === true && socialLogins.length > 0;
-  const { login, error: authError, setError: setAuthError } = useAuthContext();
+  const { login, error: authError, setError: setAuthError } = React.useContext(AuthContext) ?? {};
 
   const routeIsRegister = initialMode === 'register' || location.pathname.includes('register');
   const [isRegister, setIsRegister] = useState<boolean>(routeIsRegister);
@@ -454,12 +438,15 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!login) {
+      return;
+    }
     setLoading(true);
     setLocalError('');
     setHasError(false);
     try {
       const cleanEmail = email.trim();
-      await login({ email: cleanEmail, password });
+      await login({ email: cleanEmail, password, rememberMe: remember });
       await syncVectorLogin(cleanEmail, password, undefined, remember);
       if (location.pathname === '/auth' || location.pathname.startsWith('/auth/')) {
         navigate('/chat', { replace: true });
@@ -554,7 +541,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
         {/* Global Top Header (Exact h-20 bg-[#0a0a0a] px-6 from login.html) */}
         <header className="flex h-20 flex-shrink-0 items-center justify-between bg-[#0a0a0a] px-7">
           <div className="flex items-center gap-2.5 select-none">
-            <VectorLogoMark className="h-9 w-9 shrink-0" />
+            <VectorOrbIcon className="h-9 w-9 shrink-0" />
             <span className="letter-pullup vector-brand-wordmark">
               {primaryLetters.map((ch, idx) => (
                 <span
@@ -641,9 +628,9 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
 
           {/* Right Column: Auth Form (30%) */}
           <div className="flex w-full flex-col bg-[#0a0a0a]/80 backdrop-blur-md lg:w-[30%]">
-            <div className="flex flex-1 items-center justify-center overflow-y-auto p-8">
-              <div className="w-full max-w-sm space-y-6">
-                {!isRegister ? (
+            <div className="flex flex-1 justify-center overflow-y-auto p-8">
+              <div className="my-auto w-full max-w-sm space-y-6">
+                {children ?? (!isRegister ? (
                   /* Login Form */
                   <div>
                     <div className="mb-6 text-left">
@@ -742,6 +729,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                           </div>
                           <Link
                             to="/forgot-password"
+                            state={{ email: email.trim() }}
                             className="text-blue-400 transition-colors hover:text-blue-300"
                           >
                             {isZh ? '忘记密码？' : 'Forgot password?'}
@@ -958,7 +946,7 @@ export default function VectorAuthPage({ initialMode }: VectorAuthPageProps) {
                       </button>
                     </p>
                   </div>
-                )}
+                ))}
               </div>
             </div>
           </div>

@@ -62,7 +62,8 @@ export default defineConfig(({ command }) => ({
     strictPort: false,
     proxy: {
       '/v1': {
-        target: process.env.VECTOR_API_URL || 'http://127.0.0.1:8000',
+        // Use the same session bridge and service wake-up path as the bundled UI.
+        target: backendURL,
         changeOrigin: true,
       },
       '/health': {
@@ -78,10 +79,8 @@ export default defineConfig(({ command }) => ({
         changeOrigin: true,
       },
       '/phoenix': {
-        target: process.env.PHOENIX_URL || 'http://127.0.0.1:6006',
+        target: backendURL,
         changeOrigin: true,
-        ws: true,
-        rewrite: (p) => p.replace(/^\/phoenix/, '') || '/',
       },
     },
   },

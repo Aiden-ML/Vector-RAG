@@ -43,6 +43,8 @@ import store from '~/store';
 
 export type UseNewChatParams = {
   index?: number;
+  /** Routes a new conversation with its resolved query string after the reset. */
+  navigateNewChat?: (search: string) => void;
   /**
    * Runs once the conversation has been reset. The sidebar uses it to switch
    * back to the conversations panel; callers outside `ActivePanelProvider`
@@ -120,9 +122,10 @@ const findFilesRecord = (fileList: TFile[] | undefined, fileId: string): TFile |
 export default function useNewChat({
   index = 0,
   onNewChat,
+  navigateNewChat,
 }: UseNewChatParams = {}): UseNewChatResult {
   const queryClient = useQueryClient();
-  const { newConversation } = useNewConvo(index);
+  const { newConversation } = useNewConvo(index, { navigateNewChat });
   const guard = useSetAtom(guardPlaygroundNavigation);
   const conversationId = useRecoilValue(store.conversationIdByIndex(index));
   const files = useAtomValue(filesFamily(index));

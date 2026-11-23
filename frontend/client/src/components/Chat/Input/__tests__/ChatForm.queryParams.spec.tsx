@@ -69,7 +69,7 @@ function Harness({
   routePending?: boolean;
   targetReady?: boolean;
   /** Why the target could not be resolved, when it could not. */
-  failure?: 'failed' | 'denied' | 'missing';
+  failure?: 'failed' | 'denied' | 'missing' | 'unconfigured';
   onAsk?: typeof ask;
   /** Mirrors the real `ask`, which reads `isSubmitting` from the render it was created in. */
   refusesWhileSubmitting?: boolean;
@@ -127,7 +127,8 @@ function Harness({
           value={{
             ready: targetReady,
             pending: !targetReady && failure == null,
-            failed: failure != null,
+            failed: failure != null && failure !== 'unconfigured',
+            needsDefaultVectorModel: failure === 'unconfigured',
             denied: failure === 'denied',
             missing: failure === 'missing',
             retry: () => {},
@@ -241,7 +242,7 @@ function mountComposer(
     query?: string;
     routePending?: boolean;
     targetReady?: boolean;
-    failure?: 'failed' | 'denied' | 'missing';
+    failure?: 'failed' | 'denied' | 'missing' | 'unconfigured';
     speechSettingsInitialized?: boolean;
     liveRun?: boolean;
   } = {},
@@ -348,6 +349,16 @@ afterEach(() => {
 });
 
 describe('ChatForm target failure', () => {
+  it('guides model setup in the input without showing a retry alert', async () => {
+    mountComposer(initialConversation, { targetReady: false, failure: 'unconfigured', query: '' });
+
+    expect(
+      await screen.findByPlaceholderText('Set a default model in Settings → Models to start chatting'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
   it.each([
     ['denied', 'You do not have access to this agent.'],
     ['missing', 'This agent is no longer available.'],

@@ -348,6 +348,21 @@ describe('useDictation', () => {
     expect(ask).toHaveBeenCalledWith({ text: 'send this for me' });
   });
 
+  it('does not auto-send a transcription the composer already received and the user cleared', async () => {
+    const { result, rerender, methods } = setup({ autoSendText: 1 });
+    act(() => result.current.start());
+    mockIsListening = true;
+    act(() => rerender());
+
+    act(() => mockSetTextCallback('discard these words'));
+    act(() => result.current.stopToComposer());
+    await settle(rerender);
+    act(() => methods.setValue('text', ''));
+    act(() => mockOnTranscriptionComplete('discard these words'));
+
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it('spends a take once when the setting and the send button both reach it', async () => {
     const { result, rerender } = setup({ autoSendText: 0 });
     act(() => result.current.start());

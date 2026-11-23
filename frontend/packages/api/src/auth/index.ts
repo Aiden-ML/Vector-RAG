@@ -1,5 +1,6 @@
 export * from './domain';
 export * from './authMethod';
+export * from './accountRecovery';
 export * from './openid';
 export * from './saml';
 export * from './ldap';

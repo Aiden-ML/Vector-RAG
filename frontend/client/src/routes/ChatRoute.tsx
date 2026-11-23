@@ -232,14 +232,8 @@ export default function ChatRoute() {
       setIsTemporary(forceTemporaryChat || defaultTemporaryChat);
     } else if (forceTemporaryChat || isTemporaryChat) {
       setIsTemporary(true);
-    } else if (
-      prevConvoId === Constants.NEW_CONVO &&
-      conversation?.isTemporary !== false
-    ) {
-      // Preserve temporary chat flag when transitioning from /chat (NEW_CONVO) to the
-      // newly created conversationId before server metadata hydrates expiredAt.
-      setIsTemporary((prev) => prev);
-    } else {
+    } else if (prevConvoId !== Constants.NEW_CONVO || conversation?.isTemporary === false) {
+      // The first transition from /chat retains the flag until the server metadata arrives.
       setIsTemporary(false);
     }
   }, [

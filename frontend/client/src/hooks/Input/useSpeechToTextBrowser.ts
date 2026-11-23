@@ -12,7 +12,9 @@ type SpeechRecognitionController = Pick<
   typeof SpeechRecognitionImport,
   'startListening' | 'stopListening'
 > &
-  Partial<Pick<typeof SpeechRecognitionImport, 'abortListening'>>;
+  Partial<Pick<typeof SpeechRecognitionImport, 'abortListening'>> & {
+    getRecognition?: () => Partial<EventTarget> | null;
+  };
 type SpeechRecognitionModule = Partial<SpeechRecognitionController> & {
   default?: Partial<SpeechRecognitionController>;
 };
@@ -34,6 +36,22 @@ const SpeechRecognition = hasSpeechRecognitionController(speechRecognitionModule
  */
 let holder: object | null = null;
 
+function recognitionErrorMessage(code?: string) {
+  switch (code) {
+    case 'not-allowed':
+    case 'audio-capture':
+      return 'com_ui_microphone_unavailable';
+    case 'service-not-allowed':
+      return 'com_ui_speech_browser_service_blocked';
+    case 'network':
+      return 'com_ui_speech_browser_network_error';
+    case 'language-not-supported':
+      return 'com_ui_speech_browser_language_not_supported';
+    default:
+      return 'com_ui_speech_transcription_failed';
+  }
+}
+
 const useSpeechToTextBrowser = (
   setText: (text: string, takeId?: number) => void,
   onTranscriptionComplete: (text: string, takeId?: number) => void,
@@ -45,12 +63,10 @@ const useSpeechToTextBrowser = (
   const { data: speechConfig } = useGetCustomConfigSpeechQuery({ enabled: true });
   const sttExternal = Boolean(speechConfig?.sttExternal);
 
-  const lastTranscript = useRef<string | null>(null);
-  const lastInterim = useRef<string | null>(null);
+  const lastTranscript = useRef('');
   const activeTakeIdRef = useRef<number | undefined>(undefined);
   const timeoutRef = useRef<NodeJS.Timeout | null>();
   const [languageSTT] = useRecoilState<string>(store.languageSTT);
-  const [autoTranscribeAudio] = useRecoilState<boolean>(store.autoTranscribeAudio);
 
   /**
    * Whether this composer asked for the take in progress. The page has one recognizer, and
@@ -75,55 +91,58 @@ const useSpeechToTextBrowser = (
     [self],
   );
   const {
-    listening,
     finalTranscript,
     resetTranscript,
     interimTranscript,
     isMicrophoneAvailable,
     browserSupportsSpeechRecognition,
   } = useSpeechRecognition({ transcribing: owns });
-  const isListening = listening && owns;
-
-  useEffect(() => {
-    if (interimTranscript == null || interimTranscript === '') {
-      return;
-    }
-
-    if (lastInterim.current === interimTranscript) {
-      return;
-    }
-
-    setText(interimTranscript, activeTakeIdRef.current);
-    lastInterim.current = interimTranscript;
-  }, [setText, interimTranscript]);
-
-  useEffect(() => {
-    if (finalTranscript == null || finalTranscript === '') {
-      return;
-    }
-
-    if (lastTranscript.current === finalTranscript) {
-      return;
-    }
-
-    const takeId = activeTakeIdRef.current;
-    setText(finalTranscript, takeId);
-    lastTranscript.current = finalTranscript;
-    if (autoSendText > -1 && finalTranscript.length > 0) {
-      timeoutRef.current = setTimeout(() => {
-        timeoutRef.current = null;
-        onTranscriptionComplete(finalTranscript, takeId);
-        resetTranscript();
-      }, autoSendText * 1000);
-    }
-
-    return () => {
+  const handleRecognitionFailure = useCallback(
+    (takeId: number | undefined, code?: string) => {
+      // In continuous mode the browser can end a quiet segment. The recognizer restarts it.
+      if (code === 'no-speech' || !ownsRef.current || activeTakeIdRef.current !== takeId) {
+        return;
+      }
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
+      setOwns(false);
+      onTranscriptionSettled(takeId);
+      if (code !== 'aborted') {
+        // Continuous browser recognition otherwise restarts after a terminal error.
+        if (code && SpeechRecognition?.abortListening) {
+          void Promise.resolve(SpeechRecognition.abortListening()).catch(() => undefined);
+        }
+        showToast({
+          message: localize(recognitionErrorMessage(code)),
+          status: 'error',
+        });
+      }
+    },
+    [localize, onTranscriptionSettled, setOwns, showToast],
+  );
+
+  useEffect(() => {
+    const recognition = SpeechRecognition?.getRecognition?.();
+    const onError = (event: Event) => {
+      handleRecognitionFailure(
+        activeTakeIdRef.current,
+        (event as Event & { error?: string }).error,
+      );
     };
-  }, [setText, onTranscriptionComplete, resetTranscript, finalTranscript, autoSendText]);
+    recognition?.addEventListener?.('error', onError);
+    return () => recognition?.removeEventListener?.('error', onError);
+  }, [handleRecognitionFailure]);
+
+  const transcript = [finalTranscript, interimTranscript].filter(Boolean).join(' ');
+  useEffect(() => {
+    if (!owns || !transcript || lastTranscript.current === transcript) {
+      return;
+    }
+    lastTranscript.current = transcript;
+    setText(transcript, activeTakeIdRef.current);
+  }, [owns, setText, transcript]);
 
   /**
    * The recognizer's final result lands in `useSpeechRecognition`'s reducer before
@@ -139,30 +158,24 @@ const useSpeechToTextBrowser = (
     setStoppedTake(null);
     onTranscriptionSettled(stoppedTake.takeId);
     setOwns(false);
-  }, [stoppedTake, onTranscriptionSettled, setOwns]);
-
-  /**
-   * A take the recognizer ended by itself is over too. Declared after the effects that write a
-   * transcript down, so the last words of the take, which arrive with its end, are in first.
-   */
-  const heard = useRef(false);
-  useEffect(() => {
-    if (!owns) {
-      heard.current = false;
-      return;
+    // An enabled auto-send delay starts at the user's stop, never at a pause between words.
+    if (autoSendText > -1 && transcript) {
+      timeoutRef.current = setTimeout(() => {
+        timeoutRef.current = null;
+        onTranscriptionComplete(transcript, stoppedTake.takeId);
+      }, autoSendText * 1000);
     }
-    if (listening) {
-      heard.current = true;
-      return;
-    }
-    if (heard.current) {
-      setOwns(false);
-    }
-  }, [listening, owns, setOwns]);
+  }, [
+    autoSendText,
+    onTranscriptionComplete,
+    onTranscriptionSettled,
+    setOwns,
+    stoppedTake,
+    transcript,
+  ]);
 
   const startRecording = useCallback(
     (takeId?: number) => {
-      activeTakeIdRef.current = takeId;
       if (!browserSupportsSpeechRecognition) {
         showToast({
           message: sttExternal
@@ -192,30 +205,33 @@ const useSpeechToTextBrowser = (
       }
 
       /** Another composer is recording. Its take is not this one's to share or to end. */
-      if (holder != null && holder !== self) {
-        showToast({ message: localize('com_ui_speech_in_use'), status: 'warning' });
+      if (holder != null) {
+        if (holder !== self) {
+          showToast({ message: localize('com_ui_speech_in_use'), status: 'warning' });
+        }
         return;
       }
 
-      /* The library clears its transcript on start only when not continuous, so
-         with Auto-transcribe on every take would open with the previous one. */
+      // The library does not clear transcripts when starting continuous recognition.
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
-      lastTranscript.current = null;
-      lastInterim.current = null;
+      activeTakeIdRef.current = takeId;
+      lastTranscript.current = '';
       resetTranscript();
       setOwns(true);
-      SpeechRecognition.startListening({
-        language: languageSTT,
-        continuous: autoTranscribeAudio,
-      });
+      void Promise.resolve(
+        SpeechRecognition.startListening({
+          language: languageSTT || undefined,
+          continuous: true,
+        }),
+      ).catch(() => handleRecognitionFailure(takeId));
     },
     [
       self,
+      handleRecognitionFailure,
       setOwns,
-      autoTranscribeAudio,
       browserSupportsSpeechRecognition,
       isMicrophoneAvailable,
       languageSTT,
@@ -227,13 +243,18 @@ const useSpeechToTextBrowser = (
   );
 
   const stopRecording = useCallback(async () => {
+    if (!ownsRef.current) {
+      return;
+    }
     const takeId = activeTakeIdRef.current;
     try {
       if (hasSpeechRecognitionController(SpeechRecognition)) {
         await SpeechRecognition.stopListening();
       }
     } finally {
-      setStoppedTake({ takeId });
+      if (ownsRef.current && activeTakeIdRef.current === takeId) {
+        setStoppedTake({ takeId });
+      }
     }
   }, []);
 
@@ -247,8 +268,7 @@ const useSpeechToTextBrowser = (
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
-    lastTranscript.current = null;
-    lastInterim.current = null;
+    lastTranscript.current = '';
     if (hasSpeechRecognitionController(SpeechRecognition)) {
       if (typeof SpeechRecognition.abortListening === 'function') {
         SpeechRecognition.abortListening();
@@ -267,16 +287,16 @@ const useSpeechToTextBrowser = (
    */
   useEffect(
     () => () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
       if (!ownsRef.current) {
         return;
       }
       ownsRef.current = false;
       if (holder === self) {
         holder = null;
-      }
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
       }
       if (!hasSpeechRecognitionController(SpeechRecognition)) {
         return;
@@ -291,7 +311,7 @@ const useSpeechToTextBrowser = (
   );
 
   return {
-    isListening,
+    isListening: owns,
     isLoading: false,
     startRecording,
     stopRecording,

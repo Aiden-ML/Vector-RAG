@@ -14,7 +14,7 @@ Vector 把文件、源码以及用户授权的外部数据库行转换为带版�
 
 ## 启动
 
-1. 在 `backend/` 运行 `docker compose up -d --wait`，启动 PostgreSQL 16 和 Qdrant。Compose 开发端口为 `55432` 和 `56333`，只绑定回环地址。
+1. 在 `backend/` 运行 `docker compose up -d --wait`，同步启动 PostgreSQL、Qdrant 和 Phoenix。开发端口分别为 `55432`、`56333` 和 `6006`，只绑定回环地址，三项服务的数据均保存在 Compose 卷中。
 2. 运行 `uv sync --locked`。把 `.env.example` 复制到 `.env`。
 3. 用下列命令生成 Fernet 密钥，把输出填入 `VRAG_FERNET_KEY`。把兼容 OpenAI 的 Embedding 服务地址、API Key 和实际支持的 1024 维模型填入对应的 `VRAG_EMBEDDING_*` 字段。
 
@@ -24,6 +24,14 @@ Vector 把文件、源码以及用户授权的外部数据库行转换为带版�
 
 4. 运行 `uv run alembic upgrade head`。
 5. 分别运行 `uv run vector-api` 和 `uv run vector-worker`。API 默认监听 `http://127.0.0.1:8000`，接口文档路径为 `/docs`。API 与 Worker 使用同一个 PostgreSQL、Qdrant 和原件目录。需要使用容器部署时运行 `docker compose --profile app up -d --build`，迁移服务成功后才启动非 root 的 API 和 Worker。
+
+Phoenix 是内部评测服务，前端进入看板时只检查服务是否就绪。容器内的 Vector 后端默认走 Compose 内网访问 Phoenix。在宿主机运行 Vector 后端时，`VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces` 可将调用轨迹写入本地 Phoenix。使用非回环地址部署 LibreChat 时，显式配置 `PHOENIX_URL` 指向启用了认证的 Phoenix 实例。
+
+评测看板嵌入 Phoenix 23 的原生页面，包含项目在线评测器和评测集离线评测器。Phoenix 在启动时迁移评测库。升级现有 Compose 部署前先备份 `phoenixdata`，并在副本上验证迁移。回退到旧镜像时使用升级前的备份。
+
+评测助手沿用 Phoenix 的会话和工具，每轮使用该账号在助手输入框中选择的 Vector 模型，默认跟随主对话的默认模型。两处都从「设置 → 模型」读取同一份目录。Compose 使用 `phoenix_bridge.py` 启动项目内的 Phoenix。宿主机启动同一服务时，使用 Phoenix 23.0.0 环境执行 `python backend/phoenix_bridge.py serve`，并设置 `PHOENIX_HOST_ROOT_PATH=/phoenix`。模型路由默认连接宿主机上的 Vector API，也可用 `VECTOR_ASSISTANT_MODEL_URL` 指定部署内地址。只有 Vector 后端读取模型服务密钥，既有助手会话的消息继续保存在 Phoenix。
+
+外接业务数据库在探测、查询或同步时建立连接，操作结束即释放。Vector Agent 只打开该轮选中或显式启用的 MCP 会话，结束后关闭。需要服务进程常驻的 MCP 部署为独立的 HTTP 服务，由服务宿主保持运行，Vector 负责按需连接。LibreChat 中此类部署级 MCP 可在 `librechat.yaml` 的对应服务上设置 `startup: false`，以跳过启动时的探测。
 
 `/health/live` 检查 API 进程能否响应。`/health/ready` 和 `/health` 检查 PostgreSQL 与 Qdrant 集合可用性，依赖不可用时返回 HTTP 503。
 
@@ -107,6 +115,22 @@ Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异�
 | `POST/GET /v1/eval/runs`、`GET .../runs/{eval_id}` | 发起同步或 PG 异步队列 Ragas + TrustRAG 批量评测，查看指标与逐样本诊断 |
 | `GET /v1/eval/compare?run_a=...&run_b=...` | 对两次评测实验执行指标与延迟 A/B 对比，自动标记提升/退化项 |
 | `POST /v1/eval/versions/{doc_id}/{version}/gate` | 对 `evaluating` 待发布文档版本执行自动评测并闭环触发发布/驳回门禁 |
+
+### Phoenix 内部回归与 Langfuse 外部连接
+
+API 和 Worker 使用同一组 Phoenix 配置。`VRAG_PHOENIX_API_URL` 指向 Phoenix 服务，
+`VRAG_PHOENIX_API_KEY` 用于启用了认证的实例。`VRAG_PHOENIX_EVAL_DATASET_ID` 配置一个内部黄金集，
+`VRAG_PHOENIX_EVAL_OWNER` 填允许评测的 Vector JWT `sub`。如需完整 Trace，配置同一实例的
+`VRAG_PHOENIX_COLLECTOR_ENDPOINT`。启动新版本前运行 `alembic upgrade head`。
+共享部署应在 Phoenix 实例上启用访问控制，因为实验结果包含 Agent 的回答。
+
+Phoenix 样本在 `input.question` 保存问题，在 `output.expected_answer` 保存参考答案。
+拒答案例使用 `metadata.expect_refusal=true`。授权账号在「评测集与实验」中运行回归，
+API 固定样本版本，现有 Worker 调用 Vector Agent。Phoenix 保存逐题输出、引用准确率和通过结果。
+Vector 保存队列状态和实验 ID，重试时按同一个实验恢复执行。
+
+评测看板的 Langfuse 入口复用 LibreChat 的管理员连接设置。用户在 Langfuse 查看已上报的
+LibreChat 会话，连接设置与 Phoenix 的内部实验独立。
 
 ## 数据中台与 RAG 交接
 

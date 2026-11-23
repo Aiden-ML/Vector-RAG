@@ -39,6 +39,11 @@ export interface IUser extends Document {
   plugins?: string[];
   openidIssuer?: string;
   twoFactorEnabled?: boolean;
+  recoveryQuestions?: { questionId: string; answerHash: string }[];
+  recoveryLastTotpStep?: number;
+  recoveryGrantHash?: string | null;
+  recoveryGrantExpiresAt?: Date | null;
+  recoveryGrantBinding?: string | null;
   /**
    * When required enrollment promoted this account. Access tokens are stateless, so this is the
    * cutoff that retires the ones minted while the account still had no second factor.

@@ -94,6 +94,7 @@ interface ConversationsProps {
    *  chats that belong to no project, so its emptiness then means "everything is filed"
    *  rather than "the account has nothing". */
   accountHasProjects?: boolean;
+  additionalChats?: ReactNode;
 }
 
 interface MeasuredRowProps {
@@ -239,6 +240,7 @@ const Conversations: FC<ConversationsProps> = ({
   scrollViewport,
   scrollContent,
   accountHasProjects = false,
+  additionalChats,
 }) => {
   const localize = useLocalize();
   const search = useRecoilValue(store.search);
@@ -614,6 +616,7 @@ const Conversations: FC<ConversationsProps> = ({
     !isArchivedView &&
     filteredConversations.length > 0;
   const isEmpty =
+    !additionalChats &&
     isChatsExpanded &&
     !isLoading &&
     !isSearchLoading &&
@@ -726,6 +729,7 @@ const Conversations: FC<ConversationsProps> = ({
           highlight={isDropOver && canDrop}
         />
       </div>
+      {isChatsExpanded && additionalChats}
       {body}
     </div>
   );

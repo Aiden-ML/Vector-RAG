@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     telemetry_enabled: bool = True
     phoenix_collector_endpoint: str | None = None
     phoenix_project_name: str = "vector-rag"
+    phoenix_api_url: str | None = None
+    phoenix_api_key: SecretStr | None = None
+    phoenix_eval_dataset_id: str | None = None
+    phoenix_eval_owner: str | None = None
     lease_seconds: int = Field(default=90, ge=15, le=900)
     max_attempts: int = Field(default=4, ge=1, le=12)
     embedding_batch_size: int = Field(default=32, ge=1, le=100)
@@ -94,6 +98,7 @@ class Settings(BaseSettings):
                         self.llm_base_url,
                         self.rerank_base_url,
                         self.phoenix_collector_endpoint,
+                        self.phoenix_api_url,
                     )
                     if u is not None
                 ),
