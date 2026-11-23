@@ -1,32 +1,32 @@
-/* Faithful port of FinRobot Pro login.html styles, scoped strictly to `.vector-finrobot-auth` */
+/* Vector authentication layout, scoped to its page wrapper. */
 
-.vector-finrobot-auth {
+.vector-auth-layout {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   cursor: none;
 }
 
-.vector-finrobot-auth input,
-.vector-finrobot-auth button,
-.vector-finrobot-auth a,
-.vector-finrobot-auth label {
+.vector-auth-layout input,
+.vector-auth-layout button,
+.vector-auth-layout a,
+.vector-auth-layout label {
   cursor: none;
 }
 
 /* GPU acceleration for animations */
-.vector-finrobot-auth .letter-pullup span,
-.vector-finrobot-auth .morphing-text .text-item,
-.vector-finrobot-auth .halo-input-wrapper::before,
-.vector-finrobot-auth .shimmer-button,
-.vector-finrobot-auth .cursor-dot {
+.vector-auth-layout .letter-pullup span,
+.vector-auth-layout .morphing-text .text-item,
+.vector-auth-layout .halo-input-wrapper::before,
+.vector-auth-layout .shimmer-button,
+.vector-auth-layout .cursor-dot {
   will-change: transform, opacity;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
 
 /* Sleek Line Cursor */
-.vector-finrobot-auth .cursor-dot {
+.vector-auth-layout .cursor-dot {
   position: fixed;
   width: 8px;
   height: 8px;
@@ -39,12 +39,12 @@
 }
 
 /* Letter Pull Up Animation */
-.vector-finrobot-auth .letter-pullup {
+.vector-auth-layout .letter-pullup {
   display: inline-flex;
   align-items: baseline;
 }
 
-.vector-finrobot-auth .letter-pullup span {
+.vector-auth-layout .letter-pullup span {
   display: inline-block;
   opacity: 0;
   transform: translateY(100%);
@@ -52,19 +52,19 @@
 }
 
 /* Refined Vector RAG geometric wordmark */
-.vector-finrobot-auth .vector-brand-wordmark {
-  font-family: 'Space Grotesk', 'SF Pro Display', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+.vector-auth-layout .vector-brand-wordmark {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.3rem;
   line-height: 1;
   letter-spacing: -0.025em;
 }
 
-.vector-finrobot-auth .vector-brand-primary {
+.vector-auth-layout .vector-brand-primary {
   font-weight: 700;
   color: #f8fafc;
 }
 
-.vector-finrobot-auth .vector-brand-accent {
+.vector-auth-layout .vector-brand-accent {
   font-weight: 500;
   letter-spacing: 0.04em;
   background: linear-gradient(120deg, #6eedde 0%, #56ccf2 55%, #60a5fa 100%);
@@ -74,19 +74,19 @@
 }
 
 /* Harmonious dual-tone slogan ("做你所想 如你所愿") inspired by reference image */
-.vector-finrobot-auth .vector-slogan {
-  font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Inter', sans-serif;
+.vector-auth-layout .vector-slogan {
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Inter', sans-serif;
   font-size: 1rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.2;
 }
 
-.vector-finrobot-auth .vector-slogan-lead {
+.vector-auth-layout .vector-slogan-lead {
   color: #e8eef5;
 }
 
-.vector-finrobot-auth .vector-slogan-accent {
+.vector-auth-layout .vector-slogan-accent {
   background: linear-gradient(90deg, #6eedde 0%, #38bdf8 55%, #60a5fa 100%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -101,14 +101,14 @@
 }
 
 /* Morphing Text Animation */
-.vector-finrobot-auth .morphing-text {
+.vector-auth-layout .morphing-text {
   position: relative;
   display: block;
   height: 2.5rem;
   overflow: visible;
 }
 
-.vector-finrobot-auth .morphing-text .text-item {
+.vector-auth-layout .morphing-text .text-item {
   position: absolute;
   top: 0;
   left: 0;
@@ -120,7 +120,7 @@
   white-space: nowrap;
 }
 
-.vector-finrobot-auth .morphing-text .text-item.active {
+.vector-auth-layout .morphing-text .text-item.active {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -129,12 +129,12 @@
 }
 
 /* Halo Input Effect */
-.vector-finrobot-auth .halo-input-wrapper {
+.vector-auth-layout .halo-input-wrapper {
   position: relative;
   border-radius: 0.5rem;
 }
 
-.vector-finrobot-auth .halo-input-wrapper::before {
+.vector-auth-layout .halo-input-wrapper::before {
   content: '';
   position: absolute;
   inset: -1px;
@@ -156,7 +156,7 @@
   z-index: 0;
 }
 
-.vector-finrobot-auth .halo-input-wrapper:focus-within::before {
+.vector-auth-layout .halo-input-wrapper:focus-within::before {
   opacity: 0.72;
 }
 
@@ -169,7 +169,7 @@
   }
 }
 
-.vector-finrobot-auth .halo-input {
+.vector-auth-layout .halo-input {
   position: relative;
   z-index: 1;
   background: rgba(0, 0, 0, 0.9) !important;
@@ -179,20 +179,20 @@
   -webkit-text-fill-color: #ffffff !important;
 }
 
-.vector-finrobot-auth .halo-input:hover {
+.vector-auth-layout .halo-input:hover {
   background: rgba(0, 0, 0, 0.95) !important;
 }
 
-.vector-finrobot-auth .halo-input:focus {
+.vector-auth-layout .halo-input:focus {
   border-color: rgba(255, 255, 255, 0.2);
   background: rgba(0, 0, 0, 1) !important;
   outline: none;
 }
 
-.vector-finrobot-auth .halo-input:-webkit-autofill,
-.vector-finrobot-auth .halo-input:-webkit-autofill:hover,
-.vector-finrobot-auth .halo-input:-webkit-autofill:focus,
-.vector-finrobot-auth .halo-input:-webkit-autofill:active {
+.vector-auth-layout .halo-input:-webkit-autofill,
+.vector-auth-layout .halo-input:-webkit-autofill:hover,
+.vector-auth-layout .halo-input:-webkit-autofill:focus,
+.vector-auth-layout .halo-input:-webkit-autofill:active {
   -webkit-box-shadow: 0 0 0 30px black inset !important;
   -webkit-text-fill-color: white !important;
   background-color: black !important;
@@ -200,7 +200,7 @@
 }
 
 /* Shimmer Button Effect */
-.vector-finrobot-auth .shimmer-button {
+.vector-auth-layout .shimmer-button {
   position: relative;
   overflow: hidden;
   background: linear-gradient(110deg, #1e293b 45%, #334155 55%, #1e293b);
@@ -210,7 +210,7 @@
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
 }
 
-.vector-finrobot-auth .shimmer-button::before {
+.vector-auth-layout .shimmer-button::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -233,17 +233,17 @@
   }
 }
 
-.vector-finrobot-auth .shimmer-button:hover:not(:disabled) {
+.vector-auth-layout .shimmer-button:hover:not(:disabled) {
   box-shadow: 0 10px 50px rgba(59, 130, 246, 0.22);
 }
 
-.vector-finrobot-auth .shimmer-button:disabled {
+.vector-auth-layout .shimmer-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
 /* Compact Error Alert & Shake */
-.vector-finrobot-auth .error-shake {
+.vector-auth-layout .error-shake {
   animation: vectorFinShake 0.4s ease-in-out;
 }
 
@@ -260,16 +260,16 @@
   }
 }
 
-.vector-finrobot-auth .error-alert-small {
+.vector-auth-layout .error-alert-small {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
-.vector-finrobot-auth .input-error {
+.vector-auth-layout .input-error {
   border-color: rgba(239, 68, 68, 0.5) !important;
 }
 
-.vector-finrobot-auth .input-error:focus {
+.vector-auth-layout .input-error:focus {
   border-color: rgba(239, 68, 68, 0.7) !important;
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.1) !important;
 }

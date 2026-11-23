@@ -1,0 +1,37 @@
+services:
+  demo-model:
+    profiles: ["demo"]
+    image: vector-data-backend:local
+    build:
+      context: ../backend
+    command: ["python", "/examples/demo_model_gateway.py", "--host", "0.0.0.0"]
+    volumes:
+      - ../backend/demo/demo_model_gateway.py:/examples/demo_model_gateway.py:ro
+    ports:
+      - "127.0.0.1:18990:18990"
+
+  demo-orders:
+    profiles: ["demo"]
+    image: postgres:16
+    environment:
+      POSTGRES_DB: vector_orders
+      POSTGRES_PASSWORD: vector-example-admin
+    volumes:
+      - demo-orders-data:/var/lib/postgresql/data
+      - ./fixtures/orders.sql:/docker-entrypoint-initdb.d/10-orders.sql:ro
+    ports:
+      - "127.0.0.1:55433:5432"
+
+  demo-sap:
+    profiles: ["demo"]
+    image: vector-data-backend:local
+    build:
+      context: ../backend
+    command: ["python", "/examples/sap_mcp.py"]
+    volumes:
+      - ./sap_mcp.py:/examples/sap_mcp.py:ro
+    ports:
+      - "127.0.0.1:18991:18991"
+
+volumes:
+  demo-orders-data:

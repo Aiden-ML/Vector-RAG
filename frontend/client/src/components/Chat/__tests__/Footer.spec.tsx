@@ -9,7 +9,6 @@ jest.mock('~/data-provider', () => ({
 }));
 
 const mockTranslations: Record<string, string> = {
-  com_ui_latest_footer: 'Every AI for Everyone.',
   com_ui_privacy_policy: 'Privacy policy',
   com_ui_terms_of_service: 'Terms of service',
 };
@@ -19,12 +18,9 @@ jest.mock('~/hooks', () => ({
 }));
 
 describe('Footer', () => {
-  test('opens the default LibreChat site link in a new tab', () => {
-    render(<Footer startupConfig={null} />);
-    const link = screen.getByRole('link', { name: /LibreChat/ });
-    expect(link).toHaveAttribute('href', 'https://librechat.ai');
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  test('leaves the default footer empty', () => {
+    const { container } = render(<Footer startupConfig={null} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   test('opens custom footer markdown links in a new tab', () => {

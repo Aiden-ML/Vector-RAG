@@ -100,7 +100,7 @@ export default function RecoveryNewPassword() {
     invalid: 'com_auth_recovery_invalid_password',
     retry: 'com_auth_recovery_retry_password',
   } as const;
-  // Reuse the Vector sign-in form styles defined in finrobotLogin.css.
+  // Reuse the Vector sign-in form styles defined in VectorAuthPage.css.
   // eslint-disable-next-line shadcn/no-unknown-classes
   const fieldClass = 'halo-input w-full rounded-lg px-3 py-2.5 text-sm text-white';
   const submitClass =

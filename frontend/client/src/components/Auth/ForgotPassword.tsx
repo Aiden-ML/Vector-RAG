@@ -11,7 +11,7 @@ import RequestPasswordReset from './RequestPasswordReset';
 
 type Method = 'authenticator' | 'questions' | 'email';
 
-// eslint-disable-next-line shadcn/no-unknown-classes -- Reuses finrobotLogin.css from the Vector auth shell.
+// eslint-disable-next-line shadcn/no-unknown-classes -- Reuses VectorAuthPage.css from the Vector auth shell.
 const fieldClass = 'halo-input w-full rounded-lg px-3 py-2.5 text-sm text-white';
 // eslint-disable-next-line shadcn/no-unknown-classes -- Reuses the Vector sign-in button animation.
 const submitClass = 'shimmer-button w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white';

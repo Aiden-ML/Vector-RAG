@@ -1,0 +1,52 @@
+name: vector-rag
+
+include:
+  - backend/compose.yaml
+  - examples/services.yaml
+
+services:
+  mongodb:
+    image: mongo:8.0.20
+    restart: unless-stopped
+    volumes:
+      - web-mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    profiles: ["app"]
+    build: ./frontend
+    image: vector-rag-web:local
+    restart: unless-stopped
+    env_file: ./frontend/.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3080
+      APP_TITLE: Vector RAG
+      DOMAIN_CLIENT: ${VECTOR_PUBLIC_URL:-http://127.0.0.1:3080}
+      DOMAIN_SERVER: ${VECTOR_PUBLIC_URL:-http://127.0.0.1:3080}
+      MONGO_URI: mongodb://mongodb:27017/VectorRAG
+      VECTOR_API_URL: http://api:8000
+      PHOENIX_URL: http://phoenix:6006
+      VRAG_JWT_SECRET: ${VRAG_JWT_SECRET:?Set the shared key in the root .env}
+      SEARCH: "false"
+    ports:
+      - "127.0.0.1:${VECTOR_WEB_PORT:-3080}:3080"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      - web-uploads:/app/uploads
+      - web-images:/app/client/public/images
+      - web-data:/app/data
+
+volumes:
+  web-mongo:
+  web-uploads:
+  web-images:
+  web-data:

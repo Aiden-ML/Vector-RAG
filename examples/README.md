@@ -1,0 +1,40 @@
+# Guided Vector RAG demo
+
+Start the demo with the [root quick start](../README.md#run-the-local-demo). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
+
+| Step | Action | Expected result |
+| --- | --- | --- |
+| 1. Account | At `http://127.0.0.1:3080`, register and sign in with a local demo account. In Account → Security, set up an authenticator or three recovery questions. Use Forgot password with the demo account. | Workspace opens. Recovery verifies identity before it shows the new-password page. |
+| 2. Chat | Add an OpenAI-compatible model in Settings → Models. For the packaged fixture use base URL `http://demo-model:18990/v1`, model `vector-demo-chat`, and fixture key `vector-demo-model`. Ask a short question and check the model shown in the composer. | The UI streams a response from the selected fixture. A real provider can replace the fixture for a model-quality demonstration. |
+| 3. Knowledge base | Create a knowledge base, upload [order-policy.md](fixtures/order-policy.md), and wait for indexing. Attach the knowledge base and ask “What approval is required for SO-1042?” | Retrieval finds the USD 1,000 rule and the answer can cite the source. Inspect the retrieved document and citation. |
+| 4. Database | Add the PostgreSQL example connection and select `public.orders`. Probe schema, start a sync, and query `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`. | The source exposes one matching order, with status `awaiting_approval` and amount USD 1,200. |
+| 5. Agent and skill | Configure an agent with your selected model, attach the demo sources, and add [order-review](skills/order-review/SKILL.md) in the Skills workspace. Ask for an order review. | Inspect the model, selected assets, tool steps, and citations. Tool selection depends on the configured model. |
+| 6. SAP MCP | In the MCP tool picker choose `sap-demo` and ask for `SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns synthetic order status and amount. This configuration uses a read-only MCP fixture with no SAP account or live ERP writes. |
+| 7. Phoenix dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
+| 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. Use a trace-analysis draft and inspect the tool actions. Enable web access only for a configured demo provider, and ask it to read the IANA example-domain help page. | The assistant operates on the current project. A web-capable runtime can fetch the public page with its normal permissions. |
+| 9. External observability | If you have a Langfuse project, configure its region and credentials in the evaluation dashboard and run a new test conversation. | Check the new session in your own Langfuse workspace. This step uses your optional external credentials. |
+
+## Connect the example database
+
+The Compose database is `demo-orders:5432/vector_orders`. Use the read-only user `vector_example_read` and example password from [orders.sql](fixtures/orders.sql). In the demo, allow the Compose network CIDR in `VRAG_EXTERNAL_DB_CIDRS` in `backend/.env` and recreate the API and worker before probing. Find the CIDR with:
+
+```sh
+docker network inspect vector-rag_default --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+docker compose --profile demo --profile app up -d --force-recreate api worker
+```
+
+Use `updated_at` for the sync cursor. For an API running outside Compose, the fixture database is published on loopback port 55433.
+
+## Check the SAP fixture directly
+
+```sh
+cd backend
+uv sync --locked
+uv run python ../examples/check_sap_mcp.py
+```
+
+The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, start `python examples/sap_mcp.py` independently with a temporary `VECTOR_DEMO_SAP_TOKEN`. Export the same token when running the check. It verifies HTTP 401 without the token and a successful MCP tool call with it. Use this mode with the direct check. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
+
+## Run the automated backend walkthrough
+
+The existing [backend demo](../backend/demo/README.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, agent turns, evaluation and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.

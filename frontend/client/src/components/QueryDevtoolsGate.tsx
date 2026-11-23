@@ -7,7 +7,6 @@ interface QueryDevtoolsConfig {
 
 interface QueryDevtoolsGateProps {
   config?: QueryDevtoolsConfig;
-  isDevelopment?: boolean;
 }
 
 const LazyReactQueryDevtools = lazyWithRecovery(() =>
@@ -17,12 +16,11 @@ const LazyReactQueryDevtools = lazyWithRecovery(() =>
 );
 
 export const shouldEnableQueryDevtools = ({
-  isDevelopment = import.meta.env.DEV,
   config = typeof window === 'undefined' ? undefined : window.__LIBRECHAT_CONFIG__,
-}: QueryDevtoolsGateProps = {}) => isDevelopment || config?.enableQueryDevtools === true;
+}: QueryDevtoolsGateProps = {}) => config?.enableQueryDevtools === true;
 
-export default function QueryDevtoolsGate({ isDevelopment, config }: QueryDevtoolsGateProps = {}) {
-  if (!shouldEnableQueryDevtools({ isDevelopment, config })) {
+export default function QueryDevtoolsGate({ config }: QueryDevtoolsGateProps = {}) {
+  if (!shouldEnableQueryDevtools({ config })) {
     return null;
   }
 

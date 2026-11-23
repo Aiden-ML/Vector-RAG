@@ -7,22 +7,16 @@ jest.mock('@tanstack/react-query-devtools/production', () => ({
 
 describe('QueryDevtoolsGate', () => {
   it('keeps query devtools disabled in production by default', () => {
-    expect(shouldEnableQueryDevtools({ isDevelopment: false, config: undefined })).toBe(false);
+    expect(shouldEnableQueryDevtools({ config: undefined })).toBe(false);
 
-    const { container } = render(<QueryDevtoolsGate isDevelopment={false} config={undefined} />);
+    const { container } = render(<QueryDevtoolsGate config={undefined} />);
 
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByTestId('query-devtools')).not.toBeInTheDocument();
   });
 
-  it('enables query devtools in local development', async () => {
-    render(<QueryDevtoolsGate isDevelopment={true} config={undefined} />);
-
-    await waitFor(() => expect(screen.getByTestId('query-devtools')).toBeInTheDocument());
-  });
-
-  it('enables query devtools in production when the server-injected flag is true', async () => {
-    render(<QueryDevtoolsGate isDevelopment={false} config={{ enableQueryDevtools: true }} />);
+  it('enables query devtools when the server-injected flag is true', async () => {
+    render(<QueryDevtoolsGate config={{ enableQueryDevtools: true }} />);
 
     await waitFor(() => expect(screen.getByTestId('query-devtools')).toBeInTheDocument());
   });

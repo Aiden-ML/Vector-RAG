@@ -100,7 +100,7 @@ def _extract(platform: Platform, dsn, spec: TableAccess, checkpoint: str | None)
             primary = _primary_key(connection, spec)
         cursor = dlt_json.typed_loads(checkpoint) if checkpoint else None
 
-        def page(query, table, incremental, source_engine):
+        def page(query, table, _incremental, _source_engine):
             watermark = table.c[spec.watermark]
             columns = [watermark, *(table.c[column] for column in primary)]
             query = query.where(watermark.is_not(None))
