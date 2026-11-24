@@ -60,7 +60,7 @@ test('serial database latency stays within web-vitals budgets', async ({ page, b
       sender: 'Assistant',
     },
   ]);
-  const url = `${baseURL}/c/${conversationId}`;
+  const url = `${baseURL}/chat/${conversationId}`;
   await page.goto(url);
   await expect(page.locator('.message-render').filter({ hasText: transcriptMarker })).toBeVisible();
   const cookies = await page.context().cookies();
