@@ -4,6 +4,7 @@ const express = require('express');
 const request = require('supertest');
 const zlib = require('zlib');
 const staticCache = require('../staticCache');
+const createSpaFallback = require('../fallback');
 
 const binaryParser = (res, callback) => {
   const chunks = [];
@@ -214,6 +215,18 @@ describe('staticCache', () => {
   });
 
   describe('express-static-gzip behavior', () => {
+    it('returns an asset 404 after an indexed gzip file disappears', async () => {
+      const staleFile = path.join(testDir, 'stale.js.gz');
+      fs.writeFileSync(staleFile, zlib.gzipSync('console.log("stale");'));
+      app.use(staticCache(testDir));
+      fs.unlinkSync(staleFile);
+      app.use(createSpaFallback((_req, res) => res.send('<html>App shell</html>')));
+
+      const response = await request(app).get('/stale.js').set('Accept-Encoding', 'gzip');
+
+      expect(response.status).toBe(404);
+      expect(response.headers['content-encoding']).toBeUndefined();
+    });
     beforeEach(() => {
       process.env.NODE_ENV = 'production';
     });
