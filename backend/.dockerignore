@@ -1,5 +1,6 @@
 .env
 .env.*
+external-db-certs
 .venv
 data
 tests

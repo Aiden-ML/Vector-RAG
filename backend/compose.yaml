@@ -17,6 +17,7 @@ x-vector-app: &vector-app
     VRAG_JWT_SECRET: ${VRAG_JWT_SECRET:-}
   volumes:
     - originals:/var/lib/vector/originals
+    - ./external-db-certs:/etc/vector/external-db-certs:ro
 services:
   postgres:
     image: postgres:16

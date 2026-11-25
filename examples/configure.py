@@ -26,6 +26,7 @@ def main() -> None:
         {
             "VRAG_ENVIRONMENT": "production",
             "VRAG_ALLOW_DEBUG_HEADER": "false",
+            "PGSSLROOTCERT": "/etc/vector/external-db-certs/demo-orders.crt",
             "VRAG_FERNET_KEY": base64.urlsafe_b64encode(
                 secrets.token_bytes(32)
             ).decode(),

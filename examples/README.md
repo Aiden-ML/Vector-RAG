@@ -16,14 +16,24 @@ Start the demo with the [root quick start](../README.md#run-the-local-demo). Use
 
 ## Connect the example database
 
-The Compose database is `demo-orders:5432/vector_orders`. Use the read-only user `vector_example_read` and example password from [orders.sql](fixtures/orders.sql). In the demo, allow the Compose network CIDR in `VRAG_EXTERNAL_DB_CIDRS` in `backend/.env` and recreate the API and worker before probing. Find the CIDR with:
+The Compose database is `demo-orders:5432/vector_orders`. Use the read-only user `vector_example_read` and example password from [orders.sql](fixtures/orders.sql). The fixture publishes its TLS certificate to `backend/external-db-certs/demo-orders.crt` at startup. The generated demo environment sets `PGSSLROOTCERT` to the path inside the API and worker containers. If you created the demo environment before TLS was added, set `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` in `backend/.env` and recreate `demo-orders`.
+
+Allow the Compose network CIDR in `VRAG_EXTERNAL_DB_CIDRS` in `backend/.env`. Recreate the API and worker before probing. Find the CIDR with:
 
 ```sh
 docker network inspect vector-rag_default --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
 docker compose --profile demo --profile app up -d --force-recreate api worker
 ```
 
-Use `updated_at` for the sync cursor. For an API running outside Compose, the fixture database is published on loopback port 55433.
+Use `updated_at` for the sync cursor. For an API running outside Compose, connect to `127.0.0.1:55433` and set `PGSSLROOTCERT` to the absolute path of the generated certificate in the host environment.
+
+Run the automated database check from `backend/` after you configure the network and start the demo:
+
+```sh
+uv run python ../examples/check_orders.py
+```
+
+The check creates a temporary demo account, verifies order SO-1042, and waits for the sync job. It archives the source and removes the database connection after the check. Add `--url` for a different gateway port. Add `--host 127.0.0.1:55433` when the API runs on the host.
 
 ## Check the SAP fixture directly
 

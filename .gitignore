@@ -30,6 +30,7 @@ out/
 !.env.example
 *.pem
 *.key
+/backend/external-db-certs/
 
 # Local Data & Databases
 data/
