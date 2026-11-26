@@ -43,6 +43,7 @@ REF_E_RE = re.compile(r"\[ref:(E\d+)\]")
 SQL_Q_RE = re.compile(r"\[sql:(Q\d+)\]")
 DEMO_ORDER_RE = re.compile(r"\bSO-\d{4}\b", re.IGNORECASE)
 SAP_ORDER_TOOL = "mcp_sap-demo__get_sales_order"
+DEMO_REFERENCE_PAGE = "https://www.iana.org/help/example-domains"
 
 
 def _tokens(text: str) -> list[str]:
@@ -348,29 +349,38 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
         return "This answer intentionally cites an invalid reference [ref:E99].", None
 
     order_match = DEMO_ORDER_RE.search(user_q)
+    demo_tool = None
     if order_match and SAP_ORDER_TOOL in available_tools:
         order_id = order_match.group().upper()
+        demo_tool = (SAP_ORDER_TOOL, {"order_id": order_id}, f"SAP order {order_id}")
+    elif DEMO_REFERENCE_PAGE in user_q and "vector_fetch_webpage" in available_tools:
+        demo_tool = ("vector_fetch_webpage", {"url": DEMO_REFERENCE_PAGE}, "IANA reference page")
+    elif "list phoenix tools" in user_q_lower and "list_tools" in available_tools:
+        demo_tool = ("list_tools", {}, "Phoenix tool catalog")
+
+    if demo_tool:
+        tool_name, arguments, label = demo_tool
         last_user_index = next(
             index
             for index in reversed(range(len(messages)))
             if messages[index].get("role") == "user"
         )
         current_turn = messages[last_user_index + 1 :]
-        if SAP_ORDER_TOOL not in _called_tool_names(current_turn):
+        if tool_name not in _called_tool_names(current_turn):
             return None, [
                 {
-                    "id": "call_demo_sap_order",
+                    "id": f"call_demo_{tool_name}",
                     "type": "function",
                     "function": {
-                        "name": SAP_ORDER_TOOL,
-                        "arguments": json.dumps({"order_id": order_id}),
+                        "name": tool_name,
+                        "arguments": json.dumps(arguments),
                     },
                 }
             ]
-        sap_results = _collect_tool_results(current_turn)
-        if sap_results:
-            return f"SAP order {order_id}: {sap_results[-1]['raw']}", None
-        return f"SAP did not return a result for {order_id}.", None
+        results = _collect_tool_results(current_turn)
+        if results:
+            return f"{label}: {results[-1]['raw'][:1200]}", None
+        return f"{label}: the tool did not return a result.", None
 
     is_plan_mode = "Create an actionable numbered execution plan" in full_prompt
     is_goal_mode = "[GOAL_COMPLETE]" in full_prompt
