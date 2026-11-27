@@ -21,7 +21,36 @@ For a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin. Forward
 
 ## Run a source build
 
-If you run the gateway outside Docker, provide MongoDB and the Vector dependencies separately. Set `MONGO_URI`, `VECTOR_API_URL`, and `PHOENIX_URL` in `frontend/.env`. Set `VRAG_JWT_SECRET` there to the same value that the Vector API uses. From `frontend/`, run:
+On the host, start PostgreSQL 16, Qdrant 1.16.3, and MongoDB on loopback.
+Create an empty `vector_rag` database and a database user that can run its
+migrations. Set `VRAG_DATABASE_URL` and `VRAG_QDRANT_URL` in `backend/.env`
+to the host addresses. Also set the Vector signing key, encryption key,
+and embedding provider in that file.
+
+From `backend/`, install the locked dependencies and run the database migrations.
+
+```sh
+uv sync --locked
+uv run alembic upgrade head
+```
+
+Start `uv run vector-api` and `uv run vector-worker` in separate terminals
+from `backend/`. Use the same environment file for both processes.
+
+Install `arize-phoenix==23.0.0` in a separate Python environment. From
+`backend/`, start `python phoenix_bridge.py serve` with that environment.
+Set `PHOENIX_HOST=127.0.0.1`, `PHOENIX_HOST_ROOT_PATH=/phoenix`,
+`PHOENIX_PORT=6006`, and `PHOENIX_ENABLE_AUTH=false` for this loopback
+instance. Set `VECTOR_ASSISTANT_MODEL_URL` to the API's
+`/v1/eval/assistant-model` address. Set `VRAG_PHOENIX_API_URL` in
+`backend/.env` to `http://127.0.0.1:6006` and
+`VRAG_PHOENIX_COLLECTOR_ENDPOINT` to `http://127.0.0.1:6006/v1/traces`.
+Restart the API and worker if they already run.
+
+In `frontend/.env`, set `MONGO_URI`, `VECTOR_API_URL`, and
+`PHOENIX_URL` to the host addresses. Use the same `VRAG_JWT_SECRET`
+as the Vector API. Set the web signing and encryption keys listed below.
+From `frontend/`, run the source build and start the gateway.
 
 ```sh
 npm ci
@@ -30,6 +59,9 @@ npm run backend
 ```
 
 Open the configured gateway port, which defaults to 3080. The gateway serves the production web build. The Vite preview server is not required.
+
+Use the [delivery browser check](../tests/delivery/README.md#browser-check-on-a-host-installation)
+to verify the gateway and Phoenix with a local test account.
 
 ## Key settings
 

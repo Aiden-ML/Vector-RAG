@@ -7,3 +7,22 @@
 5. Record the commit and the result of each demo scenario. Record any skipped external service and the credential or configuration it requires.
 
 See [maintenance](../../docs/maintenance.md) for the release order and health checks.
+
+## Browser check on a host installation
+
+Start an isolated gateway, Vector API, worker, and Phoenix with the
+[source build instructions](../../docs/environment.md#run-a-source-build).
+Enable local registration. The check creates one account in the test database.
+Install Chromium after `npm ci` in `frontend/`, then run the check from the
+repository root. Pass the gateway origin as an argument if its port differs
+from 3080.
+
+```sh
+cd frontend
+npx playwright install chromium
+cd ..
+node tests/delivery/check-web.cjs http://127.0.0.1:3080
+```
+
+The check signs in through the browser and verifies the recovery entry,
+conversation sidebar, data forms, and Phoenix navigation.
