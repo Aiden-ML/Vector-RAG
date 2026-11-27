@@ -26,3 +26,12 @@ node tests/delivery/check-web.cjs http://127.0.0.1:3080
 
 The check signs in through the browser and verifies the recovery entry,
 conversation sidebar, data forms, and Phoenix navigation.
+
+To verify model selection, chat streaming, and history after reload, start
+the local demo model. From `backend/`, run
+`uv run python demo/demo_model_gateway.py --port 18990`.
+Pass the model URL as the second argument from the repository root.
+
+```sh
+node tests/delivery/check-web.cjs http://127.0.0.1:3080 http://127.0.0.1:18990/v1
+```
