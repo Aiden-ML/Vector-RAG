@@ -5,14 +5,15 @@ import { SettingsTabValues } from 'librechat-data-provider';
 import { openSettingsAtom } from '~/components/Nav/Settings';
 import useRecoverySettings from '~/hooks/useRecoverySettings';
 
-/** Offers recovery setup after login when the local account has no recovery method. */
-export default function RecoverySetupPrompt() {
+/** Offers recovery setup on chat pages when the local account has no recovery method. */
+export default function RecoverySetupPrompt({ isVisible }: { isVisible: boolean }) {
   const { i18n } = useTranslation();
   const isZh = i18n.language.startsWith('zh');
   const { data } = useRecoverySettings();
   const openSettings = useSetAtom(openSettingsAtom);
   const [isDismissed, setIsDismissed] = useState(false);
   if (
+    !isVisible ||
     isDismissed ||
     !data?.eligible ||
     data.authenticatorEnabled ||
