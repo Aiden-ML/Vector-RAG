@@ -52,3 +52,22 @@ In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/
 ## Run the automated backend walkthrough
 
 The existing [backend demo](../backend/demo/README.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, agent turns, evaluation and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
+
+## Run a Phoenix regression through Vector
+
+Create a dataset in Phoenix with `input.question` and
+`output.expected_answer` in each example. In the Vector API and worker
+settings, set `VRAG_PHOENIX_API_URL`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and
+`VRAG_PHOENIX_EVAL_OWNER`. Set the owner to the Vector user ID of the test
+account with a configured model. Restart the API and worker.
+
+Use the test account's Vector bearer token in the `Authorization` header
+for these requests.
+
+1. Read `GET /v1/eval/phoenix/dataset` and copy its `version_id`.
+2. Send `POST /v1/eval/runs` with
+   `{"engine":"phoenix","dataset_version_id":"<version_id>"}`.
+3. Read `GET /v1/eval/runs/<eval_id>` until the run finishes.
+4. Open the dataset's experiments in Phoenix. Use
+   `phoenix.experiment_id` from the Vector run to identify the experiment.
+   Inspect the task output and its `passed` and `citation_accuracy` scores.
