@@ -12,7 +12,8 @@ See [maintenance](../../docs/maintenance.md) for the release order and health ch
 
 Start an isolated gateway, Vector API, worker, and Phoenix with the
 [source build instructions](../../docs/environment.md#run-a-source-build).
-Enable local registration. The check creates one account in the test database.
+Enable local registration. The check creates one account and one knowledge
+base in the test database.
 Install Chromium after `npm ci` in `frontend/`, then run the check from the
 repository root. Pass the gateway origin as an argument if its port differs
 from 3080.
@@ -25,7 +26,8 @@ node tests/delivery/check-web.cjs http://127.0.0.1:3080
 ```
 
 The check signs in through the browser and verifies the recovery entry,
-conversation sidebar, data forms, and Phoenix navigation.
+conversation sidebar, knowledge base creation, document publishing, and
+Phoenix navigation.
 
 To verify model selection, chat streaming, and history after reload, start
 the local demo model. From `backend/`, run
@@ -34,4 +36,13 @@ Pass the model URL as the second argument from the repository root.
 
 ```sh
 node tests/delivery/check-web.cjs http://127.0.0.1:3080 http://127.0.0.1:18990/v1
+```
+
+If the [orders fixture](../../examples/README.md#connect-the-example-database)
+is available on loopback from the Vector API, pass its PostgreSQL port as
+the third argument. The check probes the fixture and saves its read-only
+connection in the test account.
+
+```sh
+node tests/delivery/check-web.cjs http://127.0.0.1:3080 http://127.0.0.1:18990/v1 55433
 ```
