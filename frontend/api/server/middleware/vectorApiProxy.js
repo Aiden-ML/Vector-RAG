@@ -46,8 +46,7 @@ function delegateAssistantActor(req) {
   const selection = model === undefined ? {} : { model_configuration_id: model };
   if (
     model !== undefined &&
-    (typeof model !== 'string' ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(model))
+    (typeof model !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(model))
   ) {
     return null;
   }
@@ -90,17 +89,13 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
   );
   const target = new URL(resolved);
   const client = target.protocol === 'https:' ? https : http;
-  const { onDemandManager = null, serviceName = 'vector-api', stripPrefix = '' } = options;
+  const { serviceName = 'vector-api', stripPrefix = '' } = options;
 
   return function vectorApiProxy(req, res) {
-    const forward = () => {
-      if (onDemandManager) {
-        onDemandManager.touch(serviceName);
-      }
-      let upstreamPath = req.originalUrl || req.url;
-      if (stripPrefix && upstreamPath.startsWith(stripPrefix)) {
-        upstreamPath = upstreamPath.slice(stripPrefix.length) || '/';
-      }
+    let upstreamPath = req.originalUrl || req.url;
+    if (stripPrefix && upstreamPath.startsWith(stripPrefix)) {
+      upstreamPath = upstreamPath.slice(stripPrefix.length) || '/';
+    }
     const headers = { ...req.headers, host: target.host };
     delete headers['accept-encoding'];
     if (serviceName === 'phoenix') {
@@ -245,18 +240,7 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
       }
     });
 
-      req.pipe(upstreamReq);
-    };
-
-    if (onDemandManager) {
-      onDemandManager
-        .ensureAwake(serviceName)
-        .then(() => forward())
-        .catch(() => forward());
-      return;
-    }
-
-    forward();
+    req.pipe(upstreamReq);
   };
 }
 
