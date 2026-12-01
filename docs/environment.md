@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Docker Engine and Compose v2.20 or later for the packaged services.
+- Docker Engine and Compose v2.24 or later for the packaged services.
 - Python 3.12 for the demo configuration script and API tests.
 - Node.js 24 and npm for a source build of the web app. Use the npm version listed in `frontend/package.json`.
 

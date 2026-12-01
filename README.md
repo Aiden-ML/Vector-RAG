@@ -4,7 +4,7 @@ Vector RAG is a self-hosted workspace for conversations that use documents, busi
 
 ## Run the local demo
 
-Install Python 3.12 and Docker with Compose v2.20 or later. In a new checkout, run:
+Install Python 3.12 and Docker with Compose v2.24 or later. In a new checkout, run:
 
 ```sh
 python examples/configure.py
