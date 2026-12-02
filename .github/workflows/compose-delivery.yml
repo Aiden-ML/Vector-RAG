@@ -1,6 +1,8 @@
 name: Production Compose acceptance
 
 on:
+  push:
+    branches: [test/-compose-acceptance]
   pull_request:
     branches: [main]
   workflow_dispatch:
