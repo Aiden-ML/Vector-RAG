@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     evaluation_token: SecretStr | None = None
     metrics_token: SecretStr | None = None
     telemetry_enabled: bool = True
+    langfuse_relay_endpoint: str | None = None
     phoenix_collector_endpoint: str | None = None
     phoenix_project_name: str = "vector-rag"
     phoenix_api_url: str | None = None
@@ -74,6 +75,12 @@ class Settings(BaseSettings):
     lease_seconds: int = Field(default=90, ge=15, le=900)
     max_attempts: int = Field(default=4, ge=1, le=12)
     embedding_batch_size: int = Field(default=32, ge=1, le=100)
+
+    @field_validator("langfuse_relay_endpoint", mode="before")
+    @classmethod
+    def normalize_optional_relay(cls, value: str | None) -> str | None:
+        """Treat the empty Compose default as a disabled Langfuse relay."""
+        return value.strip() or None if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_contract(self):
@@ -97,6 +104,7 @@ class Settings(BaseSettings):
                     for u in (
                         self.llm_base_url,
                         self.rerank_base_url,
+                        self.langfuse_relay_endpoint,
                         self.phoenix_collector_endpoint,
                         self.phoenix_api_url,
                     )
@@ -138,6 +146,8 @@ class Settings(BaseSettings):
             raise ValueError("JWT authentication requires a secret of at least 32 bytes")
         if self.jwt_secret and len(self.jwt_secret.get_secret_value().encode()) < 32:
             raise ValueError("JWT secret must contain at least 32 bytes")
+        if self.langfuse_relay_endpoint and not self.jwt_secret:
+            raise ValueError("Langfuse relay requires the shared Vector JWT signing key")
         if self.evaluation_enabled and not self.evaluation_token:
             raise ValueError("An evaluation service token is required when the gate is enabled")
         for token in (self.evaluation_token, self.metrics_token):

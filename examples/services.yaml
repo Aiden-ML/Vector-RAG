@@ -13,12 +13,28 @@ services:
   demo-orders:
     profiles: ["demo"]
     image: postgres:16
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        install -d -m 0700 -o postgres -g postgres /run/demo-orders-tls
+        openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+          -subj /CN=demo-orders -addext 'subjectAltName=DNS:demo-orders,IP:127.0.0.1' \
+          -keyout /run/demo-orders-tls/server.key -out /run/demo-orders-tls/server.crt
+        chown postgres:postgres /run/demo-orders-tls/server.key /run/demo-orders-tls/server.crt
+        chmod 0600 /run/demo-orders-tls/server.key
+        install -m 0644 /run/demo-orders-tls/server.crt /certificates/.demo-orders.crt.tmp
+        mv -f /certificates/.demo-orders.crt.tmp /certificates/demo-orders.crt
+        exec docker-entrypoint.sh postgres -c ssl=on \
+          -c ssl_cert_file=/run/demo-orders-tls/server.crt \
+          -c ssl_key_file=/run/demo-orders-tls/server.key
     environment:
       POSTGRES_DB: vector_orders
       POSTGRES_PASSWORD: vector-example-admin
     volumes:
       - demo-orders-data:/var/lib/postgresql/data
       - ./fixtures/orders.sql:/docker-entrypoint-initdb.d/10-orders.sql:ro
+      - ../backend/external-db-certs:/certificates
     ports:
       - "127.0.0.1:55433:5432"
 

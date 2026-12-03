@@ -9,7 +9,15 @@ curl --fail http://127.0.0.1:3080/health
 curl --fail http://127.0.0.1:8000/health/ready
 ```
 
-If the API is still starting, check database migration, the worker, and Qdrant. If the evaluation workspace is unavailable, check the Phoenix health status and the gateway's `PHOENIX_URL`. External databases, MCP servers, and Langfuse connect when a workflow uses them.
+Keep the gateway, Vector API, worker, storage services, and Phoenix running
+with the application. If the API is still starting, check database migration,
+the worker, and Qdrant. If the evaluation workspace is unavailable, check
+Phoenix health and the gateway's `PHOENIX_URL`.
+
+Vector opens connections to external databases for a probe, query, or sync
+and closes them when the operation ends. An Agent turn opens the requested
+MCP sessions and closes them when the turn ends. The remote operators
+control the database and MCP server processes.
 
 ## Protect data
 

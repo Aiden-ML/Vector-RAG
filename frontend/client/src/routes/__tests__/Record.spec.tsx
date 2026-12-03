@@ -79,7 +79,7 @@ it('starts the routed record before sibling discovery and shares it with the rou
     return null;
   }
   const { client } = setup(
-    '/c/saved?projectId=ignored',
+    '/chat/saved?projectId=ignored',
     null,
     <>
       <Discovery />
@@ -101,7 +101,7 @@ it('starts the routed record before sibling discovery and shares it with the rou
   client.clear();
 });
 
-it.each(['/c/new', '/c/search', '/projects/saved', '/settings'])(
+it.each(['/chat', '/chat/new', '/chat/search', '/c/saved', '/projects/saved', '/settings'])(
   'does not load a saved record for %s',
   async (path) => {
     const fetch = jest.mocked(dataService.getConversationById);
@@ -115,7 +115,7 @@ it.each(['/c/new', '/c/search', '/projects/saved', '/settings'])(
 
 it('does not refetch a conversation installed before its new server route arrives', async () => {
   const fetch = jest.mocked(dataService.getConversationById);
-  const { client } = setup('/c/just-created', 'just-created');
+  const { client } = setup('/chat/just-created', 'just-created');
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(fetch).not.toHaveBeenCalled();
   expect(dataService.getMessagesByConvoId).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ it('does not refetch a conversation installed before its new server route arrive
 it('does not request a record before authentication', async () => {
   mockAuthenticated = false;
   const fetch = jest.mocked(dataService.getConversationById);
-  const { client } = setup('/c/saved');
+  const { client } = setup('/chat/saved');
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(fetch).not.toHaveBeenCalled();
   expect(dataService.getMessagesByConvoId).not.toHaveBeenCalled();
@@ -153,7 +153,7 @@ it('starts rendered-but-unmounted messages before discovery without waiting for 
     return null;
   }
   const { client, unmount } = setup(
-    '/c/startup-saved',
+    '/chat/startup-saved',
     null,
     <>
       <Discovery />

@@ -14,7 +14,7 @@ type RecoverySettings = {
 export default function useRecoverySettings() {
   const { user, isAuthenticated } = useAuthContext();
   return useQuery(
-    ['accountRecovery', user?.id],
+    ['accountRecovery', user?.id, user?.twoFactorEnabled],
     () => request.get<RecoverySettings>(recoverySettingsEndpoint()),
     { enabled: isAuthenticated && user?.provider === 'local', retry: false },
   );

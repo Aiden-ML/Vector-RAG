@@ -1,3 +1,4 @@
+export { buildLangfuseConfig } from './config';
 export * from './destinations';
 export * from './feedback';
 export * from './links';

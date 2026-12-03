@@ -35,7 +35,7 @@ async function globalSetup(config: FullConfig) {
     });
     await page.goto(appURL(baseURL, 'register'), { timeout });
     try {
-      await page.getByLabel('Full name').waitFor({ timeout });
+      await page.getByTestId('register-button').waitFor({ timeout });
     } catch (error) {
       const body = (await page.locator('body').innerText()).slice(0, 2000);
       throw new Error(
@@ -66,7 +66,7 @@ async function globalSetup(config: FullConfig) {
 
     await page.goto(appURL(baseURL, 'login'), { timeout });
     await login(page, user);
-    await page.waitForURL(appURL(baseURL, 'c/new'), { timeout });
+    await page.waitForURL(appURL(baseURL, 'chat'), { timeout });
     await page.context().storageState({ path: storageState });
   } finally {
     await browser.close();
