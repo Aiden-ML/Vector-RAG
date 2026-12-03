@@ -58,6 +58,24 @@ async function checkChat(page, fixtureUrl) {
   console.log('PASS browser model selection, answer streaming and chat history after reload');
 }
 
+/** Run the actual Agent tool against a public reference page when outbound access is available. */
+async function checkPublicWebTool(page) {
+  const referenceUrl = 'https://www.iana.org/help/example-domains';
+  const token = await page.evaluate(() => localStorage.getItem('vector_jwt_token'));
+  expect(token !== null).toBe(true);
+  const response = await page.request.post('/v1/agent/chat', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { message: `Read ${referenceUrl}`, enable_memory: false },
+    timeout: 45000,
+  });
+  expect(response.status()).toBe(200);
+  const { steps } = await response.json();
+  const step = steps.find((entry) => entry.tool_name === 'vector_fetch_webpage');
+  expect(step).toMatchObject({ arguments: { url: referenceUrl }, status: 'succeeded' });
+  expect(step.summary).toMatch(/^HTTP 200 \([1-9]\d* chars\)$/);
+  console.log('PASS Agent reads the public IANA reference page: ' + step.summary);
+}
+
 /** Create and publish a document through the authenticated browser. */
 async function checkKnowledgeBase(page) {
   const name = 'QA order policy library';
@@ -202,6 +220,9 @@ async function checkDatabase(page, ordersPort) {
     const fixtureUrl = process.argv[3];
     if (fixtureUrl) {
       await checkChat(page, fixtureUrl);
+    }
+    if (process.env.VECTOR_DELIVERY_CHECK_PUBLIC_WEB === '1') {
+      await checkPublicWebTool(page);
     }
     await page.getByRole('button', { name: /资产管理|Data Assets/i }).click();
     await expect(page.getByTestId('data-cockpit-grid')).toBeVisible({
