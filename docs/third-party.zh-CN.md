@@ -1,0 +1,15 @@
+# 第三方许可说明
+
+[English](third-party.md) · 简体中文
+
+网页应用基于 LibreChat，其[许可证](../frontend/LICENSE)随源码保留。评测工作台集成 Arize Phoenix，其条款见 [Phoenix LICENSE](https://github.com/Arize-ai/phoenix/blob/main/LICENSE)。其余依赖由 Python 和 Node 锁文件记录。
+
+## 随包分发的网页字体
+
+| 字体 | 用途 | 许可声明 |
+| --- | --- | --- |
+| Inter | 通用界面和登录页 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inter-OFL.txt) |
+| Roboto Mono | 默认等宽字体 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/roboto-mono-OFL.txt) |
+| Inconsolata | 可选的 ClickHouse 衍生主题 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inconsolata-OFL.txt) |
+
+遵守 OFL 条款时，可商用和重新分发。分发字体时应一并保留许可声明。回退字体列表中的系统字体由用户设备提供。具体条款见 [SIL 开放字体许可证常见问题](https://openfontlicense.org/ofl-faq/)。

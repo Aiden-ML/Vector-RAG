@@ -1,5 +1,7 @@
 # Vector 数据中台
 
+[English](ARCHITECTURE.en.md) · 简体中文
+
 Vector 把文件、源码以及用户授权的外部数据库行转换为带版本、出处和质量报告的检索资产。Haystack 使用同一套向量编码器和可见性约定，Vector Agent（Agno）调用混合检索、只读 SQL 网关、工作区、Skills、Subagents 与 MCP 工具，Ragas 和 Phoenix 可以使用版本血缘和看板统计。
 
 ## 上游复用
@@ -129,8 +131,7 @@ Phoenix 样本在 `input.question` 保存问题，在 `output.expected_answer` �
 API 固定样本版本，现有 Worker 调用 Vector Agent。Phoenix 保存逐题输出、引用准确率和通过结果。
 Vector 保存队列状态和实验 ID，重试时按同一个实验恢复执行。
 
-评测看板的 Langfuse 入口复用 LibreChat 的管理员连接设置。用户在 Langfuse 查看已上报的
-LibreChat 会话，连接设置与 Phoenix 的内部实验独立。
+评测看板的 Langfuse 入口复用 LibreChat 的管理员连接设置。启用 [Langfuse 中继](../../docs/environment.zh-CN.md#启用可选的-langfuse-导出)后，可在 Langfuse 查看 Vector 运行的耗时、状态和计数。完整轨迹和内部实验在 Phoenix 查看。
 
 ## 数据中台与 RAG 交接
 
@@ -181,7 +182,9 @@ uv run vector-import .\my-docs $source.id --debug-user alice
 
 删除来源或连接时，数据库同步任务在同一个主库事务中取消。外部 Schema 探测和只读查询在主库事务结束后执行，结果返回前重新校验连接修订号。
 
-私网来源通过 `VRAG_EXTERNAL_DB_CIDRS` 显式配置（若本机使用 TUN/Fake-IP 代理如 Clash/Mihomo 导致公网域名解析到 `198.18.0.0/15`，请将该网段加入 `VRAG_EXTERNAL_DB_CIDRS` 与 `VRAG_WEB_ALLOWED_CIDRS`）。生产连接使用 TLS 并校验证书，MySQL 使用经授权的解析后 IP，因此源证书需要包含该地址。建议为外部连接提供只读账号，并将授权限制在所需表上。
+私网数据库来源通过 `VRAG_EXTERNAL_DB_CIDRS` 显式配置为所需的网段。生产连接使用 TLS 并校验证书，MySQL 使用经授权的解析后 IP，因此源证书需要包含该地址。为外部连接提供只读账号，并将授权限制在所需表上。
+
+Agent 网页阅读默认需要可用的公网 DNS 和 HTTPS。若本地代理把公网网站解析到保留地址，使用能为验收目标返回公网地址的网络环境复测。
 
 ## 验证
 

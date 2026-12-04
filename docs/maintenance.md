@@ -1,5 +1,7 @@
 # Maintenance and release
 
+English · [简体中文](maintenance.zh-CN.md)
+
 ## Check services
 
 ```sh
