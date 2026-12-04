@@ -14,7 +14,7 @@
 | 6. SAP MCP | 新建一轮 Agent 对话并输入 `/mcp:sap-demo Look up SO-1042`。单独验证协议时使用下方脚本。 | `get_sales_order` 返回模拟状态和金额，示例仅可读取虚构数据。 |
 | 7. Phoenix 看板 | 运行对话和检索后打开评测看板的追踪页，查看一条轨迹的 Span。在数据集和实验录入 SO-1042 的问题及参考答案，在评测器页选合适的评测器并运行实验。 | 能在轨迹中查看应用活动。评分需要可用评测器，模型评委还需要有效的模型凭据。 |
 | 8. 评测助手 | 选择 Phoenix 项目和统一列表中的模型。用演示模型发送 “List Phoenix tools”，检查工具事件。使用自有模型时可针对当前项目使用轨迹分析建议。 | 演示模型调用 Phoenix 工具目录。联网能力取决于所选模型的传输层。 |
-| 9. 外部连接 | 有 Langfuse 项目时，在看板配置区域和凭据，保存并测试，然后开启新对话。 | 启用 [Langfuse 中继](../docs/environment.zh-CN.md#启用可选的-langfuse-导出)后，Langfuse 可查看耗时和计数，完整轨迹在 Phoenix 查看。 |
+| 9. 外部连接 | 用有权限管理 Langfuse 配置的账户登录，在看板配置区域和项目凭据，保存并测试，然后开启新对话。 | 启用 [Langfuse 中继](../docs/environment.zh-CN.md#启用可选的-langfuse-导出)后，Langfuse 可查看耗时和计数，完整轨迹在 Phoenix 查看。 |
 
 ## 连接样例数据库
 
@@ -45,7 +45,7 @@ uv sync --locked
 uv run python ../examples/check_sap_mcp.py
 ```
 
-脚本打开真实 MCP 会话并调用只读模拟工具。要演示认证，在独立进程启动 `python examples/sap_mcp.py` 时设置临时的 `VECTOR_DEMO_SAP_TOKEN`，运行检查时传入同一个值。脚本验证无令牌时返回 HTTP 401，合法令牌可以调用。容器版 Agent 演示使用容器网络里的示例端点。生产接入需要经过授权的 SAP 集成和凭据。
+脚本打开真实 MCP 会话并调用只读模拟工具。要演示认证，在另一个终端设置临时的 `VECTOR_DEMO_SAP_TOKEN`，从 `backend/` 运行 `uv run python ../examples/sap_mcp.py`。检查脚本所在的终端也设置相同令牌。脚本验证无令牌时返回 HTTP 401，合法令牌可以调用。容器版 Agent 演示使用容器网络里的示例端点。生产接入需要经过授权的 SAP 集成和凭据。
 
 ## 试用 Agent 网页阅读
 

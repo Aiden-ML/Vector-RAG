@@ -18,7 +18,7 @@ Use the tool picker to select a skill or Model Context Protocol (MCP) server. Us
 
 Open the **Evaluation Dashboard** to review traces, datasets, experiments, and evaluators. Use the evaluation assistant to draft an analysis scoped to the current Phoenix project. Select a configured model before sending.
 
-The dashboard can save and verify an external Langfuse connection. Select the
+An administrator with Langfuse configuration access can save and verify an external connection in the dashboard. Select the
 region that issued the project keys. A successful connection test confirms
 access to the Langfuse project. When the operator enables the
 [Langfuse relay](environment.md#enable-optional-langfuse-export), new runs
