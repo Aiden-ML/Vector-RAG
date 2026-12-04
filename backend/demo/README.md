@@ -1,5 +1,7 @@
 # Vector 后端完整可运行 Demo 指南
 
+[English](README.en.md) · 简体中文
+
 本目录提供一套**非空、真实多进程、全链路可演示**的 Vector 后端 Demo，直接对接本地 Docker PostgreSQL 16 与 Qdrant，完整覆盖 **数据中台 + Vector RAG + Vector Agent Pro + 评测与全链路实时监控 + HS256 JWT 安全隔离**。
 
 ## 目录内容

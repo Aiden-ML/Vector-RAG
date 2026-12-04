@@ -1,5 +1,7 @@
 # Installation and environment
 
+English · [简体中文](environment.zh-CN.md)
+
 ## Requirements
 
 - Docker Engine and Compose v2.24 or later for the packaged services.
