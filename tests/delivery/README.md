@@ -25,7 +25,7 @@ bash tests/delivery/check-compose.sh
 ```
 
 The script generates demo settings and creates a temporary Compose project.
-It builds the production images and checks the gateway, Phoenix, the sample
+It builds the production images and checks the gateway, the evaluation service, the sample
 order query and sync, the SAP fixture, and the browser walkthrough. It
 removes the temporary project's containers and volumes when it exits.
 Set `VECTOR_DELIVERY_CHECK_PUBLIC_WEB=1` to also verify a real Agent tool
@@ -34,7 +34,7 @@ resolution and HTTPS access from the API container.
 
 ## Browser check on a host installation
 
-Start an isolated gateway, Vector API, worker, and Phoenix with the
+Start an isolated gateway, Vector API, worker, and the evaluation service with the
 [source build instructions](../../docs/environment.md#run-a-source-build).
 Enable local registration. The check creates one account and one knowledge
 base in the test database.
@@ -51,7 +51,7 @@ node tests/delivery/check-web.cjs http://127.0.0.1:3080
 
 The check signs in through the browser and verifies the recovery entry,
 conversation sidebar, knowledge base creation, document publishing, and
-Phoenix navigation.
+the evaluation service navigation.
 
 To verify model selection, chat streaming, and history after reload, start
 the local demo model. From `backend/`, run

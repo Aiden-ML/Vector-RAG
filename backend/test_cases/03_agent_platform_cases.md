@@ -1,4 +1,4 @@
-# 03 · Vector Agent 平台测试用例（Agno + 统一 PG 队列 + Skills + Subagents + MCP + Workspace）
+# 03 · Vector Agent 平台测试用例（Agent 运行时 + 统一 PG 队列 + Skills + Subagents + MCP + Workspace）
 
 [English](03_agent_platform_cases.en.md) · 简体中文
 
@@ -24,5 +24,5 @@
 | `TC-AGENT-016` | PG `SKIP LOCKED` 后台 Agent 任务队列执行与状态查询 | P0 | Worker 运行中 | 调用 `POST /v1/agent/tasks` → 轮询 `GET /v1/agent/tasks/{id}` | 返回 `pending` → Worker 领取执行 → `succeeded` 并持久化完整对话输出 | `test_agent_pro.py::test_async_memory_queue_and_background_agent_task_queue` |
 | `TC-AGENT-017` | 后台 Agent 任务取消与跨用户隔离 | P1 | 提交一个尚未被领取的 `pending` 任务 | Alice 调用 `DELETE /v1/agent/tasks/{id}`；Bob 尝试查询/取消 Alice 任务 | 任务安全变为 `cancelled`；Bob 收到 `404` | `test_end_to_end_demo_and_gaps.py::test_agent_background_task_cancel_and_isolation` |
 | `TC-AGENT-018` | 双端 MCP（FastMCP Server 暴露工具 + Client 配置解析） | P1 | 已初始化 Platform | 检查 `build_mcp_server` 工具注册与 `mcp_servers_json` 配置加载 | FastMCP Server 正确注册 RAG/SQL/Workspace 工具；Client 配置校验无误 | `test_agent_pro.py::test_mcp_server_mcp_client_config_and_agent_os_team` |
-| `TC-AGENT-019` | Agno AgentOS 单 Agent 与 Multi-Agent Team 装配冒烟 | P1 | 构建 `create_agent_os_app` | ASGI 请求 `/health`、`/agents`、`/teams` 及 CORS 校验 | 同时注册 `vector-assistant` 与 `vector-team`，CORS 放行本地前端 | `test_agent.py::test_agent_os_app_factory_smoke`<br>`test_agent_pro.py::test_mcp_server_mcp_client_config_and_agent_os_team` |
+| `TC-AGENT-019` | Agent 运行时 AgentOS 单 Agent 与 Multi-Agent Team 装配冒烟 | P1 | 构建 `create_agent_os_app` | ASGI 请求 `/health`、`/agents`、`/teams` 及 CORS 校验 | 同时注册 `vector-assistant` 与 `vector-team`，CORS 放行本地前端 | `test_agent.py::test_agent_os_app_factory_smoke`<br>`test_agent_pro.py::test_mcp_server_mcp_client_config_and_agent_os_team` |
 | `TC-AGENT-020` | 多进程稳定性验收目标 | P1 | PostgreSQL、Qdrant、API、Worker 和场景所需的外部依赖 | 将单轮后端演示作为辅助，重复执行核心场景，另行监测连接、任务和超时 | 验收目标为 100 次场景通过，无连接泄漏、任务阻塞或偶发超时 | 单轮演示辅助：`demo/run_full_demo.py` |

@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-按照[快速开始](../README.zh-CN.md#启动本地演示)启动服务。使用新注册的本地账户及本目录中的演示资源。数据库和 SAP 示例使用虚构数据。
+按照[快速开始](../README.md#启动本地演示)启动服务。使用新注册的本地账户及本目录中的演示资源。数据库和 SAP 示例使用虚构数据。
 
 | 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
@@ -12,9 +12,9 @@
 | 4. 数据库 | 添加 PostgreSQL 样例连接，选择 `public.orders`。探测表结构，启动同步，执行 `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`。 | 返回一条订单，状态为 `awaiting_approval`，金额 1,200 美元。 |
 | 5. Agent 与 Skill | 在 Vector Agent 绑定样例知识库和数据库，选内置 `sql-analytics` Skill。询问 “Look up SO-1042 in the database and find the approval policy.”。 | 查看所选资产、工具步骤和引用。额外 Skill 可参考 [order-review](skills/order-review/SKILL.md)。 |
 | 6. SAP MCP | 新建一轮 Agent 对话并输入 `/mcp:sap-demo Look up SO-1042`。单独验证协议时使用下方脚本。 | `get_sales_order` 返回模拟状态和金额，示例仅可读取虚构数据。 |
-| 7. Phoenix 看板 | 运行对话和检索后打开评测看板的追踪页，查看一条轨迹的 Span。在数据集和实验录入 SO-1042 的问题及参考答案，在评测器页选合适的评测器并运行实验。 | 能在轨迹中查看应用活动。评分需要可用评测器，模型评委还需要有效的模型凭据。 |
-| 8. 评测助手 | 选择 Phoenix 项目和统一列表中的模型。用演示模型发送 “List Phoenix tools”，检查工具事件。使用自有模型时可针对当前项目使用轨迹分析建议。 | 演示模型调用 Phoenix 工具目录。联网能力取决于所选模型的传输层。 |
-| 9. 外部连接 | 用有权限管理 Langfuse 配置的账户登录，在看板配置区域和项目凭据，保存并测试，然后开启新对话。 | 启用 [Langfuse 中继](../docs/environment.zh-CN.md#启用可选的-langfuse-导出)后，Langfuse 可查看耗时和计数，完整轨迹在 Phoenix 查看。 |
+| 7. 评测看板 | 运行对话和检索后打开评测看板的追踪页，查看一条轨迹的 Span。在数据集和实验录入 SO-1042 的问题及参考答案，在评测器页选合适的评测器并运行实验。 | 能在轨迹中查看应用活动。评分需要可用评测器，模型评委还需要有效的模型凭据。 |
+| 8. 评测助手 | 选择评测项目和统一列表中的模型。用演示模型发送 “List evaluation tools”，检查工具事件。使用自有模型时可针对当前项目使用轨迹分析建议。 | 演示模型调用评测服务工具目录。联网能力取决于所选模型的传输层。 |
+| 9. 外部连接 | 用有权限管理外部监控服务配置的账户登录，在看板配置区域和项目凭据，保存并测试，然后开启新对话。 | 启用 [指标中继](../docs/environment.zh-CN.md#启用外部指标导出)后，外部监控服务可查看耗时和计数，完整轨迹在评测看板查看。 |
 
 ## 连接样例数据库
 
@@ -55,13 +55,13 @@ uv run python ../examples/check_sap_mcp.py
 
 [后端演示](../backend/demo/README.md)可独立运行。它使用本地 PostgreSQL、Qdrant 和确定性模型，覆盖导入、同步、检索、Agent、评测及轨迹收集，并生成 Git 忽略的报告。
 
-## 通过 Vector 执行 Phoenix 回归
+## 通过 Vector 执行回归评测
 
-在 Phoenix 创建数据集，每条样本包含 `input.question` 和 `output.expected_answer`。在 Vector API 和 Worker 配置 `VRAG_PHOENIX_API_URL`、`VRAG_PHOENIX_EVAL_DATASET_ID` 和 `VRAG_PHOENIX_EVAL_OWNER`。所有者应是已配置模型的测试账号的 Vector 用户 ID。修改后重启 API 和 Worker。
+在评测看板创建数据集，每条样本包含 `input.question` 和 `output.expected_answer`。在 Vector API 和 Worker 配置 `VRAG_PHOENIX_API_URL`、`VRAG_PHOENIX_EVAL_DATASET_ID` 和 `VRAG_PHOENIX_EVAL_OWNER`。所有者应是已配置模型的测试账号的 Vector 用户 ID。修改后重启 API 和 Worker。
 
 以下请求使用测试账号的 Vector Bearer 令牌：
 
 1. 调用 `GET /v1/eval/phoenix/dataset`，复制 `version_id`。
 2. 请求 `POST /v1/eval/runs`，请求体为 `{"engine":"phoenix","dataset_version_id":"<version_id>"}`。
 3. 查询 `GET /v1/eval/runs/<eval_id>` 直到运行结束。
-4. 在 Phoenix 打开对应数据集的实验。按 Vector 返回的 `phoenix.experiment_id` 找到实验，检查任务输出与 `passed` 和 `citation_accuracy` 评分。
+4. 在评测看板打开对应数据集的实验。按 Vector 返回的 `phoenix.experiment_id` 找到实验，检查任务输出与 `passed` 和 `citation_accuracy` 评分。

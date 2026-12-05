@@ -8,7 +8,7 @@
 - 演示配置脚本和 API 测试需要 Python 3.12。
 - 前端源码构建需要 Node.js 24 和 npm。npm 版本以 `frontend/package.json` 为准。
 
-在新克隆的目录中运行[快速演示](../README.zh-CN.md#启动本地演示)。Compose 的 `app` profile 启动网关、MongoDB、Vector API、Worker、PostgreSQL、Qdrant 和 Phoenix。用户网关的回环端口为 3080。Vector API 和 Phoenix 也提供用于本地诊断的回环端口。
+在新克隆的目录中运行[快速演示](../README.md#启动本地演示)。Compose 的 `app` profile 启动网关、MongoDB、Vector API、Worker、PostgreSQL、Qdrant 和评测服务。用户网关的回环端口为 3080。Vector API 和评测服务也提供用于本地诊断的回环端口。
 
 ## 配置独立部署
 
@@ -40,7 +40,7 @@ uv run alembic upgrade head
 
 在两个终端中，从 `backend/` 分别执行 `uv run vector-api` 和 `uv run vector-worker`。两个进程共用同一份环境配置。
 
-在独立 Python 环境安装 `arize-phoenix==23.0.0`。使用该环境从 `backend/` 执行 `python phoenix_bridge.py serve`。本地回环实例设置 `PHOENIX_HOST=127.0.0.1`、`PHOENIX_HOST_ROOT_PATH=/phoenix`、`PHOENIX_PORT=6006` 和 `PHOENIX_ENABLE_AUTH=false`。把 `VECTOR_ASSISTANT_MODEL_URL` 指向 Vector API 的 `/v1/eval/assistant-model`。在 `backend/.env` 中设置 `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` 和 `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`。如果 API 和 Worker 已运行，请重启它们。
+在独立 Python 环境安装[第三方许可说明](third-party.zh-CN.md#评测服务)中列出的评测服务依赖。使用该环境从 `backend/` 执行 `python phoenix_bridge.py serve`。本地回环实例设置 `PHOENIX_HOST=127.0.0.1`、`PHOENIX_HOST_ROOT_PATH=/phoenix`、`PHOENIX_PORT=6006` 和 `PHOENIX_ENABLE_AUTH=false`。把 `VECTOR_ASSISTANT_MODEL_URL` 指向 Vector API 的 `/v1/eval/assistant-model`。在 `backend/.env` 中设置 `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` 和 `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`。如果 API 和 Worker 已运行，请重启它们。
 
 在 `frontend/.env` 中设置 `MONGO_URI`、`VECTOR_API_URL` 和 `PHOENIX_URL`，使用与 Vector API 相同的 `VRAG_JWT_SECRET`，并配置下表中的网页签名与加密密钥。从 `frontend/` 构建并启动网关：
 
@@ -50,13 +50,13 @@ npm run frontend
 npm run backend
 ```
 
-打开网关地址，默认端口为 3080。网关直接提供生产构建资源。使用本地测试账户，通过[浏览器验收](../tests/delivery/README.zh-CN.md#宿主机浏览器验收)检查网关和 Phoenix。
+打开网关地址，默认端口为 3080。网关直接提供生产构建资源。使用本地测试账户，通过[浏览器验收](../tests/delivery/README.zh-CN.md#宿主机浏览器验收)检查网关和评测服务。
 
-## 启用可选的 Langfuse 导出
+## 启用外部指标导出
 
-使用部署级 Langfuse 连接。宿主机部署在 `backend/.env` 中设置 `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces`。Compose 部署在根目录 `.env` 设置 `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces`。演示配置生成器会写入 Compose 地址。
+为部署配置一个外部指标连接。宿主机部署在 `backend/.env` 中设置 `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces`。Compose 部署在根目录 `.env` 设置 `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces`。演示配置生成器会写入 Compose 地址。
 
-修改后重启 API 和 Worker。使用有 Langfuse 配置权限的管理员账户登录，在评测看板启用连接。网关读取已保存的项目密钥，通过 OpenTelemetry 发送耗时、状态和计数。完整轨迹保存在 Phoenix。中继使用共享 Vector 签名密钥，按租户路由的部署会跳过此中继。
+修改后重启 API 和 Worker。使用有外部连接管理权限的管理员账户登录，在评测看板启用连接。网关读取已保存的项目密钥，通过 OpenTelemetry 发送耗时、状态和计数。完整轨迹保存在评测服务。中继使用共享 Vector 签名密钥，按租户路由的部署会跳过此中继。
 
 ## 关键配置
 

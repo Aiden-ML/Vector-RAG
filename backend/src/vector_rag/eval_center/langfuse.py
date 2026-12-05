@@ -1,4 +1,4 @@
-"""Export content-free Vector run spans through the gateway's Langfuse connection."""
+"""通过网关配置的外部连接导出运行指标，不传送会话正文。"""
 
 import logging
 from hmac import digest
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 
 def open_langfuse_provider(settings: Settings) -> TracerProvider | None:
-    """Start an independent, batched exporter when the internal relay is configured."""
+    """配置了内部中继时，启动独立的批量导出器。"""
     endpoint = settings.langfuse_relay_endpoint
     if not settings.telemetry_enabled or not endpoint or not settings.jwt_secret:
         return None
@@ -37,7 +37,7 @@ def open_langfuse_provider(settings: Settings) -> TracerProvider | None:
 
 
 def record_langfuse_span(provider: TracerProvider, trace: VectorTraceSummary) -> None:
-    """Queue only run metrics. Export errors leave the local trace and request intact."""
+    """仅排队导出运行指标。导出失败不影响本地轨迹或当前请求。"""
     try:
         end_time = time_ns()
         span = provider.get_tracer("vector_rag.langfuse").start_span(

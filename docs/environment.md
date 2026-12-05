@@ -8,7 +8,7 @@ English · [简体中文](environment.zh-CN.md)
 - Python 3.12 for the demo configuration script and API tests.
 - Node.js 24 and npm for a source build of the web app. Use the npm version listed in `frontend/package.json`.
 
-Run the [demo quick start](../README.md#run-the-local-demo) on a new checkout. The Compose app profile starts the gateway, MongoDB, Vector API, worker, PostgreSQL, Qdrant, and Phoenix. The user-facing gateway listens on loopback port 3080. The Vector API and Phoenix also publish loopback ports for local inspection.
+Run the [demo quick start](../README.md#english) on a new checkout. The Compose app profile starts the gateway, MongoDB, Vector API, worker, PostgreSQL, Qdrant, and the evaluation service. The user-facing gateway listens on loopback port 3080. The Vector API and the evaluation service also publish loopback ports for local inspection.
 
 ## Configure a standalone installation
 
@@ -45,7 +45,7 @@ uv run alembic upgrade head
 Start `uv run vector-api` and `uv run vector-worker` in separate terminals
 from `backend/`. Use the same environment file for both processes.
 
-Install `arize-phoenix==23.0.0` in a separate Python environment. From
+Install the evaluation service package listed in the [third-party notices](third-party.md#evaluation-service) in a separate Python environment. From
 `backend/`, start `python phoenix_bridge.py serve` with that environment.
 Set `PHOENIX_HOST=127.0.0.1`, `PHOENIX_HOST_ROOT_PATH=/phoenix`,
 `PHOENIX_PORT=6006`, and `PHOENIX_ENABLE_AUTH=false` for this loopback
@@ -69,11 +69,11 @@ npm run backend
 Open the configured gateway port, which defaults to 3080. The gateway serves the production web build. The Vite preview server is not required.
 
 Use the [delivery browser check](../tests/delivery/README.md#browser-check-on-a-host-installation)
-to verify the gateway and Phoenix with a local test account.
+to verify the gateway and the evaluation service with a local test account.
 
-## Enable optional Langfuse export
+## Enable external metrics export
 
-Use a single-deployment Langfuse connection. In a host installation, set
+Configure one external metrics connection per deployment. In a host installation, set
 `VRAG_LANGFUSE_RELAY_ENDPOINT` in `backend/.env` to the gateway's
 `http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` address. With
 Compose, set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT` in the root `.env`
@@ -81,9 +81,9 @@ to `http://web:3080/internal/vector/langfuse/v1/traces`. The demo
 configuration generator sets the Compose address.
 
 Restart the API and worker after changing this setting. Sign in as an administrator
-with Langfuse configuration access and enable the connection in the Evaluation Dashboard. The gateway reads the
+with permission to manage the external connection and enable the connection in the Evaluation Dashboard. The gateway reads the
 stored project keys and sends run timing, status, and counts by
-OpenTelemetry. Phoenix retains the full traces. The relay requires the
+OpenTelemetry. The evaluation service retains the full traces. The relay requires the
 shared Vector signing key and skips tenant-routed deployments.
 
 ## Key settings
