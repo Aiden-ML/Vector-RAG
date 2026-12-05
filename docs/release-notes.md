@@ -3,8 +3,8 @@
 English · [简体中文](release-notes.zh-CN.md)
 
 This build introduces a user-facing Vector RAG workspace with local sign-in,
-two-step account recovery, a shared model list, a data workspace, and a Phoenix
-evaluation dashboard.
+two-step account recovery, a shared model list, a data workspace, and an
+evaluation platform built on Arize Phoenix.
 
 - Follow the [quick start](../README.md#run-the-local-demo) for the packaged demo.
 - Use the [guided scenarios](../examples/README.md) to try the simulated business

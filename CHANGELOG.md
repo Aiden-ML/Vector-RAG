@@ -11,7 +11,7 @@ English · [简体中文](#中文更新记录)
 
 ## 0.1.0-rc.1
 
-- First user-delivery preview with local accounts, shared model configuration, data management, and a Phoenix evaluation workspace.
+- First user-delivery preview with local accounts, shared model configuration, data management, and an evaluation platform built on Arize Phoenix.
 - See the [release notes](https://github.com/Aiden-ML/Vector-RAG/releases/tag/v0.1.0-rc.1).
 
 ## 中文更新记录
@@ -25,5 +25,5 @@ English · [简体中文](#中文更新记录)
 
 ### 0.1.0-rc.1
 
-- 首个面向用户的预发布版，包含本地账户、统一模型配置、数据管理和 Phoenix 评测工作台。
+- 首个面向用户的预发布版，包含本地账户、统一模型配置、数据管理和基于 Arize Phoenix 开发的评测中台。
 - 详见 [GitHub 发布记录](https://github.com/Aiden-ML/Vector-RAG/releases/tag/v0.1.0-rc.1)。

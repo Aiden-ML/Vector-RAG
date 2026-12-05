@@ -2,7 +2,7 @@
 
 [English](third-party.md) · 简体中文
 
-网页应用基于 LibreChat，其[许可证](../frontend/LICENSE)随源码保留。评测工作台集成 Arize Phoenix，其条款见 [Phoenix LICENSE](https://github.com/Arize-ai/phoenix/blob/main/LICENSE)。其余依赖由 Python 和 Node 锁文件记录。
+网页应用基于 LibreChat，其[许可证](../frontend/LICENSE)随源码保留。评测中台基于 Arize Phoenix 开发，Phoenix 的许可条款见 [Phoenix LICENSE](https://github.com/Arize-ai/phoenix/blob/main/LICENSE)。其余依赖由 Python 和 Node 锁文件记录。
 
 ## 随包分发的网页字体
 
