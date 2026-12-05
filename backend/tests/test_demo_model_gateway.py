@@ -62,7 +62,8 @@ def test_order_query_uses_the_fixture_primary_key(gateway):
 @pytest.mark.parametrize(
     ("prompt", "tool_name", "arguments", "label"),
     [
-        ("List Phoenix tools", "list_tools", {}, "Phoenix tool catalog"),
+        ("List evaluation tools", "list_tools", {}, "Evaluation tool catalog"),
+        ("List Phoenix tools", "list_tools", {}, "Evaluation tool catalog"),
         (
             "Read https://www.iana.org/help/example-domains",
             "vector_fetch_webpage",

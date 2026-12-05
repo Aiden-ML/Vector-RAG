@@ -11,10 +11,10 @@ curl --fail http://127.0.0.1:3080/health
 curl --fail http://127.0.0.1:8000/health/ready
 ```
 
-Keep the gateway, Vector API, worker, storage services, and Phoenix running
+Keep the gateway, Vector API, worker, storage services, and the evaluation service running
 with the application. If the API is still starting, check database migration,
 the worker, and Qdrant. If the evaluation workspace is unavailable, check
-Phoenix health and the gateway's `PHOENIX_URL`.
+the evaluation service health and the gateway's `PHOENIX_URL`.
 
 Vector opens connections to external databases for a probe, query, or sync
 and closes them when the operation ends. An Agent turn opens the requested
@@ -23,7 +23,7 @@ control the database and MCP server processes.
 
 ## Protect data
 
-Back up MongoDB, PostgreSQL, Qdrant, original documents, and Phoenix data. Store the signing and encryption keys independently from backups. Restore to an isolated deployment and confirm that a test account can open data and render a trace. Keep Compose volumes when you stop or update the service.
+Back up MongoDB, PostgreSQL, Qdrant, original documents, and the evaluation service data. Store the signing and encryption keys independently from backups. Restore to an isolated deployment and confirm that a test account can open data and render a trace. Keep Compose volumes when you stop or update the service.
 
 ## Release
 

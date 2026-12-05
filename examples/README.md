@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Start the demo with the [root quick start](../README.md#run-the-local-demo). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
+Start the demo with the [root quick start](../README.md#english). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
 
 | Step | Action | Expected result |
 | --- | --- | --- |
@@ -12,9 +12,9 @@ Start the demo with the [root quick start](../README.md#run-the-local-demo). Use
 | 4. Database | Add the PostgreSQL example connection and select `public.orders`. Probe schema, start a sync, and query `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`. | The source exposes one matching order, with status `awaiting_approval` and amount USD 1,200. |
 | 5. Agent and skill | Open the Vector Agent workspace and bind the demo knowledge base and database. Select the built-in `sql-analytics` Skill. Ask “Look up SO-1042 in the database and find the approval policy.” | Inspect the selected assets, tool steps, and citations. Use [order-review](skills/order-review/SKILL.md) as a template for an additional Skill. |
 | 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
-| 7. Phoenix dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
-| 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. For the fixture, ask “List Phoenix tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the Phoenix tool catalog. Native web access requires the selected model transport to provide a web capability. |
-| 9. External connection | Sign in with an account permitted to manage Langfuse configuration. Set the region and project credentials in the evaluation dashboard, save, run the connection test, and start a new chat. | With the [Langfuse relay](../docs/environment.md#enable-optional-langfuse-export) enabled, check the new run's timing and counts in Langfuse. Check its full trace in Phoenix. |
+| 7. Evaluation dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
+| 8. Evaluation assistant | Select the evaluation project and the same model from the shared model picker. For the fixture, ask “List evaluation tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the evaluation service tool catalog. Native web access requires the selected model transport to provide a web capability. |
+| 9. External connection | Sign in with an account permitted to manage the external connection. Set the region and project credentials in the evaluation dashboard, save, run the connection test, and start a new chat. | With the [metrics relay](../docs/environment.md#enable-external-metrics-export) enabled, check the new run's timing and counts in the external monitoring service. Check its full trace in the evaluation service. |
 
 ## Connect the example database
 
@@ -55,9 +55,9 @@ In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/
 
 The [backend demo](../backend/demo/README.en.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, Agent turns, evaluation, and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
 
-## Run a Phoenix regression through Vector
+## Run a regression through Vector
 
-Create a dataset in Phoenix with `input.question` and
+Create a dataset in Evaluation Hub with `input.question` and
 `output.expected_answer` in each example. In the Vector API and worker
 settings, set `VRAG_PHOENIX_API_URL`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and
 `VRAG_PHOENIX_EVAL_OWNER`. Set the owner to the Vector user ID of the test
@@ -70,6 +70,6 @@ for these requests.
 2. Send `POST /v1/eval/runs` with
    `{"engine":"phoenix","dataset_version_id":"<version_id>"}`.
 3. Read `GET /v1/eval/runs/<eval_id>` until the run finishes.
-4. Open the dataset's experiments in Phoenix. Use
+4. Open the dataset's experiments in Evaluation Hub. Use
    `phoenix.experiment_id` from the Vector run to identify the experiment.
    Inspect the task output and its `passed` and `citation_accuracy` scores.
