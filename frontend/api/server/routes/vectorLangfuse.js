@@ -12,7 +12,7 @@ const { getAppConfig } = require('~/server/services/Config');
 const router = express.Router();
 const protobuf = 'application/x-protobuf';
 
-/** Accept only the dedicated credential derived by the Vector telemetry exporter. */
+/** 只接受 Vector 运行指标导出器派生的专用凭据。 */
 function authorizeExporter(req, res, next) {
   const secret = process.env.VRAG_JWT_SECRET;
   const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
@@ -41,8 +41,7 @@ router.post(
       if (Math.random() >= getLangfuseSampleRate()) {
         return res.sendStatus(204);
       }
-      // This relay serves the single deployment connection. Tenant-scoped export
-      // requires tenant identity on Vector telemetry before it can be routed.
+      // 此中继复用同一部署的连接。按租户路由需要指标携带可验证的租户身份。
       const appConfig = await getAppConfig({ failClosed: true });
       const destination = buildLangfuseConfig({ appConfig });
       if (

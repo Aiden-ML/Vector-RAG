@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { fetchServerModels } from './providers';
 
-/** Settings and pickers share the authenticated catalog and its cache. */
+/** 设置页和模型选择器共用同一个已鉴权模型目录及其缓存。 */
 export default function useVectorModels() {
   const { isAuthenticated, user } = useAuthContext();
   const queryClient = useQueryClient();

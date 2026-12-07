@@ -1,4 +1,4 @@
-"""Vector Evaluation Platform (Ragas) & Full-Link Real-Time Observability (OTel + Arize Phoenix)."""
+"""Vector 评测、运行追踪和轨迹导出。"""
 
 from .contracts import (
     VectorEvalCapabilitiesResponse,

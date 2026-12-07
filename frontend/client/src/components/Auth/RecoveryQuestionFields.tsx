@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-// IDs match the server's fixed question catalog. Keep stored IDs stable when editing copy.
+// 题目 ID 来自服务端固定目录，修改文案时保持已有 ID。
 const questions = [
   ['你为一座虚构岛屿起的全名是什么？', 'What full name did you give an imaginary island?'],
   ['你为一本不存在的小说起的书名是什么？', 'What title did you give a book that does not exist?'],
@@ -19,7 +19,7 @@ export type RecoveryAnswer = { questionId: string; answer: string };
 export const emptyRecoveryAnswers = (count: number): RecoveryAnswer[] =>
   Array.from({ length: count }, () => ({ questionId: '', answer: '' }));
 
-/** Renders distinct preset questions and masks their answers as recovery secrets. */
+/** 展示互不重复的预设题目，并遮挡答案输入。 */
 export default function RecoveryQuestionFields({
   answers,
   onChange,

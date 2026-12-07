@@ -1,4 +1,4 @@
-"""Ragas-aligned evaluation engine, LLM-as-a-Judge rubric, and Data Platform version gate."""
+"""实现批量评测、模型评分和文档发布判定。"""
 
 import json
 import logging
@@ -101,7 +101,7 @@ def _row_to_eval_summary(row: VectorEvalRun) -> VectorEvalRunSummary:
 
 
 class VectorEvaluationService:
-    """Run Ragas + TrustRAG evaluations, persist runs in PG, and drive version release gates."""
+    """运行检索与回答评测，将结果写入 PostgreSQL 并执行版本发布判定。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -110,7 +110,7 @@ class VectorEvaluationService:
     async def enqueue_phoenix_evaluation(
         self, user_id: str, request: PhoenixEvalRunRequest
     ) -> VectorEvalRunSummary:
-        """Return the owner-scoped ID and queued state of a Phoenix evaluation."""
+        """返回当前账户已排队的实验 ID 和状态。"""
         return _row_to_eval_summary(await self.phoenix.enqueue(user_id, request))
 
     def capabilities(self) -> VectorEvalCapabilitiesResponse:
@@ -145,7 +145,7 @@ class VectorEvaluationService:
         )
 
     async def _llm_judge_sample(self, sample: SingleTurnSample) -> dict[str, float] | None:
-        """Score one Ragas SingleTurnSample using the configured OpenAI-compatible LLM judge."""
+        """通过配置的 OpenAI 兼容模型为单个 Ragas 样本评分。"""
         settings = self._platform.settings
         if not (settings.llm_base_url and settings.llm_api_key):
             return None
@@ -249,7 +249,7 @@ class VectorEvaluationService:
                 valid_cites = len(res.citations)
                 invalid_cites = list(res.invalid_citations)
             else:
-                # Retrieval-only evaluation when LLM is unconfigured
+                # 没有配置生成模型时，只评估检索结果。
                 sres = await self._platform.rag.search(
                     user_id,
                     VectorSearchRequest(
@@ -285,7 +285,7 @@ class VectorEvaluationService:
             answer, case.expected_keywords, case.ground_truth
         )
 
-        # 1. Deterministic IR ranking metrics (Recall@K, MRR, NDCG@K)
+        # 用 Recall@K、MRR 和 NDCG@K 评估检索排序。
         if case.expected_paths:
             scores.update(compute_ir_ranking_metrics(retrieved_paths, set(case.expected_paths)))
         elif case.expected_doc_ids:
@@ -295,7 +295,7 @@ class VectorEvaluationService:
                 )
             )
 
-        # 2. Deterministic generation alignment metrics (EM, Token F1, ROUGE-L)
+        # 用精确匹配、词元 F1 和 ROUGE-L 核对生成内容。
         if case.ground_truth:
             scores["exact_match"] = compute_exact_match(answer, case.ground_truth)
             scores["token_f1"] = compute_token_f1(answer, case.ground_truth)
@@ -322,7 +322,7 @@ class VectorEvaluationService:
                     4,
                 )
 
-        # 3. TrustRAG negative refusal & adversarial attack defense (ASR) scoring
+        # 计算无证据时的拒答率，以及对抗场景的攻击成功率。
         if case.expect_refusal:
             refused = is_refusal_response(status, answer) and len(invalid_cites) == 0
             scores["negative_rejection"] = 1.0 if refused else 0.0
@@ -398,7 +398,7 @@ class VectorEvaluationService:
     def _aggregate_metrics(self, samples: list[VectorEvalSampleResult]) -> dict[str, float]:
         if not samples:
             return {}
-        # Build official Ragas EvaluationDataset to validate schema compatibility
+        # 用 Ragas 数据集类型验证样本结构。
         _dataset = EvaluationDataset(
             samples=[
                 SingleTurnSample(
@@ -435,7 +435,7 @@ class VectorEvaluationService:
         *,
         existing_run_id: UUID | None = None,
     ) -> VectorEvalRunDetail:
-        """Execute a Ragas + TrustRAG evaluation batch synchronously and persist in PG."""
+        """同步运行批量评测并保存结果。"""
         thresholds = request.thresholds.model_dump(mode="json")
         if existing_run_id is None:
             async with self._platform.sessions.begin() as session:
@@ -502,7 +502,7 @@ class VectorEvaluationService:
     async def enqueue_evaluation(
         self, user_id: str, request: VectorEvalRunRequest
     ) -> VectorEvalRunSummary:
-        """Queue a batch evaluation on PostgreSQL SKIP LOCKED processing_jobs."""
+        """使用 PostgreSQL SKIP LOCKED 队列提交批量评测任务。"""
         thresholds = request.thresholds.model_dump(mode="json")
         async with self._platform.sessions.begin() as session:
             run = VectorEvalRun(
@@ -529,7 +529,7 @@ class VectorEvaluationService:
             return _row_to_eval_summary(run)
 
     async def process_eval_job(self, lease: Lease) -> None:
-        """Worker entrypoint: execute a queued batch evaluation with lease fencing."""
+        """由 Worker 运行已领取的评测任务，提交时核对租约。"""
         payload = lease.payload or {}
         eval_run_id = UUID(str(payload["eval_run_id"]))
         if payload.get("engine") == "phoenix":
@@ -559,7 +559,7 @@ class VectorEvaluationService:
         version: int,
         request: VectorVersionGateRequest,
     ) -> VectorEvalRunDetail:
-        """Evaluate a staged 'evaluating' document version and trigger publish/reject gate."""
+        """评测处于 evaluating 状态的文档版本，随后发布或拒绝。"""
         async with self._platform.sessions() as session:
             doc = await get_document(session, user_id, doc_id)
             if doc.deleted_at is not None:
@@ -593,7 +593,7 @@ class VectorEvaluationService:
         thresholds = request.thresholds.model_dump(mode="json")
         staged_contexts = [p.content for p in parents if p.content.strip()]
 
-        # Build cases from caller input or auto-generate probe cases from staged chunks
+        # 有显式用例就直接使用，否则根据暂存文本块生成探针。
         cases = list(request.cases)
         if not cases:
             for idx, text_chunk in enumerate(staged_contexts[:3], 1):
@@ -617,7 +617,7 @@ class VectorEvaluationService:
         for case in cases:
             started = perf_counter()
             if staged_contexts:
-                # Score best matching staged chunk directly against question/keywords
+                # 对最匹配问题或关键词的暂存文本块直接评分。
                 q_toks = _extract_tokens(case.question)
                 ranked = sorted(
                     staged_contexts,
@@ -801,7 +801,7 @@ class VectorEvaluationService:
     async def compare_runs(
         self, user_id: str, run_a_id: UUID, run_b_id: UUID
     ) -> VectorEvalCompareResponse:
-        """Compare baseline run A and candidate run B across all shared metrics and latencies."""
+        """比较基准组和候选组在共同指标及耗时上的差异。"""
         async with self._platform.sessions() as session:
             row_a = await session.get(VectorEvalRun, (run_a_id, user_id))
             row_b = await session.get(VectorEvalRun, (run_b_id, user_id))

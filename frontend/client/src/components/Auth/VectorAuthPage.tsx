@@ -1,4 +1,4 @@
-/** Vector sign-in, registration, and account recovery layout. */
+/** Vector 登录、注册和账户恢复布局。 */
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useRecoilState } from 'recoil';
@@ -19,7 +19,7 @@ interface VectorAuthPageProps {
   children?: React.ReactNode;
 }
 
-/** Renders the Vector sign-in shell with either its default form or an account recovery screen. */
+/** 显示 Vector 认证页面，内容为默认表单或账户恢复界面。 */
 export default function VectorAuthPage({ initialMode, children }: VectorAuthPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -38,33 +38,33 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
   const [isRegister, setIsRegister] = useState<boolean>(routeIsRegister);
   const [currentTextIndex, setCurrentTextIndex] = useState<number>(0);
 
-  // Login form state
+  // 登录表单状态
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
 
-  // Register form state
+  // 注册表单状态
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
 
-  // Status & errors
+  // 提交状态和错误
   const [loading, setLoading] = useState(false);
   const [localError, setLocalError] = useState('');
   const [hasError, setHasError] = useState(false);
   const [hasRegError, setHasRegError] = useState(false);
   const [regSuccess, setRegSuccess] = useState('');
 
-  // Cursor canvas & dot refs
+  // 指针动画画布与粒子位置
   const cursorDotRef = useRef<HTMLDivElement>(null);
   const cursorCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Sync mode if URL route changes
+  // 路由变化时切换登录或注册模式。
   useEffect(() => {
     setIsRegister(routeIsRegister);
   }, [routeIsRegister]);
 
-  // Preserve redirect_to across failed login attempts (AUTH-07)
+  // 登录失败后保留跳转地址。
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const redirectTo = params.get('redirect_to');
@@ -78,7 +78,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
     }
   }, [location.search, location.state]);
 
-  // Clear error when switching login/register
+  // 切换登录和注册时清除旧表单错误。
   useEffect(() => {
     setLocalError('');
     setHasError(false);
@@ -87,7 +87,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
     setAuthError?.(undefined);
   }, [isRegister, setAuthError]);
 
-  // Morphing 4-phrase headline interval (exact 3000ms cadence from login.html)
+  // 每 3 秒切换一条标题。
   const morphTexts = isZh
     ? [
         '企业级 Agentic RAG 引擎',
@@ -109,7 +109,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
     return () => window.clearInterval(timer);
   }, []);
 
-  // Draw the animated pointer trail on the auth canvas.
+  // 在画布上绘制指针轨迹。
   useEffect(() => {
     const dot = cursorDotRef.current;
     const canvas = cursorCanvasRef.current;
@@ -309,7 +309,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
         setVectorJwtToken(reg.access_token, rememberToken);
         setVectorUserId(reg.user.user_id);
       } catch {
-        // Non-fatal if Vector backend is offline in dev mode
+        // 开发环境中 Vector 后端不可用时继续保留当前网页会话。
       }
     }
   };
@@ -394,7 +394,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
     try {
       localStorage.setItem('lang', JSON.stringify(next));
     } catch {
-      // ignore
+      // 浏览器无法保存偏好时，仍切换本页语言。
     }
   };
 
@@ -424,7 +424,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
       data-testid="vector-auth-page"
       className="vector-auth-layout flex h-screen w-full flex-col overflow-hidden bg-[#0a0a0a] text-white"
     >
-      {/* Exact Sleek Line Cursor */}
+      {/* 指针轨迹 */}
       <div
         ref={cursorDotRef}
         className="cursor-dot"
@@ -438,7 +438,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
       />
 
       <div className="flex h-full w-full flex-col">
-        {/* Global Top Header (Exact h-20 bg-[#0a0a0a] px-6 from login.html) */}
+        {/* 认证页面顶栏 */}
         <header className="flex h-20 flex-shrink-0 items-center justify-between bg-[#0a0a0a] px-7">
           <div className="flex items-center gap-2.5 select-none">
             <VectorOrbIcon className="h-9 w-9 shrink-0" />
@@ -492,7 +492,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
           </div>
         </header>
 
-        {/* Main Split Content: 70% brand panel and 30% form panel */}
+        {/* 品牌区和认证表单 */}
         <div className="flex flex-1 overflow-hidden">
           <div className="relative hidden w-[70%] items-center justify-center overflow-hidden bg-[#0a0a0a] lg:flex">
             <div className="pointer-events-none absolute right-8 bottom-9 left-8 z-10">
@@ -513,12 +513,12 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
             </div>
           </div>
 
-          {/* Right Column: Auth Form (30%) */}
+          {/* 右侧认证表单 */}
           <div className="flex w-full flex-col bg-[#0a0a0a]/80 backdrop-blur-md lg:w-[30%]">
             <div className="flex flex-1 justify-center overflow-y-auto p-8">
               <div className="my-auto w-full max-w-sm space-y-6">
                 {children ?? (!isRegister ? (
-                  /* Login Form */
+                  /* 登录表单 */
                   <div>
                     <div className="mb-6 text-left">
                       <h2 className="text-2xl font-bold tracking-tight text-white">
@@ -650,7 +650,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
                       )
                     )}
 
-                    {/* Passkey & OAuth Social Logins (AUTH-03, AUTH-04) */}
+                    {/* 通行密钥和第三方登录 */}
                     <div className="mt-4">
                       <SocialLoginRender startupConfig={startupConfig} showPasskey={true} />
                     </div>
@@ -670,7 +670,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
                     )}
                   </div>
                 ) : (
-                  /* Register Form */
+                  /* 注册表单 */
                   <div>
                     <div className="mb-6 text-left">
                       <h2 className="text-2xl font-bold tracking-tight text-white">

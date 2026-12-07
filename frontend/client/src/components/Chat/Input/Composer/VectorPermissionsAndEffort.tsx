@@ -67,16 +67,11 @@ function BrainModelIcon({ className, style }: { className?: string; style?: Reac
       className={className}
       style={style}
     >
-      {/* Left hemisphere */}
       <path d="M12 18.5a2.8 2.8 0 0 1-5.1 1.1A3.1 3.1 0 0 1 4.2 15a3.3 3.3 0 0 1-.4-6.1A3.2 3.2 0 0 1 7.2 4.3a2.9 2.9 0 0 1 4.8 1.4" />
-      {/* Right hemisphere */}
       <path d="M12 18.5a2.8 2.8 0 0 0 5.1 1.1A3.1 3.1 0 0 0 19.8 15a3.3 3.3 0 0 0 .4-6.1A3.2 3.2 0 0 0 16.8 4.3a2.9 2.9 0 0 0-4.8 1.4" />
-      {/* Central vertical trunk */}
       <path d="M12 5.7V18.5" />
-      {/* Upper Y-branch curves */}
       <path d="M9.3 10.2c1.6 0 2.7-1.1 2.7-2.6" />
       <path d="M14.7 10.2c-1.6 0-2.7-1.1-2.7-2.6" />
-      {/* Lower inward curls */}
       <path d="M5.4 14.3a2.2 2.2 0 0 1 2.4-.7" />
       <path d="M18.6 14.3a2.2 2.2 0 0 0-2.4-.7" />
     </svg>
@@ -88,7 +83,7 @@ export function readStoredPermission(): LocalPermissionMode {
     const raw = localStorage.getItem(PERMISSION_STORAGE_KEY) as LocalPermissionMode | null;
     if (raw && PERMISSION_OPTIONS.some((o) => o.id === raw)) return raw;
   } catch {
-    // ignore storage errors
+    // 读取偏好失败时，使用默认权限。
   }
   return 'auto';
 }
@@ -124,7 +119,7 @@ function useFloatingMenuPosition(
     const rectLeft = frameRect ? frameRect.left + raw.left : raw.left;
     const rectRight = frameRect ? frameRect.left + raw.right : raw.right;
 
-    // Open downwards if the trigger sits near the top of the viewport (e.g. Settings modal), else upwards
+    // 触发器靠近视口顶部时向下展开，否则向上展开。
     const vertical =
       rectTop < 220
         ? { top: Math.max(8, rectBottom + 8) }
@@ -201,7 +196,7 @@ export function LocalPermissionsPicker({ disabled = false }: { disabled?: boolea
     try {
       localStorage.setItem(PERMISSION_STORAGE_KEY, next);
     } catch {
-      // ignore
+      // 偏好无法持久化时，当前页面仍使用新权限。
     }
     setOpen(false);
   };
@@ -415,7 +410,7 @@ export function ComposerModelPicker({
       localStorage.setItem(storageKey, id);
       window.dispatchEvent(new CustomEvent('vector-active-model-updated'));
     } catch {
-      // ignore
+      // 偏好无法持久化时，当前页面仍使用新模型。
     }
     setOpen(false);
   };

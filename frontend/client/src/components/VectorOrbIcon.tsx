@@ -21,10 +21,8 @@ interface OrbTrackSpec {
 }
 
 /**
- * 5 fixed parallel diagonal tracks (-16.9 deg) forming the Vector orb silhouette.
- * At rest, the 5 solid bars match RAG-logo-dark.svg / RAG-logo-light.svg.
- * On hover, staggered capsules (solid + broken dashed segments, with cross-track
- * cyan/blue highlights) flow continuously along each track from bottom-left -> top-right.
+ * 五条平行斜线组成 Vector 图标，静止时与深浅主题图标的轮廓一致。
+ * 指针悬停时，短线段沿各轨道从左下向右上循环。
  */
 const ORB_TRACKS: OrbTrackSpec[] = [
   {
@@ -100,7 +98,7 @@ const ORB_TRACKS: OrbTrackSpec[] = [
   },
 ];
 
-/** Renders the Vector mark and plays its orbital flow on pointer hover. */
+/** 绘制 Vector 图标，并在悬停时播放线条动画。 */
 export default function VectorOrbIcon({ className }: { className?: string }) {
   const restLayerRef = useRef<SVGGElement>(null);
   const flowLayerRef = useRef<SVGGElement>(null);
@@ -141,9 +139,9 @@ export default function VectorOrbIcon({ className }: { className?: string }) {
         const rect = trackRects[sIdx];
         if (!rect) continue;
 
-        // Wrap strictly left -> right inside the rotated frame (= bottom-left -> top-right)
+        // 旋转前的线段从左向右循环，旋转后对应左下到右上。
         const rel = (((seg.start + trackOffset) % track.period) + track.period) % track.period;
-        // Map periodic space so segments enter smoothly from minX - seg.length and exit past maxX
+        // 将循环区间延伸到轨道边缘之外，避免线段进出时跳动。
         const segStart = track.minX - seg.length + rel;
         const segEnd = segStart + seg.length;
 
@@ -244,7 +242,7 @@ export default function VectorOrbIcon({ className }: { className?: string }) {
         className="relative h-full w-full overflow-visible"
       >
         <g transform={`rotate(${ORB_BASE_TILT_DEG} 50 50)`}>
-          {/* Fixed iconic resting logo */}
+          {/* 静止状态的图标 */}
           <g ref={restLayerRef} data-layer="rest" opacity="1">
             {ORB_TRACKS.map((track, idx) => (
               <rect
@@ -263,7 +261,7 @@ export default function VectorOrbIcon({ className }: { className?: string }) {
               />
             ))}
           </g>
-          {/* Hover-activated staggered diagonal flow along the 5 fixed tracks (bottom-left -> top-right) */}
+          {/* 沿五条固定轨道移动的线段 */}
           <g ref={flowLayerRef} data-layer="flow" opacity="0">
             {ORB_TRACKS.map((track, tIdx) =>
               track.segments.map((seg, sIdx) => (

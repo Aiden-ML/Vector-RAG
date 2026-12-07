@@ -78,9 +78,9 @@ function delegateAssistantActor(req) {
 }
 
 /**
- * Streaming HTTP/SSE reverse proxy forwarding /v1/* requests to the Vector-RAG FastAPI backend.
- * Mounted before body parsers and compression so multipart uploads and SSE streams flow unbuffered.
- * Handles both upstream mid-stream disconnects and downstream client aborts immediately.
+ * 将 /v1/* 的 HTTP 与 SSE 请求转发至 Vector FastAPI。
+ * 在请求体解析和压缩中间件之前挂载，避免缓冲上传和 SSE 数据。
+ * 任一端断开连接时立即结束对应请求。
  */
 function createVectorApiProxy(targetBaseUrl, options = {}) {
   const resolved = (targetBaseUrl || process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(
@@ -99,7 +99,7 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
     const headers = { ...req.headers, host: target.host };
     delete headers['accept-encoding'];
     if (serviceName === 'phoenix') {
-      // The embedded service authenticates with its own cookies.
+      // 嵌入的评测服务使用它自己的会话 Cookie。
       const phoenixCookies = (headers.cookie || '')
         .split(';')
         .map((part) => part.trim())
@@ -111,8 +111,7 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
         delete headers.cookie;
       }
       delete headers.authorization;
-      // Never accept a delegated identity sent by the browser. Only signed-in
-      // Vector turns enter the internal model-routing mount on Phoenix.
+      // 忽略浏览器送来的委托身份。只有已登录的 Vector 回合可以访问内部模型路由。
       delete headers['x-vector-assistant-token'];
       delete headers['x-vector-assistant-model'];
       if (req.method === 'POST' && phoenixAssistantTurn.test(upstreamPath.split('?')[0])) {
@@ -127,8 +126,7 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
         upstreamPath = `/vector-assistant${upstreamPath}`;
       }
     }
-    // Automatically bridge authenticated LibreChat session cookies to a valid Vector JWT
-    // when the browser has not yet acquired a dedicated Vector token (e.g. cold wake / OAuth).
+    // 浏览器还没有 Vector JWT 时，使用已经验证的网页会话签发令牌。
     if (
       serviceName !== 'phoenix' &&
       !headers['authorization'] &&

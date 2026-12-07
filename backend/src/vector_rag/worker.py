@@ -1,4 +1,4 @@
-"""Run PostgreSQL-backed document and ingestion jobs in a separate process."""
+"""在独立进程执行 PostgreSQL 队列中的文档处理任务。"""
 
 import asyncio
 import logging
@@ -66,7 +66,7 @@ async def _dispatch(platform: Platform, lease: Lease) -> None:
 
 
 async def run_once(platform: Platform) -> bool:
-    """Process one job. Return false if no lease was available."""
+    """执行一次任务。没有可用租约时返回 False。"""
     async with platform.sessions.begin() as session:
         lease = await claim(
             session, platform.settings.lease_seconds, platform.settings.max_attempts
@@ -99,7 +99,7 @@ async def run_once(platform: Platform) -> bool:
 
 
 async def run() -> None:
-    """Process the queue until interrupted, recovering across transient service errors."""
+    """持续处理队列，临时服务故障后可恢复，直到进程收到中断。"""
     platform = Platform(get_settings(), worker=True)
     try:
         await platform.ensure_vectors()
@@ -115,7 +115,7 @@ async def run() -> None:
 
 
 def main() -> None:
-    """Run the console worker with sanitized operational logs."""
+    """启动命令行 Worker，运行日志避免暴露敏感信息。"""
     logging.basicConfig(level=logging.INFO)
     with suppress(KeyboardInterrupt):
         loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None

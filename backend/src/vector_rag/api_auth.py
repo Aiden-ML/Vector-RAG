@@ -1,4 +1,4 @@
-"""Lightweight register/login endpoints issuing standard Vector HS256 JWTs."""
+"""提供注册和登录接口，签发 Vector 的 HS256 令牌。"""
 
 import base64
 import hashlib

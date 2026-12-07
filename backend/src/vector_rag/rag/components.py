@@ -1,4 +1,4 @@
-"""Haystack 2.x async components for the Vector RAG retrieval pipeline."""
+"""Vector 检索流水线的 Haystack 异步组件。"""
 
 from time import perf_counter
 from typing import Any
@@ -21,7 +21,7 @@ from .contracts import VectorRetrievalMode, VectorSearchFilters
 
 @component
 class VectorQueryRewriter:
-    """Optionally optimize user queries via VectorLLMClient before retrieval."""
+    """检索前可用模型改写用户查询。"""
 
     def __init__(self, llm: VectorLLMClient):
         self._llm = llm
@@ -33,7 +33,7 @@ class VectorQueryRewriter:
     )
     def run(
         self, query: str, rewrite_query: bool = False
-    ) -> dict[str, Any]:  # pragma: no cover - async pipeline uses run_async
+    ) -> dict[str, Any]:  # pragma: no cover - 异步流水线使用 run_async。
         raise NotImplementedError("Run VectorQueryRewriter inside Haystack AsyncPipeline")
 
     @component.output_types(
@@ -60,7 +60,7 @@ class VectorQueryRewriter:
 
 @component
 class VectorQdrantHybridRetriever:
-    """Retrieve owner-scoped published chunks from Qdrant using Vector's shared encoders."""
+    """使用共享编码器从 Qdrant 检索当前账户已发布的文本块。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -78,7 +78,7 @@ class VectorQdrantHybridRetriever:
         mode: VectorRetrievalMode = "hybrid",
         candidate_k: int = 20,
         filters: VectorSearchFilters | None = None,
-    ) -> dict[str, Any]:  # pragma: no cover - async pipeline uses run_async
+    ) -> dict[str, Any]:  # pragma: no cover - 异步流水线使用 run_async。
         raise NotImplementedError("Run VectorQdrantHybridRetriever inside Haystack AsyncPipeline")
 
     @staticmethod
@@ -239,7 +239,7 @@ class VectorQdrantHybridRetriever:
 
 @component
 class VectorVisibilityHydrator:
-    """Double-check PostgreSQL visibility (active published version) and hydrate ParentChunks."""
+    """在 PostgreSQL 再次核验活动版本，并填充可见文本块的父块内容。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -255,7 +255,7 @@ class VectorVisibilityHydrator:
         documents: list[HaystackDocument],
         user_id: str,
         include_parent: bool = True,
-    ) -> dict[str, Any]:  # pragma: no cover - async pipeline uses run_async
+    ) -> dict[str, Any]:  # pragma: no cover - 异步流水线使用 run_async。
         raise NotImplementedError("Run VectorVisibilityHydrator inside Haystack AsyncPipeline")
 
     @component.output_types(
@@ -346,7 +346,7 @@ class VectorVisibilityHydrator:
 
 @component
 class VectorReranker:
-    """Optionally rerank visible Haystack Documents and enforce top_k / min_score cutoffs."""
+    """对可见结果做可选的重排，再按数量与最低分数截取。"""
 
     def __init__(self, reranker: VectorRerankClient):
         self._reranker = reranker
@@ -364,7 +364,7 @@ class VectorReranker:
         top_k: int = 5,
         use_rerank: bool = False,
         min_score: float | None = None,
-    ) -> dict[str, Any]:  # pragma: no cover - async pipeline uses run_async
+    ) -> dict[str, Any]:  # pragma: no cover - 异步流水线使用 run_async。
         raise NotImplementedError("Run VectorReranker inside Haystack AsyncPipeline")
 
     @component.output_types(

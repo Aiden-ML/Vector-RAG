@@ -1,8 +1,8 @@
-"""Stable business errors for HTTP responses and worker state."""
+"""定义 HTTP 响应和后台任务状态使用的稳定业务错误。"""
 
 
 class VectorError(Exception):
-    """Carry a public error code and a safe message."""
+    """保存公开错误码和可以直接返回的错误说明。"""
 
     def __init__(self, code: str, message: str, status: int = 400):
         super().__init__(message)
@@ -11,5 +11,5 @@ class VectorError(Exception):
 
 
 def not_found() -> VectorError:
-    """Return the same error for missing assets and assets owned by another user."""
+    """对不存在或属于其他账户的资源返回同一种错误。"""
     return VectorError("not_found", "Asset not found", 404)

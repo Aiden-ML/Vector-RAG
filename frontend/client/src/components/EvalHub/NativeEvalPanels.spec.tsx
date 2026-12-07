@@ -141,7 +141,7 @@ describe('NativeEvalPanels', () => {
         <NativeVersionGatePanel />
       </>,
     );
-    expect(await screen.findByText('新建 Ragas + TrustRAG 评测')).toBeInTheDocument();
+    expect(await screen.findByText('新建批量评测')).toBeInTheDocument();
     expect(await screen.findByText('运行版本发布门禁')).toBeInTheDocument();
   });
 });

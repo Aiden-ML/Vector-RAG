@@ -1,4 +1,4 @@
-"""Quarantine old versions indexed before PEM private-key redaction."""
+"""隔离启用 PEM 私钥脱敏之前写入索引的历史版本。"""
 
 import argparse
 import asyncio
@@ -18,10 +18,9 @@ REDACTED_PARENT = "[Content quarantined. Rebuild this version from the original.
 
 
 async def quarantine_private_keys(platform: Platform, *, apply: bool = False) -> int:
-    """Count affected versions or quarantine them and enqueue version-scoped erasure.
+    """统计受影响版本，或隔离并安排按版本清除索引。
 
-    Original files remain intact. This operation can make an active version unavailable
-    until an owner rebuilds it through the current parser.
+    原件保留，受影响的活动版本需由所有者重新构建后才能恢复检索。
     """
     has_key = func.upper(ParentChunk.content).op("~")(BEGIN_PRIVATE_KEY)
     async with platform.sessions() as session:
@@ -76,7 +75,7 @@ async def _run(apply: bool) -> None:
 
 
 def main() -> None:
-    """Report affected versions by default. Apply only when explicitly requested."""
+    """默认仅报告受影响版本，明确指定执行时才写入变更。"""
     parser = argparse.ArgumentParser(description="Audit and quarantine historical PEM key exposure")
     parser.add_argument("--apply", action="store_true", help="Quarantine and queue index erasure")
     args = parser.parse_args()

@@ -12,7 +12,7 @@ type PendingApproval = {
   tools: AgentPendingApproval[];
 };
 
-/** Adapts a Vector Agent turn to the native chat message tree and approval controls. */
+/** 将 Agent 回合写入对话消息树，并接入工具审批。 */
 export default function useVectorChat(model: string | undefined) {
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<TMessage[]>([]);
@@ -91,7 +91,7 @@ export default function useVectorChat(model: string | undefined) {
 
   const applyResult = (result: AgentChatResponse) => {
     session.current = result.session_id;
-    // Vector owns this session. Keep its ID in the existing chat URL for reload and direct links.
+    // 会话由 Vector 管理。将 ID 放在对话 URL 中，刷新或直接访问时可恢复。
     const url = new URL(window.location.href);
     if (url.searchParams.get('vectorSession') !== result.session_id) {
       url.searchParams.set('vectorSession', result.session_id);

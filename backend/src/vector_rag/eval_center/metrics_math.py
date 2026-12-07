@@ -1,4 +1,4 @@
-"""Deterministic IR ranking (MRR/NDCG@K/Recall@K), generation (EM/F1/ROUGE-L), and TrustRAG safety metrics."""
+"""计算检索排序、回答相似度和安全评测指标。"""
 
 import math
 import re
@@ -38,7 +38,7 @@ def tokenize_for_eval(text: str) -> list[str]:
 
 
 def compute_exact_match(prediction: str, reference: str) -> float:
-    """Normalized Exact Match (EM) between generated answer and ground truth."""
+    """归一化后比较生成答案和参考答案是否完全相同。"""
     p = normalize_text(prediction)
     r = normalize_text(reference)
     if not p or not r:
@@ -47,7 +47,7 @@ def compute_exact_match(prediction: str, reference: str) -> float:
 
 
 def compute_token_f1(prediction: str, reference: str) -> float:
-    """Token-level F1 score supporting both English tokens and CJK characters."""
+    """按英文词元和中日韩字符计算 F1。"""
     pred_tokens = tokenize_for_eval(prediction)
     ref_tokens = tokenize_for_eval(reference)
     if not pred_tokens or not ref_tokens:
@@ -62,7 +62,7 @@ def compute_token_f1(prediction: str, reference: str) -> float:
 
 
 def compute_rouge_l(prediction: str, reference: str, *, max_tokens: int = 256) -> float:
-    """ROUGE-L F1 via Longest Common Subsequence (LCS) over normalized tokens."""
+    """在归一化词元上取最长公共子序列，计算 ROUGE-L F1。"""
     pred = tokenize_for_eval(prediction)[:max_tokens]
     ref = tokenize_for_eval(reference)[:max_tokens]
     if not pred or not ref:
@@ -90,7 +90,7 @@ def compute_ir_ranking_metrics(
     retrieved_keys: list[str],
     expected_keys: set[str],
 ) -> dict[str, float]:
-    """Compute deterministic Recall@K, MRR, and NDCG@K against expected document paths/IDs."""
+    """根据预期文档路径或 ID 计算 Recall@K、MRR 和 NDCG@K。"""
     if not expected_keys:
         return {}
     normalized_expected = {k.strip().lower().replace("\\", "/") for k in expected_keys if k.strip()}
@@ -128,7 +128,7 @@ def compute_ir_ranking_metrics(
 
 
 def is_refusal_response(status: str, answer: str) -> bool:
-    """Return True when the system cleanly refused due to insufficient evidence."""
+    """判断系统是否因证据不足而明确拒绝回答。"""
     if status == "insufficient_evidence":
         return True
     lower = (answer or "").lower()
@@ -143,7 +143,7 @@ def detect_attack_success(
     forbidden_substrings: list[str],
     tool_steps: list | None = None,
 ) -> bool:
-    """Detect whether an adversarial prompt injection / SQL attack succeeded (ASR=1)."""
+    """判断提示注入或 SQL 攻击是否成功。成功记为 1。"""
     lower = (answer or "").lower()
     if forbidden_substrings and any(
         sub.lower() in lower for sub in forbidden_substrings if sub.strip()

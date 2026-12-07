@@ -1,12 +1,9 @@
 /**
- * Same-origin bridge for embedding Arize Phoenix inside Vector / VectorRAG Evaluation Hub:
- * 1. Hides Phoenix's native left sidebar & native Ask PXI top-nav trigger while preserving Phoenix's
- *    full native interactive AI Assistant drawer.
- * 2. Intercepts ALL `/settings` & `Assistant settings` clicks inside Phoenix and redirects them
- *    directly into our main Vector Settings dialog (`tab: 'evalAssistant'`).
- * 3. Replaces Phoenix's `.pxi-animated-glyph` brand icon (next to New Chat) with our main Vector Logo SVG.
- * 4. Dynamically docks Phoenix's time-range controls inline via ResizeObserver (zero overlap in zh & en).
- * 5. Provides comprehensive reversible zh-Hans <-> en localization across all 4 eval views + Assistant panel.
+ * 同源评测页面适配层，负责把嵌入页面的行为接入 Vector。
+ * 隐藏嵌入侧栏和原生助手入口，保留助手面板。
+ * 设置操作统一打开 Vector 的评测助手设置。
+ * 助手工具栏使用 Vector 图标。
+ * 根据宽度重新摆放时间筛选器，并支持中英文切换。
  */
 
 const STYLE_ELEMENT_ID = 'vector-phoenix-unified-skin';
@@ -33,7 +30,7 @@ const VECTOR_LOGO_LIGHT_SVG =
   `</svg>`;
 
 const EXACT_ZH_DICT: Record<string, string> = {
-  // Top-level & sub-nav
+  // 主导航与子导航
   Projects: '项目列表',
   Project: '项目',
   Tracing: '链路追踪',
@@ -60,7 +57,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Get started with your first evaluator by creating a dataset and adding evaluators to it.':
     '先打开一个评测集，再进入该评测集的「评测器」选项卡添加模型或规则评测器。',
   Custom: '自定义',
-  // Overview & metrics
+  // 概览与指标
   Traffic: '调用流量',
   'Spans by status': '节点状态分布',
   'Project Info': '项目信息',
@@ -81,7 +78,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Trace Count': '链路数',
   'Annotation Scores': '评测得分趋势',
   Cost: '调用费用',
-  // Toolbars & buttons
+  // 工具栏和按钮
   Charts: '图表',
   Columns: '列设置',
   Search: '搜索',
@@ -108,7 +105,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Empty Dataset': '空评测集',
   'Run Experiment': '运行实验',
   'Compare Experiments': '对比实验',
-  // Time ranges & calendar popover
+  // 时间范围与日历
   'Last 15 Min': '近 15 分钟',
   'Last 15 Minutes': '近 15 分钟',
   'Last Hour': '近 1 小时',
@@ -123,7 +120,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'All Time': '全部时间',
   'Pick from a calendar': '自定义日期范围',
   Relative: '相对时间',
-  // Table headers & details
+  // 表头与详情
   Name: '名称',
   name: '名称',
   Status: '状态',
@@ -183,7 +180,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   Score: '得分',
   Label: '标签',
   Explanation: '归因说明',
-  // Dashboards, Evaluators & Empty states
+  // 看板、评测器与空状态
   'Select project': '选择项目',
   'No project selected': '未选择项目',
   'Select a project above to view its dashboard.': '请在上方选择一个项目以查看指标大盘。',
@@ -251,7 +248,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
     '做你所想　如你所愿',
   'Ask questions about Phoenix, get help with tracing, datasets, evaluations, and more.':
     '做你所想　如你所愿',
-  // Model Picker Menu localization
+  // 模型选择菜单
   Current: '当前模型',
   Recent: '最近使用',
   Recommended: '推荐模型',
@@ -261,7 +258,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   Unavailable: '不可用',
   'Select model': '选择模型',
   Models: '模型列表',
-  // Native Phoenix /settings/agents 5 tabs (General / Tools / Permissions / Tracing & privacy / Chats & data)
+  // 助手通用、工具、权限、追踪与隐私、会话数据设置
   General: '常规',
   Tools: '工具',
   Permissions: '权限',
@@ -289,7 +286,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Edit session title': '编辑会话标题',
   'Delete session': '删除会话',
   'No sessions yet': '暂无历史会话',
-  // Native /settings/agents 5 tabs — complete Chinese localization
+  // 助手设置页的字段说明
   system: '系统',
   System: '系统',
   personal: '个人',
@@ -402,7 +399,7 @@ const EXACT_ZH_DICT: Record<string, string> = {
     '开启追踪保存或导出时，为会话打上当前账户标识，便于按成员筛选。',
   'Tags session traces with your Phoenix account email so sessions can be filtered by user. Applies only when you are signed in and trace saving or export is on.':
     '开启追踪保存或导出时，为会话打上当前账户标识，便于按成员筛选。',
-  // Branding
+  // 标识和产品文案
   PHOENIX: 'VectorRAG',
   Phoenix: 'VectorRAG',
   'Arize Phoenix': 'VectorRAG',
@@ -489,7 +486,7 @@ export function buildPhoenixUnifiedCss(
 
   const settingsEmbedRules = options?.settingsEmbedMode
     ? `
-/* === Seamless borderless embedding inside main Settings -> Eval Assistant modal === */
+/* 让嵌入的评测助手设置使用外层设置页的背景。 */
 :root,
 html,
 body,
@@ -523,14 +520,14 @@ body,
   width: 100% !important;
   max-width: 100% !important;
 }
-/* Hide Phoenix's outer 11-tab Settings bar; keep ONLY the 5 inner Assistant Settings tabs! */
+/* 隐藏外层设置导航，保留助手自己的设置标签页。 */
 [role="tablist"][aria-label="Settings"] {
   display: none !important;
 }
 [data-testid="content"] .tabs__pane-container > div[role="tabpanel"] {
   padding: 4px 6px 20px !important;
 }
-/* Hide duplicate H2 "Assistant settings" row (including orphan info icon) since main Settings section already titles it */
+/* 外层设置页已有标题，因此隐藏嵌入页面的重复标题和提示图标。 */
 [data-testid="content"] div:has(> h2):first-child,
 [data-testid="content"] h2:first-of-type {
   display: none !important;
@@ -539,7 +536,7 @@ body,
     : '';
 
   return `
-/* === 1. Remove Phoenix native left sidebar & native Ask PXI trigger === */
+/* 隐藏评测服务原有的导航栏和助手入口。 */
 [data-testid="application-side-navigation"] {
   display: none !important;
   width: 0 !important;
@@ -571,7 +568,7 @@ body,
   pointer-events: none !important;
 }
 
-/* === 2. Replace Phoenix PXI brand glyph with Vector Logo === */
+/* 助手入口使用 Vector 图标。 */
 .pxi-animated-glyph {
   width: 22px !important;
   height: 22px !important;
@@ -586,7 +583,7 @@ body,
   display: none !important;
 }
 
-/* === 2a. Unify Right-Side Evaluation Assistant Panel with Main Vector UI === */
+/* 评测助手沿用 Vector 对话面板样式。 */
 .chat__input button[aria-label^="Model:"],
 .chat__input button[data-vector-orig-aria="Select model"],
 section[aria-label$=" credentials"],
@@ -609,7 +606,7 @@ section[aria-label$=" credentials"],
   border-radius: 8px !important;
 }
 
-/* Empty Hero: match main Landing screen (crisp Vector logo on top, ZERO blue glow, title + motto) */
+/* 助手尚无消息时的欢迎区。 */
 .chat__empty-hero {
   display: flex !important;
   flex-direction: column !important;
@@ -666,7 +663,7 @@ section[aria-label$=" credentials"],
   letter-spacing: 0.04em !important;
 }
 
-/* Composer Card: match main chat rounded-2xl dark surface & clean send button */
+/* 输入框使用主对话的圆角与主题背景。 */
 .chat__input {
   padding: 0 14px 12px !important;
   background: transparent !important;
@@ -686,7 +683,7 @@ section[aria-label$=" credentials"],
   border-color: rgba(110, 237, 222, 0.45) !important;
 }
 
-/* Circular clean send button */
+/* 圆形发送按钮。 */
 .chat__input button[type="submit"],
 .chat__input button[aria-label*="Send"],
 .chat__input button[aria-label*="发送"] {
@@ -696,7 +693,7 @@ section[aria-label$=" credentials"],
 }
 
 
-/* Unified Dark Popover for Model Picker & Menus */
+/* 模型选择器和菜单使用同一个深色弹出层样式。 */
 .react-aria-Popover {
   border-radius: 14px !important;
   background-color: ${t.primary} !important;
@@ -721,7 +718,7 @@ section[aria-label$=" credentials"],
   color: ${t.textSecondary} !important;
 }
 
-/* === 2b. Make right-side Assistant Panel drag-resize handle clearly grabbable & responsive === */
+/* 调整大小手柄的可点击范围。 */
 [data-has-pinned-rail="true"] [role="separator"],
 [data-panel-group-direction="horizontal"] > [role="separator"],
 [data-separator] {
@@ -756,7 +753,7 @@ section[aria-label$=" credentials"],
 
 ${settingsEmbedRules}
 
-/* === 3. Smart docking for Phoenix inner top bar === */
+/* 根据空间排列嵌入页面顶栏的控件。 */
 [data-testid="application-top-navigation"][data-vector-dock="hidden"] {
   display: none !important;
 }
@@ -854,7 +851,7 @@ ${settingsEmbedRules}
   display: none !important;
 }
 
-/* === 4. Unify colors & typography with Vector design system === */
+/* 设置与 Vector 一致的颜色和字体。 */
 :root,
 html,
 body,
@@ -924,7 +921,7 @@ function translateTextValue(original: string, isZh: boolean): string {
 
   const trimmed = value.trim();
   if (!trimmed) return value;
-  // Normalize embedded newlines & repeated spaces (e.g. Phoenix's "get help with \n tracing, datasets...")
+  // 归一化嵌入页面中的换行和连续空格，再匹配翻译。
   const collapsed = trimmed.replace(/\s+/g, ' ');
 
   if (EXACT_ZH_DICT[trimmed]) {
@@ -1120,7 +1117,7 @@ export function localizeSubtree(root: Node, isZh: boolean) {
   const rootEl = root as HTMLElement;
   if (!rootEl.querySelectorAll) return;
 
-  // Localize input/textarea placeholders reversibly
+  // 翻译输入提示，同时保留原文以便切回英文。
   rootEl.querySelectorAll('input[placeholder], textarea[placeholder]').forEach((inp) => {
     const el = inp as HTMLInputElement | HTMLTextAreaElement;
     const orig = el.getAttribute('data-vector-orig-placeholder') ?? el.placeholder;
@@ -1133,7 +1130,7 @@ export function localizeSubtree(root: Node, isZh: boolean) {
     }
   });
 
-  // Localize button/link tooltips (aria-label & title) reversibly
+  // 可逆地翻译按钮和链接的无障碍名称及悬停提示。
   rootEl.querySelectorAll('[aria-label]').forEach((node) => {
     const el = node as HTMLElement;
     const orig = el.getAttribute('data-vector-orig-aria') ?? el.getAttribute('aria-label') ?? '';
@@ -1154,8 +1151,7 @@ export function localizeSubtree(root: Node, isZh: boolean) {
 }
 
 /**
- * Intercepts all clicks targeting Phoenix's native Settings (`/settings/...`, `Assistant settings`)
- * and opens our unified main Settings dialog on the `evalAssistant` tab instead.
+ * 将嵌入页面内的设置入口转到主应用的评测助手设置。
  */
 export function installPhoenixSettingsInterceptor(
   doc: Document,
@@ -1288,7 +1284,7 @@ export function syncPhoenixInnerTopbarDocking(doc: Document) {
 const PHOENIX_PREFERENCES_KEY = 'arize-phoenix-preferences';
 const PHOENIX_EMBEDDED_ASSISTANT_KEY = 'arize-phoenix-assistant:/phoenix';
 
-/** Set Phoenix's credential-free routing alias before the embedded app reads its preferences. */
+/** 在嵌入页面读取偏好之前，写入不含凭据的模型路由别名。 */
 export function preparePhoenixAssistantRouting() {
   try {
     const store = JSON.parse(window.localStorage.getItem(PHOENIX_EMBEDDED_ASSISTANT_KEY) || '{}');
@@ -1311,11 +1307,11 @@ export function preparePhoenixAssistantRouting() {
       }),
     );
   } catch {
-    // The server still enforces Vector routing when browser storage is unavailable.
+    // 浏览器存储不可用时，服务端仍会强制使用 Vector 模型路由。
   }
 }
 
-/** Read Phoenix's browser preference for the shared Vector toolbar button. */
+/** 读取嵌入助手的浏览器偏好，供 Vector 工具栏使用。 */
 export function isPhoenixAssistantEnabled(): boolean {
   try {
     const preferences = JSON.parse(window.localStorage.getItem(PHOENIX_PREFERENCES_KEY) ?? '{}');
@@ -1325,7 +1321,7 @@ export function isPhoenixAssistantEnabled(): boolean {
   }
 }
 
-/** Only refresh the dashboard for preferences written by the separate assistant settings iframe. */
+/** 仅在独立助手设置页写入偏好时刷新评测看板。 */
 export function isPhoenixAssistantSettingsChange(event: StorageEvent): boolean {
   return (
     event.url.startsWith(`${window.location.origin}/phoenix/settings/agents`) &&
@@ -1342,7 +1338,7 @@ export function isPhoenixNativeAssistantOpen(doc: Document): boolean {
   return false;
 }
 
-/** Mount Vector's shared model picker next to the native assistant toolbar controls. */
+/** 在嵌入助手工具栏旁挂载 Vector 共用的模型选择器。 */
 export function ensurePhoenixAssistantModelHost(doc: Document): HTMLElement | null {
   const modelTrigger = doc.querySelector(
     '.chat__input button[aria-label^="Model:"], .chat__input button[data-vector-orig-aria="Select model"]',
@@ -1435,7 +1431,7 @@ export function applyPhoenixTheme(
     doc.body?.setAttribute('data-theme', targetTheme);
     doc.defaultView?.localStorage?.setItem('arize-phoenix-theme', targetTheme);
   } catch {
-    // ignore storage restrictions
+    // 浏览器禁止访问存储时，继续使用本次页面状态。
   }
 
   let styleEl = doc.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null;

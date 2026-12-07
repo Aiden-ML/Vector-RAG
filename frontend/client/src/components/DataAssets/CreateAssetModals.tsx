@@ -27,9 +27,7 @@ import { vectorApi, type TableAccessSpec } from '~/services/vectorApi';
 import { DarkCheckbox, DarkSelect } from './Controls';
 import { cn } from '~/utils';
 
-// ============================================================================
-// 1. FOOLPROOF CREATE KNOWLEDGE BASE MODAL (HYBRID CHUNKING + COMPOSABLE PARSING)
-// ============================================================================
+// 创建知识库并配置切分与解析。
 const SYSTEM_DEFAULT_EMBEDDING = {
   model: 'bge-m3-dense-sparse',
   dim: 1024,
@@ -79,13 +77,13 @@ export const CreateKbModal = memo(function CreateKbModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
-  // Customizable business domain
+  // 自定义业务领域
   const [domainOptions, setDomainOptions] = useState<string[]>(DEFAULT_DOMAIN_PRESETS);
   const [domain, setDomain] = useState('核心研发');
   const [addingDomain, setAddingDomain] = useState(false);
   const [customDomainInput, setCustomDomainInput] = useState('');
 
-  // Hybrid composable chunking strategies with per-strategy boundaries
+  // 按不同策略配置切分边界。
   const [useStructure, setUseStructure] = useState(true);
   const [minMergeTokens, setMinMergeTokens] = useState(120);
 
@@ -96,13 +94,13 @@ export const CreateKbModal = memo(function CreateKbModal({
   const [chunkSize, setChunkSize] = useState(512);
   const [chunkOverlap, setChunkOverlap] = useState(64);
 
-  // Composable document parsing enhancements
+  // 可组合的解析设置
   const [enableOcr, setEnableOcr] = useState(true);
   const [tableToMarkdown, setTableToMarkdown] = useState(true);
   const [preserveCodeBlocks, setPreserveCodeBlocks] = useState(true);
   const [stripHeadersFooters, setStripHeadersFooters] = useState(true);
 
-  // Advanced settings
+  // 高级设置
   const [retrieval, setRetrieval] = useState<RetrievalMode>('hybrid_rerank');
   const [projects, setProjects] = useState<string[]>([AVAILABLE_PROJECTS[0]]);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -276,7 +274,6 @@ export const CreateKbModal = memo(function CreateKbModal({
         aria-label="新建知识库"
         className="border-border-light bg-[rgb(var(--surface-popover))] relative z-10 flex max-h-[88vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border shadow-2xl"
       >
-        {/* Header */}
         <div className="border-border-light flex shrink-0 items-center justify-between border-b px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#6EEDDE]/12 text-[#6EEDDE]">
@@ -294,9 +291,8 @@ export const CreateKbModal = memo(function CreateKbModal({
           </button>
         </div>
 
-        {/* Guided Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-          {/* Step 1: Name & Customizable Business Domain */}
+          {/* 设置名称和业务领域 */}
           <div className="space-y-2.5">
             <div className="text-text-primary font-medium">1. 基本信息</div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -394,7 +390,7 @@ export const CreateKbModal = memo(function CreateKbModal({
             </div>
           </div>
 
-          {/* Step 2: Hybrid Composable Chunking Strategies with Boundaries */}
+          {/* 配置文档切分策略及边界 */}
           <div className="border-border-light/60 space-y-2.5 border-t pt-4">
             <div className="flex items-center justify-between">
               <span className="text-text-primary font-medium">2. 混合切分策略与边界（可组合启用）</span>
@@ -404,7 +400,7 @@ export const CreateKbModal = memo(function CreateKbModal({
             </div>
 
             <div className="border-border-light/70 bg-surface-primary/30 divide-border-light/50 divide-y rounded-xl border">
-              {/* Strategy A: Structure / Heading + Paragraph */}
+              {/* 按标题和段落切分 */}
               <div
                 data-testid="kb-strategy-structure"
                 className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
@@ -438,7 +434,7 @@ export const CreateKbModal = memo(function CreateKbModal({
                 </div>
               </div>
 
-              {/* Strategy B: Semantic Similarity */}
+              {/* 按语义相似度切分 */}
               <div
                 data-testid="kb-strategy-semantic"
                 className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
@@ -472,7 +468,7 @@ export const CreateKbModal = memo(function CreateKbModal({
                 </div>
               </div>
 
-              {/* Strategy C: Sliding Window Guard */}
+              {/* 用滑动窗口限制文本块大小 */}
               <div
                 data-testid="kb-strategy-window"
                 className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
@@ -524,7 +520,7 @@ export const CreateKbModal = memo(function CreateKbModal({
             </div>
           </div>
 
-          {/* Step 3: Composable Document Parsing Enhancements */}
+          {/* 配置文档解析选项 */}
           <div className="border-border-light/60 space-y-2 border-t pt-4">
             <div className="flex items-center justify-between">
               <span className="text-text-primary font-medium">3. 文档解析增强（可多选）</span>
@@ -570,7 +566,7 @@ export const CreateKbModal = memo(function CreateKbModal({
             </div>
           </div>
 
-          {/* Collapsible Advanced Section */}
+          {/* 可折叠的高级设置 */}
           <div className="border-border-light/60 border-t pt-3">
             <button
               type="button"
@@ -632,7 +628,6 @@ export const CreateKbModal = memo(function CreateKbModal({
           </div>
         </div>
 
-        {/* Footer */}
         <div className="border-border-light flex shrink-0 items-center justify-between gap-3 border-t px-5 py-3.5">
           <span
             data-testid="create-kb-footer-summary"
@@ -666,9 +661,7 @@ export const CreateKbModal = memo(function CreateKbModal({
 
 CreateKbModal.displayName = 'CreateKbModal';
 
-// ============================================================================
-// 2. FOOLPROOF CONNECT DATABASE SOURCE MODAL (REAL BACKEND HANDSHAKE + URI)
-// ============================================================================
+// 创建数据库连接，支持表单字段和连接地址。
 export interface CreateDbPayload {
   name: string;
   engine: DbEngine;
@@ -1003,7 +996,6 @@ export const CreateDbModal = memo(function CreateDbModal({
         aria-label="接入数据源"
         className="border-border-light bg-[rgb(var(--surface-popover))] relative z-10 flex max-h-[88vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border shadow-2xl"
       >
-        {/* Header */}
         <div className="border-border-light flex shrink-0 items-center justify-between border-b px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#60A5FA]/15 text-[#60A5FA]">
@@ -1021,9 +1013,8 @@ export const CreateDbModal = memo(function CreateDbModal({
           </button>
         </div>
 
-        {/* Guided Form Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 text-xs">
-          {/* Step 1: Visual Engine Selector Cards */}
+          {/* 选择数据库类型 */}
           <div>
             <label className="text-text-primary mb-2 block font-medium">1. 选择数据源类型</label>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1065,7 +1056,7 @@ export const CreateDbModal = memo(function CreateDbModal({
             </div>
           </div>
 
-          {/* Step 2: Structured Connection Form or URI Paste */}
+          {/* 输入连接字段，或粘贴完整连接地址。 */}
           <div className="border-border-light/60 space-y-3 border-t pt-4">
             <div className="flex items-center justify-between gap-2">
               <label className="text-text-primary font-medium">2. 填写连接信息</label>
@@ -1291,7 +1282,7 @@ export const CreateDbModal = memo(function CreateDbModal({
               </>
             )}
 
-            {/* Real Backend Connection Test Feedback */}
+            {/* 显示后端连接测试结果。 */}
             {testResult && (
               <div
                 data-testid="create-db-test-result"
@@ -1313,7 +1304,6 @@ export const CreateDbModal = memo(function CreateDbModal({
           </div>
         </div>
 
-        {/* Footer */}
         <div className="border-border-light flex shrink-0 items-center justify-between gap-3 border-t px-5 py-3.5">
           <button
             type="button"

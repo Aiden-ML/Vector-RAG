@@ -58,9 +58,9 @@ export function ModelModal({
   const [apiKey, setApiKey] = useState(editingModel?.apiKey ?? '');
   const [showApiKey, setShowApiKey] = useState(false);
 
-  // Single model name (edit mode or manual entry in add mode)
+  // 编辑或手动添加时使用单个模型名。
   const [manualModelName, setManualModelName] = useState(editingModel?.modelName ?? '');
-  // Multi-select models (add mode)
+  // 批量添加时可选择多个已探测的模型。
   const [selectedModels, setSelectedModels] = useState<string[]>(
     editingModel ? [editingModel.modelName] : [],
   );
@@ -140,7 +140,7 @@ export function ModelModal({
     return set;
   }, [existingModels, providerId, editingModel?.id]);
 
-  // Only real probed models (plus user-added/selected models), never fake hardcoded presets
+  // 合并服务端探测结果和用户手动添加或选中的模型。
   const candidateModels = useMemo(() => {
     const unique = Array.from(new Set([...selectedModels, ...probedModels]));
     const q = modelSearch.trim().toLowerCase();
@@ -185,7 +185,7 @@ export function ModelModal({
     }
   };
 
-  // Built-in provider auto-probe once user inputs a plausible API key (debounced) or switches to Ollama
+  // 输入格式有效的密钥或切到 Ollama 后，延迟执行连接探测。
   useEffect(() => {
     if (!open || !providerId || isCustom) return;
     const provider = getProviderById(providerId);
@@ -294,7 +294,6 @@ export function ModelModal({
         showCloseButton={false}
         className="bg-surface-dialog border-border-light flex max-h-[88vh] min-h-[34rem] w-[92vw] max-w-[42rem] flex-col gap-0 overflow-visible rounded-2xl border p-0 shadow-2xl"
       >
-        {/* Header */}
         <div className="flex items-center justify-between px-7 pt-6 pb-4">
           <h3 className="text-text-primary text-lg font-semibold">
             {isEditing ? '编辑模型' : '添加模型'}
@@ -309,14 +308,13 @@ export function ModelModal({
           </button>
         </div>
 
-        {/* Body */}
         <div
           className={cn(
             'flex flex-1 flex-col gap-5 px-7 py-2',
             providerMenuOpen ? 'overflow-visible' : 'overflow-y-auto',
           )}
         >
-          {/* Provider Selector */}
+          {/* 服务商选择 */}
           <div className="flex flex-col gap-2" ref={dropdownRef}>
             <div className="flex items-center justify-between gap-2">
               <label className="text-text-secondary text-sm font-medium">模型厂商</label>
@@ -427,7 +425,7 @@ export function ModelModal({
             </div>
           </div>
 
-          {/* Base URL: ONLY shown for Custom provider */}
+          {/* 仅自定义服务商需要填写服务地址。 */}
           {isCustom && (
             <div className="flex flex-col gap-2">
               <label className="text-text-secondary text-sm font-medium">接口地址</label>
@@ -442,7 +440,7 @@ export function ModelModal({
             </div>
           )}
 
-          {/* API Key + Test & Probe */}
+          {/* 凭据和连接测试 */}
           <div className="flex flex-col gap-2">
             <label className="text-text-secondary text-sm font-medium">
               API Key
@@ -505,7 +503,7 @@ export function ModelModal({
             )}
           </div>
 
-          {/* Model Name + Multi-Select Picker */}
+          {/* 手动填写或从可用模型中选择。 */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <label className="text-text-secondary text-sm font-medium">模型名称</label>
@@ -516,7 +514,7 @@ export function ModelModal({
               )}
             </div>
 
-            {/* Custom provider or editing mode or no provider yet: show text input */}
+            {/* 自定义服务、编辑已有模型或未选服务商时显示输入框。 */}
             {(isCustom || isEditing || !providerId) && (
               <div className="flex items-center gap-2">
                 <input
@@ -547,7 +545,7 @@ export function ModelModal({
               </div>
             )}
 
-            {/* Multi-select / Probed Model List */}
+            {/* 探测到的模型列表，支持多选。 */}
             {providerId && candidateModels.length > 0 ? (
               <div
                 data-testid="model-list-box"
@@ -632,7 +630,7 @@ export function ModelModal({
             )}
           </div>
 
-          {/* Advanced Configuration: ONLY for Custom provider (matching WorkBuddy) */}
+          {/* 自定义服务商的高级配置 */}
           {isCustom && (
             <div data-testid="model-advanced-config" className="flex flex-col gap-3 pt-1">
               <div className="text-text-secondary text-sm font-medium">高级配置</div>
@@ -727,7 +725,6 @@ export function ModelModal({
           )}
         </div>
 
-        {/* Footer */}
         <div className="border-border-light flex items-center justify-end gap-3 border-t px-7 py-4">
           <button
             type="button"

@@ -1,4 +1,4 @@
-"""Manage encrypted data connections, schema discovery, table sync and SQL audits."""
+"""管理加密数据库连接、表结构探查、增量同步和 SQL 审计。"""
 
 import asyncio
 from time import perf_counter
@@ -141,7 +141,7 @@ def _probe_preview_sync(settings, dsn: SecretStr, tables: list[TableAccess]) -> 
         with engine.connect() as connection, connection.begin():
             connection.execute(text("SELECT 1"))
             if dialect == "postgres":
-                # PostgreSQL exposes catalog entries even when the connected role cannot read them.
+                # PostgreSQL 的系统目录可能列出当前角色无权读取的表。
                 statement = text("""
                     SELECT schema.nspname AS schema_name, relation.relname AS table_name
                     FROM pg_catalog.pg_class AS relation
@@ -447,7 +447,7 @@ async def query(conn_id: UUID, body: SQLRequest, user: User, runtime: Runtime):
             )
 
     async with runtime.sessions.begin() as session:
-        # Revalidate the revision before releasing rows fetched with the old allowlist.
+        # 返回按旧白名单查到的行之前，再核验连接配置版本。
         try:
             item = await owned_connection(session, user, conn_id, share=True)
             if item.revision != snapshot.revision:
@@ -469,7 +469,7 @@ async def query(conn_id: UUID, body: SQLRequest, user: User, runtime: Runtime):
                 row_count=row_count,
             )
         )
-    # The evaluation and asset dashboards share telemetry. SQL text and results stay out of it.
+    # 评测与资产看板共用运行指标。SQL 文本和查询结果不进入指标。
     await runtime.telemetry.record_trace(
         user_id=user,
         kind="sql_query",

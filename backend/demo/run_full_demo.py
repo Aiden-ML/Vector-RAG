@@ -1,20 +1,20 @@
-"""Vector Full-Stack Backend Live Demo Runner (Real PG16 + Qdrant + vector-api + vector-worker).
+"""使用独立进程运行 Vector 后端演示，验证 PostgreSQL 和 Qdrant 上的主链路。
 
-Runs an end-to-end production-grade walkthrough across all 4 Vector pillars:
-1. Data Platform (files, Tree-sitter AST code, secret redaction, quality gate, dedup, versioning,
-   external PG database probe, incremental watermark sync, deletion reconciliation, SQLGlot read-only gateway)
-2. Vector RAG (Hybrid/Dense/Sparse search, parent hydration, query rewrite, rerank, strict citations, SSE)
-3. Vector Agent Pro (5 modes: auto/rag_first/sql_first/plan/goal, RAG+SQL tool loop, subagent delegation,
-   workspace tree & sandbox read/write, persistent sessions, async PG memory queue, background task queue, SSE)
-4. Evaluation Center & Real-Time Telemetry (live SSE telemetry stream, span waterfall, OTLP/Phoenix export,
-   Ragas + LLM-as-a-Judge, IR MRR/NDCG@K/Recall@K, EM/F1/ROUGE-L, TrustRAG refusal & ASR, A/B compare)
-5. Production HS256 JWT Security & Multi-User Isolation
+演示覆盖以下功能：
+1. 数据中台：文档与源码切分、脱敏、去重、版本管理、外部库同步和只读 SQL。
 
-Usage:
-    # Run complete automated verification walkthrough (spawns real gateway, API, and worker):
+2. RAG：混合、稠密和稀疏检索、父块填充、改写、重排、引用核验和流式响应。
+3. Agent：执行模式、工具和子智能体、工作区、会话、长期记忆和后台任务。
+
+4. 评测及追踪：实时 SSE、OTLP 导出、检索与生成指标、模型评分和 A/B 对照。
+
+5. 账户认证和跨账户隔离。
+
+用法：
+    # 启动模型网关、API 和 Worker，运行自动检查。
     uv run python demo/run_full_demo.py
 
-    # Pre-seed enterprise data & keep vector-api (http://127.0.0.1:8000/docs) + worker alive for interactive use:
+    # 装载样例，并保持 API 和 Worker 运行，便于交互调试。
     uv run python demo/run_full_demo.py --serve
 """
 
@@ -215,7 +215,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # ── 1. Data Platform (数据中台) ──────────────────────────────────────
+        # 数据中台
         t0 = time.perf_counter()
         s_file = (
             await api.post(
@@ -240,7 +240,7 @@ async def _run_walkthrough(
         ).json()
         record("Data", "Create file / code / database sources", "3 sources created", t0)
 
-        # 1a. Upload Markdown v1 + Exact Dedup + v2 Upgrade + Rebuild
+        # 上传初版和更新版，再验证去重和重建。
         t0 = time.perf_counter()
         spec_v1 = (SAMPLE_DIR / "vector_architecture_spec.md").read_bytes()
         up1 = (
@@ -254,7 +254,7 @@ async def _run_walkthrough(
         v1_info = await _wait_doc_published(api, alice_headers, up1["doc_id"], 1)
         assert v1_info["status"] == "published", v1_info
 
-        # Exact SHA-256 deduplication returns version 1 without re-indexing
+        # 内容哈希完全相同时复用第一个版本和索引。
         up_dup = (
             await api.post(
                 f"/v1/data/sources/{s_file['id']}/documents",
@@ -265,7 +265,7 @@ async def _run_walkthrough(
         ).json()
         assert up_dup["version"] == 1 and up_dup["doc_id"] == up1["doc_id"]
 
-        # Upload v2 update -> automatic active version flip
+        # 上传第二版后，等待后台切换活动版本。
         spec_v2 = (SAMPLE_DIR / "v2_architecture_update.md").read_bytes()
         up2 = (
             await api.post(
@@ -279,7 +279,7 @@ async def _run_walkthrough(
         v2_info = await _wait_doc_published(api, alice_headers, up1["doc_id"], 2)
         assert v2_info["status"] == "published", v2_info
 
-        # Rebuild creates v3 from stored immutable original with incremental embedding reuse
+        # 重建时从原件创建第三版，并检查向量复用。
         reb = (
             await api.post(f"/v1/data/documents/{up1['doc_id']}/rebuild", headers=alice_headers)
         ).json()
@@ -293,7 +293,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 1b. Upload Python source code (Tree-sitter AST symbol chunking)
+        # 上传 Python 源码，核对语法树切分后的符号。
         t0 = time.perf_counter()
         py_bytes = (SAMPLE_DIR / "billing_engine.py").read_bytes()
         up_py = (
@@ -331,7 +331,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 1c. Secret redaction (PEM private key scrubbed before embedding/Qdrant) + Quality rejection
+        # 确认脱敏发生在调用嵌入服务和写向量之前。
         t0 = time.perf_counter()
         sec_bytes = (SAMPLE_DIR / "security_incident_policy.md").read_bytes()
         up_sec = (
@@ -355,7 +355,7 @@ async def _run_walkthrough(
             gw_stats = (await gw_client.get(f"{gateway_url}/__demo/stats")).json()
         assert gw_stats["redaction_leak_detected"] is False, "PEM private key leaked to embeddings!"
 
-        # Quality gate rejection on empty / noise document
+        # 确认空文档和噪声文档不能发布。
         up_noise = (
             await api.post(
                 f"/v1/data/sources/{s_file['id']}/documents",
@@ -382,7 +382,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 1d. External PostgreSQL DB connection, schema probe, incremental sync, deletion reconcile, SQLGlot gateway
+        # 验证外部只读 PostgreSQL 的探查、同步与查询。
         t0 = time.perf_counter()
         conn_resp = await api.post(
             "/v1/data/db-connections",
@@ -417,7 +417,7 @@ async def _run_walkthrough(
         j1 = await _wait_job(api, alice_headers, sync1["job_id"])
         assert j1["status"] == "succeeded", j1
 
-        # Mutate external table (update row 1, delete row 3, insert row 4) & reconcile deletions
+        # 更新、删除并新增行，检查同步后删除对账的结果。
         _mutate_external_pg_table(pg_dsn, table_name)
         sync2 = (
             await api.post(
@@ -434,7 +434,7 @@ async def _run_walkthrough(
         j2 = await _wait_job(api, alice_headers, sync2["job_id"])
         assert j2["status"] == "succeeded", j2
 
-        # SQLGlot safe SELECT vs unsafe DROP / unwhitelisted table rejection
+        # 只允许访问授权表的 SELECT。
         safe_sql = await api.post(
             f"/v1/data/db-connections/{conn_id}/query",
             headers=alice_headers,
@@ -473,7 +473,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 1e. Soft delete & Data Dashboard Overview
+        # 软删除文档后，核对数据看板统计。
         t0 = time.perf_counter()
         up_tmp = (
             await api.post(
@@ -506,7 +506,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # ── 2. Vector RAG (混合检索与严格引用问答) ───────────────────────────
+        # 检索和引用问答
         t0 = time.perf_counter()
         rag_caps = (await api.get("/v1/rag/capabilities", headers=alice_headers)).json()
         assert rag_caps["llm_enabled"] is True and rag_caps["rerank_enabled"] is True
@@ -525,7 +525,7 @@ async def _run_walkthrough(
             assert sr.status_code == 200, sr.text
             assert len(sr.json()["evidences"]) >= 1
 
-        # Verify soft-deleted document NEVER leaks into search
+        # 确认软删除的文档已从检索结果消失。
         deleted_check = (
             await api.post(
                 "/v1/rag/search",
@@ -535,7 +535,7 @@ async def _run_walkthrough(
         ).json()
         assert deleted_check["evidences"] == []
 
-        # Grounded QA with query rewrite + rerank + strict citation verification
+        # 验证改写、重排和引用核验贯穿问答。
         ans = (
             await api.post(
                 "/v1/rag/answer",
@@ -554,7 +554,7 @@ async def _run_walkthrough(
             and not ans["invalid_citations"]
         )
 
-        # Insufficient evidence fail-closed refusal
+        # 没有可见证据时，系统应拒绝生成回答。
         refuse = (
             await api.post(
                 "/v1/rag/answer",
@@ -564,7 +564,7 @@ async def _run_walkthrough(
         ).json()
         assert refuse["status"] == "insufficient_evidence"
 
-        # RAG SSE streaming
+        # 检查 RAG 的 SSE 事件。
         rag_sse_events: list[str] = []
         async with api.stream(
             "POST",
@@ -584,7 +584,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # ── 3. Vector Agent Pro (Agno 全能力验证) ───────────────────────────
+        # Agent 模式、工具和工作区
         t0 = time.perf_counter()
         agent_caps = (await api.get("/v1/agent/capabilities", headers=alice_headers)).json()
         skills = (await api.get("/v1/agent/skills", headers=alice_headers)).json()
@@ -596,7 +596,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 3a. Auto mode combining RAG + SQL tools in one turn + Session persistence + Async PG Memory queue
+        # 一轮同时访问知识库与业务库，随后检查会话与异步记忆。
         t0 = time.perf_counter()
         chat_combo = (
             await api.post(
@@ -614,13 +614,13 @@ async def _run_walkthrough(
         assert len(chat_combo["citations"]) >= 1 and len(chat_combo["sql_citations"]) >= 1
         session_id = chat_combo["session_id"]
 
-        # Verify session persisted in PG vector_agent schema
+        # 核对会话在 PostgreSQL 的 vector_agent schema 中已保存。
         sess_detail = (
             await api.get(f"/v1/agent/sessions/{session_id}", headers=alice_headers)
         ).json()
         assert sess_detail["session_id"] == session_id
 
-        # Wait briefly for PG SKIP LOCKED async memory_extract job processed by vector-worker!
+        # 等待 Worker 处理记忆提炼任务。
         mem_deadline = time.monotonic() + 20.0
         mems: list[dict[str, Any]] = []
         while time.monotonic() < mem_deadline:
@@ -638,7 +638,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 3b. rag_first, sql_first, fabricated citation guard
+        # 验证优先检索、优先查库和虚假引用的处理。
         t0 = time.perf_counter()
         c_rag = (
             await api.post(
@@ -685,7 +685,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 3c. PLAN mode (writes plan artifact), GOAL mode ([GOAL_COMPLETE]), Subagent delegation
+        # 检查计划产物、目标完成状态和子智能体委派。
         t0 = time.perf_counter()
         c_plan = (
             await api.post(
@@ -736,7 +736,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 3d. Workspace tree preview, artifact read/write, path traversal guard, Agent SSE stream, Background task queue
+        # 检查工作区、流式响应及后台任务。
         t0 = time.perf_counter()
         w_put = await api.put(
             "/v1/agent/workspace/file",
@@ -758,7 +758,7 @@ async def _run_walkthrough(
             )
         ).json()
         assert "Vector Demo Report" in w_read["content"]
-        # Path traversal attack must be rejected!
+        # 确认目录边界以外的写入被拒绝。
         w_escape = await api.put(
             "/v1/agent/workspace/file",
             headers=alice_headers,
@@ -766,7 +766,7 @@ async def _run_walkthrough(
         )
         assert w_escape.status_code == 422 and w_escape.json().get("code") == "invalid_path"
 
-        # Agent SSE stream
+        # 检查 Agent 流式事件。
         agent_sse_events: list[str] = []
         async with api.stream(
             "POST",
@@ -784,7 +784,7 @@ async def _run_walkthrough(
                     agent_sse_events.append(line.removeprefix("event: ").strip())
         assert "final" in agent_sse_events
 
-        # Background PG SKIP LOCKED Agent task queue
+        # 使用 PostgreSQL 队列提交并检查 Agent 后台任务。
         task_sub = (
             await api.post(
                 "/v1/agent/tasks",
@@ -812,9 +812,9 @@ async def _run_walkthrough(
             t0,
         )
 
-        # ── 4. Evaluation Center & Full-Link Real-Time Telemetry ────────────
+        # 评测与运行追踪
         t0 = time.perf_counter()
-        # Start live SSE telemetry subscriber while triggering a real RAG search!
+        # 一边订阅实时轨迹，一边发起检索。
         live_sse_hit = False
 
         async def _listen_telemetry() -> None:
@@ -856,7 +856,7 @@ async def _run_walkthrough(
             t0,
         )
 
-        # 4b. Full Ragas + TrustRAG evaluation (IR MRR/NDCG/Recall + EM/F1/ROUGE-L + Refusal + Adversarial ASR + LLM Judge + A/B Compare)
+        # 检查批量评测的检索、回答、拒答与模型评分，以及两轮对照。
         t0 = time.perf_counter()
         eval_cases_dense = [
             {
@@ -921,7 +921,7 @@ async def _run_walkthrough(
         ).json()
         assert len(ab["comparisons"]) >= 8
 
-        # Async PG queued evaluation run processed by vector-worker
+        # 由 Worker 执行后台评测。
         async_eval = await api.post(
             "/v1/eval/runs",
             headers=alice_headers,
@@ -954,18 +954,18 @@ async def _run_walkthrough(
             t0,
         )
 
-        # ── 5. Production Security & Strict Multi-User Isolation ─────────────
+        # 认证与账户隔离
         t0 = time.perf_counter()
-        # Debug header must be rejected when VRAG_ALLOW_DEBUG_HEADER=false
+        # 开发调试头关闭时，接口应拒绝该认证方式。
         assert (
             await api.get("/v1/data/sources", headers={"X-User-ID": "spoofed_user"})
         ).status_code == 401
-        # Bob cannot read ANY of Alice's data across all 4 pillars!
+        # 用第二个账户检查各模块的资源隔离。
         assert (await api.get("/v1/data/documents", headers=bob_headers)).json() == []
         assert (
             await api.get(f"/v1/data/db-connections/{conn_id}/schema", headers=bob_headers)
         ).status_code == 404
-        # Check Bob has 0 traces before issuing his own search, and gets 404 on Alice's trace ID
+        # 第二个账户应看不到第一个账户的轨迹，也不能按轨迹 ID 查询。
         assert (await api.get("/v1/eval/telemetry/traces", headers=bob_headers)).json() == []
         assert (
             await api.get(f"/v1/eval/telemetry/traces/{rag_trace['trace_id']}", headers=bob_headers)
@@ -1003,7 +1003,7 @@ async def _run_walkthrough(
             t0,
         )
 
-    # Check OTLP trace batches delivered to Phoenix-compatible sink
+    # 检查 OTLP 批次已到达兼容的轨迹接收端。
     await asyncio.sleep(1.0)
     async with httpx.AsyncClient() as gw_client:
         final_gw_stats = (await gw_client.get(f"{gateway_url}/__demo/stats")).json()
@@ -1078,7 +1078,7 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
         )
         print("=" * 88)
 
-        # 1. Start local OpenAI/Rerank/OTLP demo gateway
+        # 启动本地演示模型和轨迹接收端。
         gw_log = (log_dir / "gateway.log").open("wb")
         log_files.append(gw_log)
         procs.append(
@@ -1097,7 +1097,7 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
         )
         await _wait_for_http(f"{gw_url}/health")
 
-        # 2. Start real vector-worker FIRST so empty Qdrant collections are initialized before readiness check
+        # 先启动 Worker，使 API 健康检查前已经建好向量集合。
         worker_log = (log_dir / "worker.log").open("wb")
         log_files.append(worker_log)
         procs.append(
@@ -1110,7 +1110,7 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
             )
         )
 
-        # 3. Start real vector-api server and wait for PG16 + Qdrant readiness
+        # 启动 API，等待 PostgreSQL 与 Qdrant 就绪。
         api_log = (log_dir / "api.log").open("wb")
         log_files.append(api_log)
         procs.append(
