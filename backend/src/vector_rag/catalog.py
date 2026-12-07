@@ -1,4 +1,4 @@
-"""Manage document versions, original references, and deletion tombstones."""
+"""管理文档版本、原件引用和删除标记。"""
 
 from uuid import UUID
 
@@ -17,7 +17,7 @@ VERSION_FIELDS = ("user_id", "doc_id", "version")
 async def get_source(
     session: AsyncSession, user_id: str, source_id: UUID, *, write: bool = False
 ) -> Source:
-    """Load an owned source, optionally serializing operations on its lifecycle."""
+    """读取当前账户的数据源，可加锁以串行处理生命周期变更。"""
     statement = select(Source).where(
         Source.id == source_id, Source.user_id == user_id, Source.is_deleted.is_(False)
     )
@@ -28,7 +28,7 @@ async def get_source(
 
 
 async def get_document(session: AsyncSession, user_id: str, doc_id: UUID) -> Document:
-    """Load an owned document, including its deletion tombstone."""
+    """读取当前账户的文档，包括文档的删除标记。"""
     document = await session.get(Document, (doc_id, user_id))
     if document is None:
         raise not_found()
@@ -38,7 +38,7 @@ async def get_document(session: AsyncSession, user_id: str, doc_id: UUID) -> Doc
 async def get_version(
     session: AsyncSession, user_id: str, doc_id: UUID, version: int
 ) -> DocVersion:
-    """Load an owned version by composite identity."""
+    """按复合标识读取当前账户的文档版本。"""
     item = await session.get(DocVersion, (user_id, doc_id, version))
     if item is None:
         raise not_found()
@@ -46,7 +46,7 @@ async def get_version(
 
 
 async def remember_original(session: AsyncSession, user_id: str, digest: str, size: int) -> None:
-    """Record an immutable object idempotently in the caller's transaction."""
+    """在调用方事务内幂等记录不可变原件。"""
     await session.execute(
         insert(RawFile)
         .values(user_id=user_id, sha256=digest, size_bytes=size)
@@ -65,7 +65,7 @@ async def queue_version(
     provenance: dict | None = None,
     allow_revive: bool = False,
 ) -> tuple[Document, DocVersion, ProcessingJob | None]:
-    """Atomically allocate a version and pending job, or return an exact repeat."""
+    """在同一事务内分配版本并创建待处理任务，或返回内容相同的已有版本。"""
     await lock(session, "path", source.user_id, source.id, path)
     document = await session.scalar(
         select(Document).where(
@@ -135,7 +135,7 @@ async def queue_version(
 
 
 async def tombstone(session: AsyncSession, user_id: str, doc_id: UUID) -> ProcessingJob | None:
-    """Commit visibility removal before an independent job clears Qdrant."""
+    """先提交可见性变更，再由独立任务清理 Qdrant 索引。"""
     await lock(session, "document", user_id, doc_id)
     document = await get_document(session, user_id, doc_id)
     await session.refresh(document)

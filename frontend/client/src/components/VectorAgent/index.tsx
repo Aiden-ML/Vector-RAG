@@ -76,13 +76,13 @@ export default function VectorAgentWorkbench() {
   const [tenantInput, setTenantInput] = useState(getVectorUserId());
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  // Sessions & messages
+  // 会话和消息
   const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [branches, setBranches] = useState<AgentSessionSummary[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
 
-  // Composer & Agent controls
+  // 输入框与 Agent 控制项
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<AgentMode>('auto');
   const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>('default');
@@ -96,7 +96,7 @@ export default function VectorAgentWorkbench() {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Right utility panel
+  // 右侧工作区面板
   const [rightTab, setRightTab] = useState<RightPanelTab>('workspace');
   const [treeNodes, setTreeNodes] = useState<WorkspaceTreeNode[]>([]);
   const [activeFile, setActiveFile] = useState<WorkspaceFileResponse | null>(null);
@@ -139,7 +139,7 @@ export default function VectorAgentWorkbench() {
     loadBootstrap();
   }, [loadBootstrap, tenantId]);
 
-  // D09: Refresh active model label immediately when Settings -> Models updates default model
+  // 默认模型在设置中更新后，立即同步输入框中的模型名称。
   useEffect(() => {
     const refreshModel = () => {
       vectorApi
@@ -151,7 +151,7 @@ export default function VectorAgentWorkbench() {
     return () => window.removeEventListener('vector-models-updated', refreshModel);
   }, []);
 
-  // D04: Auto-poll background tasks when Tasks tab is open or any task is active
+  // 任务面板打开或有任务运行时，持续刷新任务状态。
   const hasActiveTask = tasks.some((t) =>
     ['pending', 'running', 'awaiting_approval'].includes(String(t.status)),
   );
@@ -166,7 +166,7 @@ export default function VectorAgentWorkbench() {
           setSelectedTask(updated);
         }
       } catch {
-        // ignore transient poll errors
+        // 短暂查询失败时，下一轮轮询会重试。
       }
     }, 4000);
     return () => window.clearInterval(timer);
@@ -529,7 +529,7 @@ export default function VectorAgentWorkbench() {
       data-testid="vector-agent-workbench"
       className="relative flex h-full w-full overflow-hidden bg-surface-primary text-text-primary"
     >
-      {/* Mobile backdrop for overlay drawers (D01) */}
+      {/* 窄屏抽屉展开时显示遮罩。 */}
       {(leftDrawerOpen || rightDrawerOpen) && (
         <div
           onClick={() => {
@@ -540,7 +540,7 @@ export default function VectorAgentWorkbench() {
         />
       )}
 
-      {/* Left: Sessions & Branches (responsive drawer below lg) */}
+      {/* 左侧会话和分支列表，窄屏下作为抽屉。 */}
       <aside
         className={`${
           leftDrawerOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden'
@@ -560,7 +560,7 @@ export default function VectorAgentWorkbench() {
           </button>
         </div>
 
-        {/* Current signed-in workspace identity */}
+        {/* 当前工作区登录账户 */}
         <div className="flex items-center justify-between border-b border-border-light px-3 py-2 text-[11px] text-text-secondary">
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
@@ -628,7 +628,7 @@ export default function VectorAgentWorkbench() {
         )}
       </aside>
 
-      {/* Center: Agent Chat + Controls + HITL Approval */}
+      {/* 对话区与工具审批 */}
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-2 border-b border-border-light bg-surface-secondary px-3 py-2 text-xs">
           <button
@@ -698,7 +698,7 @@ export default function VectorAgentWorkbench() {
           </div>
         </header>
 
-        {/* Real @ / Resource Bindings from /v1/agent/invocations */}
+        {/* 资源选择列表由 /v1/agent/invocations 提供。 */}
         {(kbMentions.length > 0 || dbMentions.length > 0 || skillCommands.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border-light bg-surface-primary/60 px-4 py-1.5 text-[11px]">
             <span className="text-text-secondary">作用域绑定:</span>
@@ -834,7 +834,7 @@ export default function VectorAgentWorkbench() {
 
                 <div className="whitespace-pre-wrap leading-relaxed">{turn.content}</div>
 
-                {/* HITL Tool Approval Card */}
+                {/* 等待用户确认的工具操作 */}
                 {turn.status === 'awaiting_approval' &&
                   turn.pending_approvals &&
                   turn.pending_approvals.length > 0 && (
@@ -944,7 +944,7 @@ export default function VectorAgentWorkbench() {
         </div>
       </main>
 
-      {/* Right: Workspace / Background Tasks / Memories (responsive drawer below xl) */}
+      {/* 右侧工作区、后台任务和长期记忆 */}
       <aside
         className={`${
           rightDrawerOpen ? 'fixed inset-y-0 right-0 z-40 flex' : 'hidden'

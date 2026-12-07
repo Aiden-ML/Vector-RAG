@@ -1,4 +1,4 @@
-"""Publish immutable source bytes without exposing filesystem paths to clients."""
+"""保存不可变的原件，避免向客户端暴露文件系统路径。"""
 
 import os
 import re
@@ -13,19 +13,19 @@ from .core.errors import VectorError
 
 
 class ObjectStore(Protocol):
-    """Store immutable bytes scoped by owner and SHA256."""
+    """按所有者和 SHA256 保存不可变文件内容。"""
 
     def put(self, user_id: str, content: bytes) -> str:
-        """Return the digest after making all bytes available to readers."""
+        """待全部内容可读取后返回摘要。"""
         ...
 
     def read(self, user_id: str, digest: str) -> bytes:
-        """Read a user-owned object by digest or raise an I/O error."""
+        """按摘要读取当前账户的原件，读取失败时抛出 I/O 错误。"""
         ...
 
 
 class LocalObjectStore:
-    """Use atomic hard-link creation on the originals filesystem."""
+    """在原件所在的文件系统内用硬链接原子发布文件。"""
 
     def __init__(self, root: Path):
         self._root = root.resolve()
@@ -33,14 +33,14 @@ class LocalObjectStore:
     def _path(self, user_id: str, digest: str) -> Path:
         if not is_owner_id(user_id) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid object identity")
-        # Reserve a prefix outside the owner alphabet for mixed-case NTFS identities.
+        # 预留账户标识字符集之外的前缀，区分 NTFS 上的大小写混合账户。
         physical_owner = user_id
         if os.name == "nt" and user_id != user_id.lower():
             physical_owner = "~" + b32encode(user_id.encode()).decode().rstrip("=").lower()
         return self._root / physical_owner / digest
 
     def put(self, user_id: str, content: bytes) -> str:
-        """Persist source bytes once, even with concurrent writers."""
+        """保存原件内容。并发写入同一内容时只保留一份。"""
         digest = sha256(content).hexdigest()
         target = self._path(user_id, digest)
         if target.is_file():
@@ -63,7 +63,7 @@ class LocalObjectStore:
         return digest
 
     def read(self, user_id: str, digest: str) -> bytes:
-        """Verify the stored object's content hash before parsing."""
+        """解析前重新检查原件的内容摘要。"""
         content = self._path(user_id, digest).read_bytes()
         if sha256(content).hexdigest() != digest:
             raise VectorError(
@@ -73,7 +73,7 @@ class LocalObjectStore:
 
 
 def logical_path(path: str) -> str:
-    """Return a stable relative path or reject invalid client path components."""
+    """返回稳定的相对路径，拒绝无效的客户端路径片段。"""
     path = path.replace("\\", "/")
     if len(path) > 500 or any(ord(char) < 32 for char in path) or ":" in path:
         raise VectorError("invalid_path", "A valid relative file path is required", 422)

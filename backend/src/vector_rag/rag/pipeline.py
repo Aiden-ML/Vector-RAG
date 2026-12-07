@@ -1,4 +1,4 @@
-"""Orchestrate the Vector RAG Haystack AsyncPipeline for retrieval, Q&A and SSE streaming."""
+"""编排 Vector RAG 的检索、问答和 SSE 流式响应。"""
 
 import json
 from collections.abc import AsyncIterator
@@ -43,7 +43,7 @@ def _sse_event(event: str, data: dict) -> str:
 
 
 class VectorRAGService:
-    """High-level Vector RAG service built on Haystack AsyncPipeline and Qdrant."""
+    """基于 Haystack 和 Qdrant 的 Vector 检索与问答服务。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -69,7 +69,7 @@ class VectorRAGService:
         return pipeline
 
     def capabilities(self) -> VectorCapabilitiesResponse:
-        """Describe active Vector RAG capabilities without revealing credentials."""
+        """描述当前启用的检索和生成能力，省略凭据。"""
         settings = self._platform.settings
         return VectorCapabilitiesResponse(
             haystack_version=haystack.__version__,
@@ -132,7 +132,7 @@ class VectorRAGService:
     async def search(
         self, user_id: str, request: VectorSearchRequest, *, _emit_trace: bool = True
     ) -> VectorSearchResponse:
-        """Execute the Haystack retrieval pipeline scoped strictly to the authenticated user."""
+        """只在已认证账户有权访问的范围内运行检索。"""
         started = perf_counter()
         try:
             outputs = await self._pipeline.run_async(
@@ -215,7 +215,7 @@ class VectorRAGService:
         return response
 
     async def answer(self, user_id: str, request: VectorAnswerRequest) -> VectorAnswerResponse:
-        """Retrieve verified Vector evidences and generate a citation-checked grounded answer."""
+        """检索可见证据，生成回答并校验引用。"""
         if not self.llm.enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
@@ -346,7 +346,7 @@ class VectorRAGService:
         )
 
     async def stream_answer(self, user_id: str, request: VectorAnswerRequest) -> AsyncIterator[str]:
-        """Stream Vector evidences, LLM text deltas, and final verified citations over SSE."""
+        """通过 SSE 返回证据、文本增量和最终的核验引用。"""
         if not self.llm.enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 

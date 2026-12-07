@@ -1,1 +1,1 @@
-"""Shared infrastructure and retrieval contracts."""
+"""后端共用的基础设施和检索约定。"""

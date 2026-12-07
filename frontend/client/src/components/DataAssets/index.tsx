@@ -526,7 +526,7 @@ export default function DataAssetsPage() {
       data-testid="data-assets-page"
       className="bg-surface-canvas text-text-primary flex h-full w-full flex-col overflow-hidden"
     >
-      {/* Ultra-minimal Top Header — NO top tab switcher; jump directly from Dashboard cards */}
+      {/* 从仪表板卡片进入各资产工作区。 */}
       <header className="border-border-light/70 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
         <div className="flex min-w-0 items-center gap-3">
           {isSmallScreen && <OpenSidebar testId="assets-open-sidebar" />}
@@ -633,7 +633,6 @@ export default function DataAssetsPage() {
         </div>
       )}
 
-      {/* Main Content Canvas — Breathable page scroll + generous internal list caps */}
       <main className="flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto w-full max-w-[1600px]">
           {view === 'dashboard' && (
@@ -678,7 +677,7 @@ export default function DataAssetsPage() {
         </div>
       </main>
 
-      {/* Slide-Over Asset Quick-Manage & Lineage Drawer */}
+      {/* 资产详情与血缘抽屉 */}
       <AssetDetailDrawer
         open={drawerTarget !== null}
         kind={drawerTarget?.kind ?? null}
@@ -736,14 +735,12 @@ export default function DataAssetsPage() {
         onJumpToWorkspace={handleNavigateView}
       />
 
-      {/* Guided Foolproof Create Knowledge Base Modal */}
       <CreateKbModal
         open={showCreateKb}
         onClose={() => setShowCreateKb(false)}
         onCreate={handleCreateKb}
       />
 
-      {/* Guided Foolproof Connect Database Source Modal */}
       <CreateDbModal
         open={showCreateDb}
         onClose={() => setShowCreateDb(false)}

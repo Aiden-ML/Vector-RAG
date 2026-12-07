@@ -1,4 +1,4 @@
-"""Explicit @mention (subagent / database / knowledge base) and /command (skill / MCP) parsing."""
+"""解析消息中的资源引用以及技能和 MCP 命令。"""
 
 import re
 from dataclasses import dataclass, field
@@ -58,7 +58,7 @@ def parse_inline_invocations(
     known_skills: set[str],
     known_mcp_servers: set[str],
 ) -> ParsedInlineInvocations:
-    """Parse explicit @subagent/@db/@kb and /skill|/mcp tokens from a user message."""
+    """从消息中提取 @subagent、@db、@kb、/skill 和 /mcp。"""
     result = ParsedInlineInvocations(cleaned_message=message.strip())
     spans_to_strip: list[tuple[int, int]] = []
 
@@ -111,7 +111,7 @@ def parse_inline_invocations(
                         result.selected_mcp_servers.append(name)
                     matched = True
             else:
-                # Bare /<name>: match known skill first, then known MCP server
+                # 省略命令类型时，优先匹配已有技能，再匹配已配置的 MCP 服务。
                 if cmd in known_skills:
                     if cmd not in result.selected_skills:
                         result.selected_skills.append(cmd)
@@ -128,7 +128,7 @@ def parse_inline_invocations(
         parts: list[str] = []
         last = 0
         for start, end in spans_to_strip:
-            # Trim at most one adjacent horizontal space so newlines and Markdown indentation stay intact
+            # 最多移除紧邻标记的一个横向空白，保留换行和 Markdown 缩进。
             seg_end = start
             next_start = end
             if next_start < len(message) and message[next_start] in {" ", "\t"}:

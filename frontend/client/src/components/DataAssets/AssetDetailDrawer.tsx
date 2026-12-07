@@ -53,7 +53,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
       const saved = Number(localStorage.getItem('vector_asset_drawer_width'));
       if (Number.isFinite(saved) && saved >= 360 && saved <= 760) return saved;
     } catch {
-      // ignore
+      // 读取浏览器偏好失败时，使用默认抽屉宽度。
     }
     return 448;
   });
@@ -71,7 +71,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
         try {
           localStorage.setItem('vector_asset_drawer_width', String(w));
         } catch {
-          // ignore
+          // 偏好无法持久化时，仍保留刚设置的宽度。
         }
         return w;
       });
@@ -120,7 +120,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
         style={{ width: `${drawerWidth}px`, maxWidth: '92vw' }}
         className="border-border-light bg-[rgb(var(--surface-popover))] relative z-10 flex h-full flex-col border-l shadow-2xl"
       >
-        {/* Bounded left-edge drag-to-resize handle (360px - 760px) */}
+        {/* 左侧拖动手柄，宽度限制为 360 至 760 像素。 */}
         <div
           role="separator"
           aria-orientation="vertical"
@@ -130,7 +130,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
         >
           <div className="mx-auto h-full w-0.5 bg-transparent transition-colors group-hover:bg-[#6EEDDE]/70" />
         </div>
-        {/* Header */}
+        {/* 资产详情标题 */}
         <div className="border-border-light flex items-center justify-between gap-3 border-b px-5 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             {isKb ? (
@@ -158,9 +158,8 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
           </button>
         </div>
 
-        {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          {/* Metrics Row (borderless typographic) */}
+          {/* 资产指标 */}
           <div className="border-border-light/60 grid grid-cols-3 gap-3 border-b pb-4">
             <div>
               <div className="text-text-tertiary text-xs">7日调用</div>
@@ -208,7 +207,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
             </div>
           </div>
 
-          {/* 3-Stage Data Lineage */}
+          {/* 数据血缘 */}
           <section data-testid="drawer-lineage-section">
             <div className="mb-2.5 flex items-center gap-1.5">
               <GitBranch className="h-3.5 w-3.5 text-[#6EEDDE]" />
@@ -236,7 +235,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
             </div>
           </section>
 
-          {/* Project & SubAgent Permissions */}
+          {/* 项目和子智能体权限 */}
           <section className="space-y-3">
             <div className="flex items-center gap-1.5">
               <Shield className="h-3.5 w-3.5 text-sky-400" />
@@ -289,7 +288,7 @@ const AssetDetailDrawer = memo(function AssetDetailDrawer({
           </section>
         </div>
 
-        {/* Footer Actions + Delete */}
+        {/* 底部操作和删除入口 */}
         <div className="border-border-light flex items-center justify-between gap-2 border-t px-5 py-3.5">
           <button
             type="button"

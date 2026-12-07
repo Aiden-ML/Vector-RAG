@@ -1,4 +1,4 @@
-"""Asynchronous PostgreSQL SKIP LOCKED queues for Vector long-term memory and Agent tasks."""
+"""通过 PostgreSQL SKIP LOCKED 调度记忆提炼和 Agent 后台任务。"""
 
 from uuid import UUID
 
@@ -26,7 +26,7 @@ async def enqueue_memory_extraction(
     user_message: str,
     assistant_answer: str,
 ) -> UUID:
-    """Enqueue a non-blocking memory distillation job onto PostgreSQL processing_jobs."""
+    """将记忆提炼请求放入 processing_jobs，避免阻塞当前对话。"""
     async with platform.sessions.begin() as session:
         job = ProcessingJob(
             user_id=user_id,
@@ -43,7 +43,7 @@ async def enqueue_memory_extraction(
 
 
 async def process_memory_job(platform: Platform, lease: Lease) -> None:
-    """Claimed by vector-worker: distill durable user memories via Agno MemoryManager."""
+    """由 Worker 领取任务并通过 Agno MemoryManager 提炼长期记忆。"""
     payload = lease.payload or {}
     user_message = str(payload.get("user_message") or "").strip()
     assistant_answer = str(payload.get("assistant_answer") or "").strip()
@@ -88,7 +88,7 @@ async def enqueue_agent_task(
     user_id: str,
     request: VectorAgentChatRequest,
 ) -> VectorAgentTaskSummary:
-    """Enqueue a long-running Agent / Plan / Goal task on PostgreSQL SKIP LOCKED queue."""
+    """将耗时的对话、规划或目标任务交给 PostgreSQL 队列。"""
     if not platform.agent.llm_enabled:
         raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
     async with platform.sessions.begin() as session:
@@ -113,7 +113,7 @@ async def enqueue_agent_task(
 
 
 async def process_agent_task_job(platform: Platform, lease: Lease) -> None:
-    """Claimed by vector-worker: execute queued Agent / Goal task and persist full result."""
+    """由 Worker 执行排队的 Agent 任务并保存完整结果。"""
     raw_req = (lease.payload or {}).get("request")
     if not isinstance(raw_req, dict):
         raise VectorError("invalid_task_payload", "Queued agent task payload is missing", 422)
@@ -142,7 +142,7 @@ def _effective_task_status(job: ProcessingJob) -> str:
 async def sync_agent_task_result(
     platform: Platform, user_id: str, run_id: str, result_payload: dict
 ) -> None:
-    """Update any background agent_task job tracking a paused run after /continue."""
+    """继续暂停的运行后，更新关联后台任务的状态和结果。"""
     if not run_id:
         return
     async with platform.sessions.begin() as session:
@@ -163,7 +163,7 @@ async def sync_agent_task_result(
 async def list_agent_tasks(
     platform: Platform, user_id: str, *, limit: int = 50
 ) -> list[VectorAgentTaskSummary]:
-    """List owner-scoped background Agent tasks."""
+    """列出当前账户的 Agent 后台任务。"""
     async with platform.sessions() as session:
         jobs = (
             await session.scalars(
@@ -192,7 +192,7 @@ async def list_agent_tasks(
 
 
 async def get_agent_task(platform: Platform, user_id: str, task_id: UUID) -> VectorAgentTaskDetail:
-    """Inspect status and persisted result of one owned background Agent task."""
+    """返回当前账户单个后台任务的状态和已保存结果。"""
     async with platform.sessions() as session:
         job = await session.get(ProcessingJob, (task_id, user_id))
     if job is None or job.kind != "agent_task":
@@ -213,7 +213,7 @@ async def get_agent_task(platform: Platform, user_id: str, task_id: UUID) -> Vec
 
 
 async def cancel_agent_task(platform: Platform, user_id: str, task_id: UUID) -> dict:
-    """Cancel a pending, running, or awaiting_approval background Agent task owned by the caller."""
+    """取消当前账户待处理、运行中或待审批的后台任务。"""
     async with platform.sessions.begin() as session:
         job = await session.get(ProcessingJob, (task_id, user_id))
         if job is None or job.kind != "agent_task":

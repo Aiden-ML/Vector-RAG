@@ -1,21 +1,21 @@
-"""Encrypt external connection credentials before database persistence."""
+"""外部连接的凭据加密后再保存到数据库。"""
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import SecretStr
 
 
 class CredentialCipher:
-    """Encrypt and decrypt UTF-8 credentials with the configured Fernet key."""
+    """使用配置的 Fernet 密钥加密和解密 UTF-8 凭据。"""
 
     def __init__(self, key: SecretStr):
         self._fernet = Fernet(key.get_secret_value().encode())
 
     def encrypt(self, credential: SecretStr) -> bytes:
-        """Return authenticated ciphertext suitable for a PostgreSQL bytea column."""
+        """返回可保存在 PostgreSQL bytea 字段中的带认证密文。"""
         return self._fernet.encrypt(credential.get_secret_value().encode())
 
     def decrypt(self, ciphertext: bytes) -> SecretStr:
-        """Return a masked credential or raise a sanitized error."""
+        """返回受保护的凭据。解密失败时抛出已脱敏的错误。"""
         try:
             return SecretStr(self._fernet.decrypt(ciphertext).decode())
         except InvalidToken:

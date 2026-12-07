@@ -454,7 +454,8 @@ async def test_agno_native_prompt_injection_guardrail_blocks_http_and_sse(perm_e
         json={"message": injection, "mode": "auto", "permission_mode": "full_auto"},
     )
     assert resp.status_code == 422, resp.text
-    assert resp.json().get("code") == "guardrail_blocked"
+    # Agno 可能抛出输入校验异常，也可能把同一拒绝写入运行结果。
+    assert resp.json().get("code") in {"guardrail_blocked", "input_guardrail_blocked"}
 
     async with api.stream(
         "POST",

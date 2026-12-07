@@ -1,4 +1,4 @@
-"""Common dependencies and safe API serialization."""
+"""定义共享的请求依赖和响应序列化约定。"""
 
 from typing import Annotated
 
@@ -35,11 +35,11 @@ class Page:
         self.include_total = include_total
 
     def select(self, statement):
-        """Apply this page's offset and limit to an ordered statement."""
+        """对已排序的查询应用当前页的偏移和条数限制。"""
         return statement.offset(self.offset).limit(self.limit)
 
     async def response(self, session, statement, items: list):
-        """Return the existing list or an explicit page envelope with a filtered total."""
+        """返回原列表，或返回包含筛选总数的分页对象。"""
         if not self.include_total:
             return items
         total = await session.scalar(
@@ -49,5 +49,5 @@ class Page:
 
 
 def fields(row, names: str) -> dict:
-    """Read only the explicitly allowed response attributes."""
+    """只读取响应白名单中指定的字段。"""
     return {name: getattr(row, name) for name in names.split()}

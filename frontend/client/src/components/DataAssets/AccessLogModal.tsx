@@ -89,14 +89,13 @@ const AccessLogModal = memo(function AccessLogModal({
         onClick={onClose}
         aria-hidden="true"
       />
-      {/* Strictly Fixed Modal Dimensions (never resizes when filtering!) */}
+      {/* 筛选日志时保持弹窗尺寸不变。 */}
       <div
         data-testid="access-log-modal"
         role="dialog"
         aria-label="调用与连接日志"
         className="border-border-light bg-[rgb(var(--surface-popover))] relative z-10 flex h-[540px] w-[840px] max-w-[94vw] max-h-[86vh] flex-col overflow-hidden rounded-2xl border shadow-2xl"
       >
-        {/* Header */}
         <div className="border-border-light flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Terminal className="text-text-secondary h-4 w-4" />
@@ -166,7 +165,7 @@ const AccessLogModal = memo(function AccessLogModal({
           </div>
         </div>
 
-        {/* Filter Bar */}
+        {/* 日志筛选条件 */}
         <div className="border-border-light/70 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5">
           <div className="flex flex-wrap items-center gap-1">
             {(
@@ -208,7 +207,7 @@ const AccessLogModal = memo(function AccessLogModal({
           </div>
         </div>
 
-        {/* Fixed-Frame Scrollable Compact Monospace Log Stream (Restrained neutral tags!) */}
+        {/* 日志内容在固定区域内滚动。 */}
         <div className="bg-surface-canvas/55 min-h-0 flex-1 overflow-y-auto px-4 py-2 font-mono text-xs">
           <div className="divide-border-light/30 divide-y">
             {filteredLogs.map((log) => (

@@ -1,4 +1,4 @@
-"""Shared dense and BM25 encoding contracts for ingestion and retrieval."""
+"""导入与检索共用的稠密向量和 BM25 编码。"""
 
 import hashlib
 import math
@@ -18,14 +18,14 @@ DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "bm25"
 COLLECTION = "enterprise_chunks"
 
-# Index individual CJK characters and Unicode words in languages with word separators.
+# 对中日韩字符逐字索引，对有词间分隔符的语言按 Unicode 词切分。
 TERMS = re.compile(
     r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]|(?:(?![\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af])[^\W_])+"
 )
 
 
 class EmbeddingClient:
-    """Call an OpenAI-compatible endpoint and validate ordered 1024-d vectors."""
+    """调用兼容 OpenAI 的接口，并验证按输入顺序返回的 1024 维向量。"""
 
     def __init__(self, settings: Settings, http: httpx.AsyncClient):
         self._http = http
@@ -36,7 +36,7 @@ class EmbeddingClient:
         self.profile = hashlib.sha256(f"{self._endpoint}\0{self._model}\0v1".encode()).hexdigest()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        """Return one vector per input. Raise a sanitized error for invalid responses."""
+        """为每条输入返回一个向量。上游响应无效时抛出脱敏错误。"""
         result = []
         for start in range(0, len(texts), self._batch_size):
             batch = texts[start : start + self._batch_size]
@@ -69,7 +69,7 @@ class EmbeddingClient:
 
 
 class SparseEncoder:
-    """Encode BM25 term weights. Qdrant supplies corpus IDF at query time."""
+    """编码 BM25 词项权重。查询时由 Qdrant 提供语料库 IDF。"""
 
     @staticmethod
     def _terms(text: str) -> Counter[int]:
@@ -77,7 +77,7 @@ class SparseEncoder:
         return Counter(mmh3.hash(term, signed=False) for term in TERMS.findall(normalized))
 
     def document(self, text: str) -> SparseVector:
-        """Apply BM25 term-frequency saturation and length normalization."""
+        """对 BM25 词频做饱和处理和文档长度归一化。"""
         counts = self._terms(text)
         length_normalization = 1.2 * (0.25 + 0.75 * sum(counts.values()) / 256)
         indices = sorted(counts)
@@ -89,6 +89,6 @@ class SparseEncoder:
         )
 
     def query(self, text: str) -> SparseVector:
-        """Encode unique query terms with unit weights for Qdrant IDF scoring."""
+        """以单位权重编码每个不同的查询词，供 Qdrant 计算 IDF。"""
         indices = sorted(self._terms(text))
         return SparseVector(indices=indices, values=[1.0] * len(indices))

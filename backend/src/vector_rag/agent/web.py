@@ -1,4 +1,4 @@
-"""SSRF-guarded external webpage/link reader for Vector Agent."""
+"""提供带 SSRF 防护的公开网页读取。"""
 
 import re
 import socket
@@ -17,7 +17,7 @@ DEFAULT_MAX_CHARS = 6000
 
 
 class _ReadableHTMLParser(HTMLParser):
-    """Lightweight HTML-to-text extractor skipping script/style tags."""
+    """从 HTML 提取可读正文，跳过脚本和样式。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -86,7 +86,7 @@ class _ReadableHTMLParser(HTMLParser):
 
 
 def validate_web_url(url: str, settings: Settings) -> tuple[str, str]:
-    """Validate URL syntax and enforce SSRF IP/CIDR filtering."""
+    """校验 URL 格式，并根据地址和允许网段判断是否可访问。"""
     parsed = urlsplit(url.strip())
     if (
         parsed.scheme not in {"http", "https"}
@@ -132,7 +132,7 @@ async def fetch_webpage(
     *,
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> dict[str, Any]:
-    """Safely fetch and extract readable Markdown/text from an external URL."""
+    """读取允许访问的外部 URL，并提取正文与链接。"""
     if not platform.settings.web_fetch_enabled:
         raise VectorError("web_disabled", "External webpage fetching is disabled", 403)
 

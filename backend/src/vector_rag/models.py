@@ -1,4 +1,4 @@
-"""PostgreSQL metadata, lineage, queue, staging and audit models."""
+"""PostgreSQL 中的资产、血缘、任务、暂存和审计数据模型。"""
 
 from datetime import datetime
 from typing import Any
@@ -23,13 +23,13 @@ VERSION_STATES = ("pending", "processing", "evaluating", "published", "failed", 
 
 
 class Base(DeclarativeBase):
-    """Alembic metadata for Vector-owned tables."""
+    """Vector 自有表的 Alembic 元数据。"""
 
     type_annotation_map = {datetime: TIMESTAMP(timezone=True)}
 
 
 class Owned:
-    """Every public asset identity is scoped to its owner."""
+    """对外暴露的资产标识都以所有者为作用域。"""
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
@@ -251,7 +251,7 @@ class SQLAudit(Owned, Created, Base):
 
 
 class VectorTrace(Owned, Created, Base):
-    """Full-link execution trace with child spans, token usage, and live grounding scores."""
+    """完整运行轨迹，包含子步骤、词元用量和回答质量评分。"""
 
     __tablename__ = "vector_traces"
     __table_args__ = (
@@ -277,7 +277,7 @@ class VectorTrace(Owned, Created, Base):
 
 
 class VectorEvalRun(Owned, Created, Base):
-    """Persisted Ragas / TrustRAG evaluation run and optional version release-gate decision."""
+    """已保存的评测运行和可选的文档版本发布决定。"""
 
     __tablename__ = "vector_eval_runs"
     __table_args__ = (
@@ -307,7 +307,7 @@ class VectorEvalRun(Owned, Created, Base):
 
 
 class UserModel(Owned, Created, Base):
-    """Owner-scoped custom LLM provider/model configuration with Fernet-encrypted API key."""
+    """按所有者隔离的模型配置，API 密钥使用 Fernet 加密。"""
 
     __tablename__ = "user_models"
     __table_args__ = (
@@ -328,7 +328,7 @@ class UserModel(Owned, Created, Base):
 
 
 class AssetPermission(Owned, Created, Base):
-    """Owner-scoped peripheral asset authorization matrix (projects/subagents/roles)."""
+    """按所有者隔离的项目、子智能体和角色权限矩阵。"""
 
     __tablename__ = "asset_permissions"
     __table_args__ = (
@@ -357,7 +357,7 @@ class AssetPermission(Owned, Created, Base):
 
 
 class UserAccount(Created, Base):
-    """Lightweight user credentials for issuing standard Vector HS256 JWTs."""
+    """用于签发 Vector HS256 令牌的用户凭据。"""
 
     __tablename__ = "user_accounts"
     __table_args__ = (UniqueConstraint("email", name="uq_user_accounts_email"),)

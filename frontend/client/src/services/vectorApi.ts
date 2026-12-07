@@ -1,7 +1,6 @@
 /**
- * Unified typed client for the Vector-RAG FastAPI backend (/v1/*).
- * Handles multi-tenant X-User-ID / Bearer JWT headers, structured VectorError parsing,
- * and SSE streaming without any mock fallbacks.
+  * Vector FastAPI 的类型化客户端。
+  * 负责发送账户凭据、解析结构化错误和读取 SSE。
  */
 
 const USER_ID_KEY = 'vector_user_id';
@@ -15,7 +14,7 @@ export function getVectorUserId(): string {
       return stored;
     }
   } catch {
-    // ignore storage errors
+    // 浏览器禁止读取存储时，继续使用当前会话状态。
   }
   return DEFAULT_DEV_USER;
 }
@@ -27,7 +26,7 @@ export function setVectorUserId(userId: string): void {
     window.localStorage.setItem(USER_ID_KEY, clean);
     window.dispatchEvent(new CustomEvent('vector-user-changed', { detail: clean }));
   } catch {
-    // ignore
+    // 浏览器禁止写入存储时，跳过账户偏好的更新。
   }
 }
 
@@ -59,7 +58,7 @@ export function setVectorJwtToken(token: string | null, remember = true): void {
     }
     window.dispatchEvent(new CustomEvent('vector-auth-changed'));
   } catch {
-    // ignore
+    // 浏览器存储不可用时，跳过本次令牌写入或清理。
   }
 }
 
@@ -175,7 +174,7 @@ export async function streamVectorSse(
     try {
       parsed = JSON.parse(raw);
     } catch {
-      // keep raw string
+      // 非 JSON 响应保留原始文本。
     }
     handlers.onEvent(currentEvent, parsed);
     currentEvent = 'message';
@@ -211,7 +210,7 @@ export async function streamVectorSse(
 }
 
 /* =========================================================================
- * Type Definitions (1:1 aligned with FastAPI Pydantic schemas)
+  * 接口类型与 FastAPI 的响应结构保持一致。
  * ========================================================================= */
 
 export type SourceKind = 'file' | 'code' | 'database';
@@ -778,14 +777,14 @@ export interface EvalCompareResponse {
 }
 
 /* =========================================================================
- * API Methods
+  * API 方法
  * ========================================================================= */
 
 export const vectorApi = {
-  // System
+  // 服务状态
   getHealth: () => requestJson<{ status: string }>('/health'),
 
-  // Auth (Lightweight JWT)
+  // 账户认证
   authRegister: (body: {
     username: string;
     email: string;
@@ -816,7 +815,7 @@ export const vectorApi = {
       body: JSON.stringify(body),
     }),
 
-  // User Models (D2)
+  // 用户模型配置
   listUserModels: () => requestJson<VectorUserModel[]>('/v1/models'),
   createUserModel: (body: {
     name: string;
@@ -862,7 +861,7 @@ export const vectorApi = {
       method: 'POST',
     }),
 
-  // Dashboard
+  // 数据看板
   getDashboardOverview: () => requestJson<DashboardOverview>('/v1/data/dashboard/overview'),
   listDashboardJobs: (params?: {
     offset?: number;
@@ -874,7 +873,7 @@ export const vectorApi = {
       `/v1/data/dashboard/jobs${toQuery(params)}`,
     ),
 
-  // Sources & Documents
+  // 数据源和文档
   listSources: (params?: { offset?: number; limit?: number }) =>
     requestJson<VectorSource[]>(`/v1/data/sources${toQuery(params)}`),
   createSource: (body: { name: string; kind: SourceKind; config?: SourceConfig }) =>
@@ -947,7 +946,7 @@ export const vectorApi = {
   retryJob: (jobId: string) =>
     requestJson<VectorJob>(`/v1/data/jobs/${jobId}/retry`, { method: 'POST' }),
 
-  // Permissions (D5)
+  // 资源权限
   listAssetPermissions: (params?: { asset_type?: AssetPermissionType; asset_id?: string }) =>
     requestJson<VectorAssetPermission[]>(`/v1/data/permissions${toQuery(params)}`),
   upsertAssetPermission: (
@@ -965,7 +964,7 @@ export const vectorApi = {
       { method: 'PUT', body: JSON.stringify(body) },
     ),
 
-  // External Databases (D4)
+  // 外部数据库
   probePreviewDbConnection: (body: { dsn: string; tables?: TableAccessSpec[] }) =>
     requestJson<ProbePreviewResponse>('/v1/data/db-connections/probe-preview', {
       method: 'POST',
@@ -1027,7 +1026,7 @@ export const vectorApi = {
       body: JSON.stringify({ sql }),
     }),
 
-  // RAG Engine
+  // 检索与问答
   getRagCapabilities: () => requestJson<RagCapabilities>('/v1/rag/capabilities'),
   ragSearch: (body: {
     query: string;
@@ -1045,7 +1044,7 @@ export const vectorApi = {
       body: JSON.stringify(body),
     }),
 
-  // Agent Platform
+  // Agent 对话和任务
   getAgentCapabilities: () => requestJson<AgentCapabilities>('/v1/agent/capabilities'),
   getAgentInvocations: () => requestJson<AgentInvocationsResponse>('/v1/agent/invocations'),
   agentChat: (body: AgentChatRequest) =>
@@ -1137,7 +1136,7 @@ export const vectorApi = {
       { method: 'DELETE' },
     ),
 
-  // Evaluation & Telemetry
+  // 评测与运行追踪
   getEvalCapabilities: () => requestJson<EvalCapabilities>('/v1/eval/capabilities'),
   getTelemetrySummary: (window_hours = 24) =>
     requestJson<TelemetrySummary>(`/v1/eval/telemetry/summary${toQuery({ window_hours })}`),

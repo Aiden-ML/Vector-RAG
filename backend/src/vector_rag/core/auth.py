@@ -1,4 +1,4 @@
-"""Verify issuer-bound JWTs and validate owner IDs before using them as keys."""
+"""验证指定签发方的 JWT，并校验账户标识能否作为存储键。"""
 
 import re
 
@@ -20,7 +20,7 @@ WINDOWS_DEVICES = {
 
 
 def is_owner_id(value: object) -> bool:
-    """Check that an identity can address a single storage directory."""
+    """检查账户标识是否可安全映射到单个存储目录。"""
     return (
         isinstance(value, str)
         and bool(OWNER_ID.fullmatch(value))
@@ -29,7 +29,7 @@ def is_owner_id(value: object) -> bool:
 
 
 def verified_bearer_claims(settings: Settings, authorization: str | None) -> dict | None:
-    """Return verified Vector JWT claims, or None for missing or invalid credentials."""
+    """返回通过校验的 JWT 声明。缺少凭据或验证失败时返回 None。"""
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token or not settings.jwt_secret:
         return None
@@ -47,7 +47,7 @@ def verified_bearer_claims(settings: Settings, authorization: str | None) -> dic
 
 
 async def get_user(request: Request) -> str:
-    """Return the authenticated subject, or fail closed with HTTP 401."""
+    """返回通过验证的账户标识，身份无效时返回 HTTP 401。"""
     settings: Settings = request.app.state.platform.settings
     authorization = request.headers.get("Authorization")
     claims = verified_bearer_claims(settings, authorization)
