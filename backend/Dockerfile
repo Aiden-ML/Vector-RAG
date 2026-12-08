@@ -1,0 +1,22 @@
+FROM python:3.12-slim AS build
+WORKDIR /app
+ENV UV_LINK_MODE=copy
+RUN pip install --no-cache-dir uv==0.11.15
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+COPY src ./src
+RUN uv sync --locked --no-dev --no-editable
+
+FROM python:3.12-slim AS runtime
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+RUN groupadd --gid 10001 vector \
+    && useradd --uid 10001 --gid 10001 --no-create-home vector \
+    && mkdir -p /var/lib/vector/originals \
+    && chown -R 10001:10001 /var/lib/vector
+COPY --from=build /app/.venv /app/.venv
+COPY alembic.ini ./
+COPY alembic ./alembic
+USER 10001:10001
+EXPOSE 8000
+CMD ["vector-api"]
