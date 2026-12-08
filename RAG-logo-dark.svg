@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="VectorRAG 向量排序">
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="#132640" stroke="#385576" stroke-width="0.6"/>
+  <g color="#AABDD5">
+    <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+  <path d="M 36 29 L 57 23"/>
+  <path d="M 27 44 L 73 30"/>
+  <path d="M 27 70 L 74 56"/>
+  <path d="M 41 78 L 64 71"/>
+</g>
+<path d="M 23 58 L 79 41" fill="none" stroke="#6EEDDE" stroke-linecap="round" stroke-width="7.5"/>
+  </g>
+</svg>
