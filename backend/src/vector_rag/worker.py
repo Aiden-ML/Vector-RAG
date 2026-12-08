@@ -50,6 +50,14 @@ async def _dispatch(platform: Platform, lease: Lease) -> None:
         from .db_sync import sync_table
 
         await sync_table(platform, lease)
+    elif lease.kind == "memory_extract":
+        from .agent.memory_queue import process_memory_job
+
+        await process_memory_job(platform, lease)
+    elif lease.kind == "agent_task":
+        from .agent.memory_queue import process_agent_task_job
+
+        await process_agent_task_job(platform, lease)
     else:
         handler = {"index": index_document, "project": project_document, "delete": delete_points}
         await handler[lease.kind](platform, lease)

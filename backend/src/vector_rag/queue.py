@@ -1,6 +1,6 @@
 """PostgreSQL job claims, retries and fencing tokens."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import UUID
 
@@ -26,6 +26,7 @@ class Lease:
     source_id: UUID | None
     table_name: str | None
     reconcile_deleted: bool
+    payload: dict = field(default_factory=dict)
 
 
 async def cancel_jobs(
@@ -84,6 +85,7 @@ async def claim(session: AsyncSession, seconds: int, max_attempts: int) -> Lease
         job.source_id,
         job.table_name,
         job.reconcile_deleted,
+        dict(job.payload or {}),
     )
 
 
