@@ -67,6 +67,22 @@ Vector RAG 位于 `src/vector_rag/rag/`，使用 Haystack `AsyncPipeline` 串联
 | `POST /v1/rag/answer` | 同步执行检索 + 严格引用校验问答，返回 `VectorAnswerResponse` |
 | `POST /v1/rag/answer/stream` | SSE 流式问答，依次推送 `evidences`、`delta` 与包含核验后引用的 `final` 事件 |
 
+## Agent 能力封装（Vector Agent · Agno + 统一 PostgreSQL 记忆）
+
+Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异步运行时构建，不额外引入第二套数据库：
+
+- **统一数据库与分层记忆**：通过 `AsyncPostgresDb` 直接复用主库 `vector_rag` 的异步连接池，在独立 Schema `vector_agent` 下维护 `vector_agent_sessions`（多轮会话历史）与 `vector_agent_memories`（Agno 自编辑长期用户记忆），按 `user_id` 强制隔离。
+- **服务端身份绑定的 Vector 工具**：每次请求在服务端通过闭包绑定认证后的 `user_id`，向模型暴露 `vector_search_knowledge`（调用 Haystack RAG）、`vector_list_db_connections`、`vector_get_db_schema` 与 `vector_query_database`（走 `sqlglot` 只读 SQL 网关并写审计日志），模型无法伪造 `user_id` 或接触明文 DSN。
+- **可控路由模式与引用核验**：支持 `auto`（自主路由）、`rag_first`（首轮确定性预检企业知识库防偷懒）、`sql_first`（预注入可用外部库与表名）；硬上限 `tool_call_limit=6`；最终答案同时校验 RAG 引用 `[ref:E#]` 与 SQL 引用 `[sql:Q#]`。
+- **配套前端入口**：提供 `uv run vector-agent-os`（端口 `7777`），可直接接入官方 `agno-agi/agent-ui` 进行流式对话与工具步骤可视化演示。
+
+| 路径 | 用法 |
+| --- | --- |
+| `GET /v1/agent/capabilities` | 查看 Vector Agent 引擎版本、PG Schema、模型与可用工具清单 |
+| `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（推送 `step` / `evidences` / `delta` / `final`） |
+| `GET /v1/agent/sessions`、`GET/DELETE .../sessions/{id}` | 查询与删除当前用户的持久化会话及历史消息 |
+| `GET/POST /v1/agent/memories`、`DELETE .../memories/{id}` | 查询、手动写入与删除当前用户的跨会话长期记忆 |
+
 ## 数据中台与 RAG 交接
 
 - 版本通常按 `pending → processing → published` 迁移。开启 `VRAG_EVALUATION_ENABLED` 并配置 `VRAG_EVALUATION_TOKEN` 后，写入完成的版本先进入 `evaluating`。评测服务通过带所有者凭据和 `X-Evaluation-Token` 的 `POST /v1/data/documents/{id}/versions/{version}/evaluation` 提交 `evaluation_id` 和 `passed`。通过时排入发布，驳回时保留原有活动版本并清理候选向量。

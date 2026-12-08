@@ -146,12 +146,14 @@ def create_app(platform: Platform | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(catalog_router)
+    from .api_agent import router as agent_router
     from .api_database import router as database_router
     from .api_rag import router as rag_router
     from .dashboard import router as dashboard_router
     from .evaluation import router as evaluation_router
     from .metrics import router as metrics_router
 
+    app.include_router(agent_router)
     app.include_router(database_router)
     app.include_router(rag_router)
     app.include_router(dashboard_router)
