@@ -39,6 +39,7 @@ class Platform:
         self.objects = LocalObjectStore(settings.originals_path)
         self.cipher = CredentialCipher(settings.fernet_key)
         self._rag = None
+        self._agent = None
 
     @property
     def rag(self):
@@ -48,6 +49,15 @@ class Platform:
 
             self._rag = VectorRAGService(self)
         return self._rag
+
+    @property
+    def agent(self):
+        """Lazily initialize the Agno-backed Vector Agent service sharing platform.engine."""
+        if self._agent is None:
+            from .agent import VectorAgentService
+
+            self._agent = VectorAgentService(self)
+        return self._agent
 
     async def ensure_vectors(self) -> None:
         """Serialize idempotent collection initialization across workers."""

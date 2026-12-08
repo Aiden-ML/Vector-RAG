@@ -315,7 +315,9 @@ async def test_deletion_cancels_pending_and_running_sync_tasks(api, runtime, tar
             )
         ).raise_for_status()
     else:
-        resource = f"sources/{source_id}" if target == "source" else f"db-connections/{connection_id}"
+        resource = (
+            f"sources/{source_id}" if target == "source" else f"db-connections/{connection_id}"
+        )
         (await api.delete(f"{PREFIX}/{resource}", headers=owner)).raise_for_status()
     for job_id in jobs:
         job = await api.get(f"{PREFIX}/jobs/{job_id}", headers=owner)
