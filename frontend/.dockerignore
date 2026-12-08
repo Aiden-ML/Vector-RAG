@@ -7,6 +7,10 @@
 **/node_modules
 **/dist
 
+# Test suites and verification data stay in the source checkout
+e2e
+formal
+
 # Specific patterns to ignore
 data-node
 logs
