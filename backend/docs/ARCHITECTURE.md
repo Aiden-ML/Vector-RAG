@@ -1,6 +1,6 @@
 # Vector 数据中台
 
-Vector 把文件、源码以及用户授权的外部数据库行转换为带版本、出处和质量报告的检索资产。Haystack 使用同一套向量编码器和可见性约定，Letta 可以调用只读 SQL 网关，Ragas 和 Phoenix 可以使用版本血缘和看板统计。
+Vector 把文件、源码以及用户授权的外部数据库行转换为带版本、出处和质量报告的检索资产。Haystack 使用同一套向量编码器和可见性约定，Vector Agent（Agno）调用混合检索、只读 SQL 网关、工作区、Skills、Subagents 与 MCP 工具，Ragas 和 Phoenix 可以使用版本血缘和看板统计。
 
 ## 上游复用
 
@@ -67,19 +67,23 @@ Vector RAG 位于 `src/vector_rag/rag/`，使用 Haystack `AsyncPipeline` 串联
 | `POST /v1/rag/answer` | 同步执行检索 + 严格引用校验问答，返回 `VectorAnswerResponse` |
 | `POST /v1/rag/answer/stream` | SSE 流式问答，依次推送 `evidences`、`delta` 与包含核验后引用的 `final` 事件 |
 
-## Agent 能力封装（Vector Agent · Agno + 统一 PostgreSQL 记忆）
+## Agent 能力封装（Vector Agent · Agno + 统一 PG 队列 + Skills + Subagents + MCP + Workspace）
 
-Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异步运行时构建，不额外引入第二套数据库：
+Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异步运行时与 `mcp` 官方 SDK 构建，不额外引入第二套数据库或外部消息队列：
 
-- **统一数据库与分层记忆**：通过 `AsyncPostgresDb` 直接复用主库 `vector_rag` 的异步连接池，在独立 Schema `vector_agent` 下维护 `vector_agent_sessions`（多轮会话历史）与 `vector_agent_memories`（Agno 自编辑长期用户记忆），按 `user_id` 强制隔离。
-- **服务端身份绑定的 Vector 工具**：每次请求在服务端通过闭包绑定认证后的 `user_id`，向模型暴露 `vector_search_knowledge`（调用 Haystack RAG）、`vector_list_db_connections`、`vector_get_db_schema` 与 `vector_query_database`（走 `sqlglot` 只读 SQL 网关并写审计日志），模型无法伪造 `user_id` 或接触明文 DSN。
-- **可控路由模式与引用核验**：支持 `auto`（自主路由）、`rag_first`（首轮确定性预检企业知识库防偷懒）、`sql_first`（预注入可用外部库与表名）；硬上限 `tool_call_limit=6`；最终答案同时校验 RAG 引用 `[ref:E#]` 与 SQL 引用 `[sql:Q#]`。
-- **配套前端入口**：提供 `uv run vector-agent-os`（端口 `7777`），可直接接入官方 `agno-agi/agent-ui` 进行流式对话与工具步骤可视化演示。
+- **统一数据库与异步长期记忆队列**：通过 `AsyncPostgresDb` 复用主库 `vector_rag`，在独立 Schema `vector_agent` 下维护 `vector_agent_sessions` 与 `vector_agent_memories`。热路径对话直接注入已有记忆、不阻塞等待提炼；对话结束后将 `kind='memory_extract'` 任务投递到现有 PostgreSQL `SKIP LOCKED` 队列（`processing_jobs`），由 `vector-worker` 调用 Agno `MemoryManager` 异步提炼持久化长期记忆。
+- **后台 Agent 任务队列**：`POST /v1/agent/tasks` 将长耗时对话/Plan/Goal 任务以 `kind='agent_task'` 入队至同一 PG `SKIP LOCKED` 队列，支持租约续期、fencing 防僵尸、状态轮询与取消。
+- **服务端身份绑定的 9 个核心工具**：RAG 混合检索、外部库表发现/Schema/只读 SQL 网关、用户隔离工作区文件夹树预览与安全读写（`knowledge` 只读 + `artifacts` 沙箱）、SSRF 防护的外部网页阅读（`vector_fetch_webpage`），以及专业分工 Subagent 委派（`knowledge_researcher` / `data_analyst` / `report_writer`，共享主回合 `VectorTurnLedger` 证据账本）。
+- **5 种执行模式**：`auto`、`rag_first`、`sql_first`、**`plan`（只读探索 → 输出结构化步骤并落盘计划文档，可选审批后执行）** 与 **`goal`（自主多轮迭代 → 自检引用与完成标志 `[GOAL_COMPLETE]` → 缺口反馈重试）**。
+- **渐进式 Skill 与双端 MCP**：通过 Agno 原生 `agno.skills.LocalSkills` 加载 `backend/skills/*/SKILL.md`；通过 `MCPTools` 客户端按需接入外部 MCP Server（如 `@playwright/mcp` 浏览器），并提供 `uv run vector-mcp` 将 Vector RAG/SQL/Workspace 暴露为标准 MCP Server。
+- **配套前端入口**：`uv run vector-agent-os`（端口 `7777`）同时注册 `vector-assistant` 单 Agent 与 `vector-team` 多 Agent Team，直接对接官方 `agno-agi/agent-ui`。
 
 | 路径 | 用法 |
 | --- | --- |
-| `GET /v1/agent/capabilities` | 查看 Vector Agent 引擎版本、PG Schema、模型与可用工具清单 |
-| `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（推送 `step` / `evidences` / `delta` / `final`） |
+| `GET /v1/agent/capabilities`、`GET /v1/agent/skills` | 查看引擎能力、工具、Subagent、Skills 与已配置 MCP Server 清单 |
+| `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（支持 `auto`/`rag_first`/`sql_first`/`plan`/`goal`） |
+| `POST/GET /v1/agent/tasks`、`GET/DELETE .../tasks/{id}` | 提交、轮询与取消 PostgreSQL `SKIP LOCKED` 后台 Agent/Goal 异步任务 |
+| `GET /v1/agent/workspace/tree`、`GET/PUT/DELETE .../workspace/file` | 文件夹树预览（`knowledge` 入库文件树 + `artifacts` 沙箱）与受限安全读写 |
 | `GET /v1/agent/sessions`、`GET/DELETE .../sessions/{id}` | 查询与删除当前用户的持久化会话及历史消息 |
 | `GET/POST /v1/agent/memories`、`DELETE .../memories/{id}` | 查询、手动写入与删除当前用户的跨会话长期记忆 |
 

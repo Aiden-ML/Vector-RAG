@@ -1,9 +1,9 @@
-"""Agno-backed Vector Agent service sharing PostgreSQL (vector_rag) and Vector RAG/SQL tools."""
+"""Agno-backed Vector Agent service with Skills, MCP, Subagents, Plan/Goal modes, and PG queues."""
 
 import json
 import re
 from collections.abc import AsyncIterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import agno
 from agno.agent import Agent
@@ -27,17 +27,39 @@ from .contracts import (
     VectorAgentSessionDetail,
     VectorAgentSessionMessage,
     VectorAgentSessionSummary,
+    VectorAgentSkillItem,
+    VectorMCPServerSummary,
+    VectorPlanStep,
 )
-from .tools import VectorTurnLedger, build_vector_tools
+from .mcp_bridge import open_mcp_toolkits, summarize_mcp_servers
+from .memory_queue import enqueue_memory_extraction
+from .skills_loader import list_vector_skills_metadata, load_vector_skills
+from .tools import SUBAGENT_ROLES, VectorTurnLedger, build_vector_tools
+from .workspace import write_workspace_artifact
 
 AGENT_DB_SCHEMA = "vector_agent"
 AGENT_ID = "vector-assistant"
 SQL_CITATION_PATTERN = re.compile(r"\[sql:\s*(Q\d+)\]", re.IGNORECASE)
+PLAN_LINE_PATTERN = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
+GOAL_COMPLETE_MARKER = "[GOAL_COMPLETE]"
+
+
+class _VectorOpenAILike(OpenAILike):
+    """Preserve Vector's shared AsyncOpenAI/httpx pool across Agno's internal deepcopy."""
+
+    def __deepcopy__(self, memo):
+        copied = super().__deepcopy__(memo)
+        copied.http_client = self.http_client
+        copied.async_client = self.async_client
+        return copied
+
 
 VECTOR_AGENT_INSTRUCTIONS = [
-    "You are Vector, an enterprise knowledge, codebase, and database assistant.",
+    "You are Vector, an enterprise knowledge, codebase, workspace, and database assistant.",
     "Use vector_search_knowledge to retrieve grounded excerpts from internal documents, code, and synced tables.",
     "Use vector_list_db_connections, vector_get_db_schema, and vector_query_database when answering structured metrics or live database questions.",
+    "Use vector_list_workspace_files, vector_read_workspace_file, and vector_write_workspace_file to browse project trees and save Markdown reports or scripts into the user's artifacts sandbox.",
+    "Use vector_fetch_webpage for external http(s) documentation links and vector_delegate_subagent for multi-step specialist delegation.",
     "Always cite knowledge-base facts inline with exact [ref:E1], [ref:E2] tags returned by vector_search_knowledge.",
     "Always cite live SQL results inline with exact [sql:Q1], [sql:Q2] tags returned by vector_query_database.",
     "Never fabricate evidence IDs, file paths, line numbers, or SQL results.",
@@ -61,6 +83,61 @@ def _extract_usage(metrics) -> VectorTokenUsage:
         completion_tokens=completion if isinstance(completion, int) else None,
         total_tokens=total if isinstance(total, int) else None,
     )
+
+
+def _merge_usage(a: VectorTokenUsage, b: VectorTokenUsage) -> VectorTokenUsage:
+    def _add(x: int | None, y: int | None) -> int | None:
+        if x is None and y is None:
+            return None
+        return (x or 0) + (y or 0)
+
+    return VectorTokenUsage(
+        prompt_tokens=_add(a.prompt_tokens, b.prompt_tokens),
+        completion_tokens=_add(a.completion_tokens, b.completion_tokens),
+        total_tokens=_add(a.total_tokens, b.total_tokens),
+    )
+
+
+def _parse_plan_steps(plan_text: str) -> list[VectorPlanStep]:
+    """Extract structured checklist steps from a numbered/bulleted plan response."""
+    steps: list[VectorPlanStep] = []
+    for line in plan_text.splitlines():
+        match = PLAN_LINE_PATTERN.match(line)
+        if not match:
+            continue
+        title = match.group(1).strip().strip("*").strip()
+        if not title or len(title) < 3:
+            continue
+        lower = title.lower()
+        hint = "auto"
+        if "sql" in lower or "database" in lower or "db" in lower or "营收" in lower:
+            hint = "sql"
+        elif "search" in lower or "knowledge" in lower or "rag" in lower or "检索" in lower:
+            hint = "rag"
+        elif "write" in lower or "report" in lower or "artifact" in lower or "报告" in lower:
+            hint = "workspace"
+        elif "subagent" in lower or "delegate" in lower or "委派" in lower:
+            hint = "subagent"
+        steps.append(
+            VectorPlanStep(
+                step_id=f"S{len(steps) + 1}",
+                title=title[:200],
+                tool_hint=hint,
+                status="pending",
+            )
+        )
+        if len(steps) >= 8:
+            break
+    if not steps:
+        steps.append(
+            VectorPlanStep(
+                step_id="S1",
+                title="Inspect available knowledge/databases and synthesize grounded answer",
+                tool_hint="auto",
+                status="pending",
+            )
+        )
+    return steps
 
 
 def _verify_turn_citations(
@@ -114,7 +191,7 @@ def _verify_turn_citations(
 
 
 class VectorAgentService:
-    """Manage stateful Vector Agent turns, PostgreSQL sessions, and Agno user memories."""
+    """Manage stateful Vector Agent turns, Skills, MCP, Subagents, Plan/Goal loops, and PG queues."""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -126,6 +203,7 @@ class VectorAgentService:
             memory_table="vector_agent_memories",
             create_schema=True,
         )
+        self._skills = load_vector_skills(platform.settings)
 
     @property
     def llm_enabled(self) -> bool:
@@ -144,7 +222,7 @@ class VectorAgentService:
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )
-        return OpenAILike(
+        return _VectorOpenAILike(
             id=settings.llm_model,
             name="VectorLLM",
             provider="VectorOpenAILike",
@@ -152,6 +230,7 @@ class VectorAgentService:
             base_url=settings.llm_base_url.rstrip("/"),
             max_tokens=settings.llm_max_tokens,
             timeout=settings.llm_timeout_seconds,
+            http_client=self._platform.http,
             async_client=async_client,
         )
 
@@ -162,7 +241,11 @@ class VectorAgentService:
         tools: list,
         *,
         enable_memory: bool,
+        async_memory: bool = True,
+        tool_call_limit: int = 8,
+        extra_instructions: list[str] | None = None,
     ) -> Agent:
+        instructions = [*VECTOR_AGENT_INSTRUCTIONS, *(extra_instructions or [])]
         return Agent(
             id=AGENT_ID,
             name="Vector Assistant",
@@ -171,36 +254,141 @@ class VectorAgentService:
             user_id=user_id,
             session_id=session_id,
             tools=tools,
-            instructions=VECTOR_AGENT_INSTRUCTIONS,
+            skills=self._skills,
+            instructions=instructions,
             add_history_to_context=True,
             num_history_runs=6,
-            enable_agentic_memory=enable_memory,
+            enable_agentic_memory=enable_memory and not async_memory,
             add_memories_to_context=enable_memory,
-            tool_call_limit=6,
+            tool_call_limit=tool_call_limit,
             markdown=True,
             telemetry=False,
         )
 
+    def list_skills(self) -> list[VectorAgentSkillItem]:
+        return [
+            VectorAgentSkillItem(**item)
+            for item in list_vector_skills_metadata(self._platform.settings)
+        ]
+
     def capabilities(self) -> VectorAgentCapabilitiesResponse:
         settings = self._platform.settings
+        tools = [
+            "vector_search_knowledge",
+            "vector_list_db_connections",
+            "vector_get_db_schema",
+            "vector_query_database",
+            "vector_list_workspace_files",
+            "vector_read_workspace_file",
+            "vector_write_workspace_file",
+            "vector_delegate_subagent",
+            "agno_agentic_memory",
+        ]
+        if settings.web_fetch_enabled:
+            tools.insert(7, "vector_fetch_webpage")
         return VectorAgentCapabilitiesResponse(
             agno_version=agno.__version__,
             db_schema=AGENT_DB_SCHEMA,
             llm_enabled=self.llm_enabled,
             llm_model=settings.llm_model if self.llm_enabled else None,
             memory_enabled=True,
-            modes=["auto", "rag_first", "sql_first"],
-            tools=[
-                "vector_search_knowledge",
-                "vector_list_db_connections",
-                "vector_get_db_schema",
-                "vector_query_database",
-                "agno_agentic_memory",
+            async_memory_queue=True,
+            task_queue=True,
+            workspace_enabled=True,
+            web_fetch_enabled=settings.web_fetch_enabled,
+            modes=["auto", "rag_first", "sql_first", "plan", "goal"],
+            tools=tools,
+            subagents=list(SUBAGENT_ROLES),
+            skills=self.list_skills(),
+            mcp_servers=[
+                VectorMCPServerSummary(**item) for item in summarize_mcp_servers(settings)
             ],
         )
 
+    async def _maybe_enqueue_memory(
+        self,
+        user_id: str,
+        session_id: str,
+        request: VectorAgentChatRequest,
+        answer_text: str,
+    ) -> UUID | None:
+        if not (request.enable_memory and request.async_memory and answer_text.strip()):
+            return None
+        return await enqueue_memory_extraction(
+            self._platform,
+            user_id=user_id,
+            session_id=session_id,
+            user_message=request.message.strip(),
+            assistant_answer=answer_text,
+        )
+
+    async def _run_plan_phase(
+        self,
+        user_id: str,
+        session_id: str,
+        request: VectorAgentChatRequest,
+        ledger: VectorTurnLedger,
+    ) -> tuple[str, list[VectorPlanStep], VectorTokenUsage, str | None]:
+        """Run a read-only planning pass and persist the plan Markdown artifact."""
+        ro_tools = build_vector_tools(
+            self._platform,
+            user_id,
+            ledger,
+            default_top_k=request.top_k,
+            default_use_rerank=request.use_rerank,
+            default_rewrite=request.rewrite_query,
+            default_filters=request.filters,
+            read_only=True,
+            enable_subagents=False,
+        )
+        planner = self._build_agent(
+            user_id,
+            session_id,
+            ro_tools,
+            enable_memory=request.enable_memory,
+            async_memory=True,
+            tool_call_limit=4,
+            extra_instructions=[
+                "You are currently in READ-ONLY PLAN MODE.",
+                "Inspect available knowledge, database schemas, or workspace files as needed, "
+                "then output a concise, numbered step-by-step execution plan (1., 2., 3., ...).",
+                "Do NOT modify files or assume unverified query results.",
+            ],
+        )
+        plan_prompt = (
+            f"Create an actionable numbered execution plan for the following request:\n\n"
+            f"{request.message.strip()}"
+        )
+        output = await planner.arun(
+            plan_prompt, user_id=user_id, session_id=session_id, stream=False
+        )
+        plan_text = output.content if isinstance(output.content, str) else str(output.content or "")
+        steps = _parse_plan_steps(plan_text)
+        plan_path = f"plans/plan-{session_id[:16]}.md"
+        write_workspace_artifact(
+            self._platform,
+            user_id,
+            path=plan_path,
+            content=f"# Vector Execution Plan ({session_id})\n\n"
+            f"**Request**: {request.message.strip()}\n\n"
+            f"{plan_text.strip()}\n",
+        )
+        ledger.record_artifact(plan_path)
+        return (
+            plan_text,
+            steps,
+            _extract_usage(getattr(output, "metrics", None)),
+            getattr(output, "run_id", None),
+        )
+
     async def _prepare_turn(
-        self, user_id: str, request: VectorAgentChatRequest
+        self,
+        user_id: str,
+        request: VectorAgentChatRequest,
+        *,
+        mcp_toolkits: list,
+        tool_call_limit: int = 8,
+        extra_instructions: list[str] | None = None,
     ) -> tuple[Agent, VectorTurnLedger, str, str]:
         session_id = request.session_id or uuid4().hex
         ledger = VectorTurnLedger()
@@ -212,8 +400,19 @@ class VectorAgentService:
             default_use_rerank=request.use_rerank,
             default_rewrite=request.rewrite_query,
             default_filters=request.filters,
+            read_only=False,
+            enable_subagents=request.enable_subagents,
         )
-        agent = self._build_agent(user_id, session_id, tools, enable_memory=request.enable_memory)
+        all_tools = [*tools, *mcp_toolkits]
+        agent = self._build_agent(
+            user_id,
+            session_id,
+            all_tools,
+            enable_memory=request.enable_memory,
+            async_memory=request.async_memory,
+            tool_call_limit=tool_call_limit,
+            extra_instructions=extra_instructions,
+        )
 
         prompt = request.message.strip()
         if request.mode == "rag_first":
@@ -235,38 +434,291 @@ class VectorAgentService:
         return agent, ledger, session_id, prompt
 
     async def chat(self, user_id: str, request: VectorAgentChatRequest) -> VectorAgentChatResponse:
-        """Execute one synchronous Vector Agent turn with Agno session/memory persistence."""
-        agent, ledger, session_id, prompt = await self._prepare_turn(user_id, request)
-        try:
-            output = await agent.arun(prompt, user_id=user_id, session_id=session_id, stream=False)
-        except VectorError:
-            raise
-        except Exception:
-            raise VectorError(
-                "agent_execution_failed", "Vector Agent could not complete the request", 503
-            ) from None
+        """Execute one synchronous Vector Agent turn (auto / rag_first / sql_first / plan / goal)."""
+        if not self.llm_enabled:
+            raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
-        answer_text = (
-            output.content if isinstance(output.content, str) else str(output.content or "")
-        )
-        status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-            answer_text, ledger, strict_citations=request.strict_citations
-        )
-        return VectorAgentChatResponse(
-            status=status,
-            session_id=session_id,
-            run_id=getattr(output, "run_id", None),
-            mode=request.mode,
-            answer=answer_text,
-            citations=citations,
-            invalid_citations=invalid,
-            sql_citations=sql_cites,
-            evidences=ledger.evidences,
-            sql_receipts=ledger.sql_receipts,
-            steps=ledger.steps,
-            usage=_extract_usage(getattr(output, "metrics", None)),
-            warnings=warnings,
-        )
+        session_id = request.session_id or uuid4().hex
+
+        async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
+            mcp_toolkits,
+            mcp_warnings,
+        ):
+            if request.mode == "plan":
+                ledger = VectorTurnLedger(warnings=list(mcp_warnings))
+                try:
+                    plan_text, plan_steps, usage, run_id = await self._run_plan_phase(
+                        user_id, session_id, request, ledger
+                    )
+                except VectorError:
+                    raise
+                except Exception:
+                    raise VectorError(
+                        "agent_execution_failed",
+                        "Vector Agent could not generate the plan",
+                        503,
+                    ) from None
+
+                if not request.execute_plan:
+                    mem_job_id = await self._maybe_enqueue_memory(
+                        user_id, session_id, request, plan_text
+                    )
+                    _, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                        plan_text, ledger, strict_citations=False
+                    )
+                    return VectorAgentChatResponse(
+                        status="planned",
+                        session_id=session_id,
+                        run_id=run_id,
+                        mode="plan",
+                        answer=plan_text,
+                        citations=citations,
+                        invalid_citations=invalid,
+                        sql_citations=sql_cites,
+                        evidences=ledger.evidences,
+                        sql_receipts=ledger.sql_receipts,
+                        steps=ledger.steps,
+                        plan=plan_steps,
+                        iterations=1,
+                        artifacts_written=ledger.artifacts_written,
+                        memory_job_id=mem_job_id,
+                        usage=usage,
+                        warnings=warnings,
+                    )
+
+                # Execute approved plan
+                exec_tools = build_vector_tools(
+                    self._platform,
+                    user_id,
+                    ledger,
+                    default_top_k=request.top_k,
+                    default_use_rerank=request.use_rerank,
+                    default_rewrite=request.rewrite_query,
+                    default_filters=request.filters,
+                    enable_subagents=request.enable_subagents,
+                )
+                executor = self._build_agent(
+                    user_id,
+                    session_id,
+                    [*exec_tools, *mcp_toolkits],
+                    enable_memory=request.enable_memory,
+                    async_memory=request.async_memory,
+                    tool_call_limit=10,
+                )
+                exec_prompt = (
+                    f"Execute this approved plan completely for the user's request.\n\n"
+                    f"Original request: {request.message.strip()}\n\n"
+                    f"Approved plan:\n{plan_text}\n\n"
+                    "Cite every retrieved fact with [ref:E#] and SQL metric with [sql:Q#]."
+                )
+                try:
+                    out = await executor.arun(
+                        exec_prompt, user_id=user_id, session_id=session_id, stream=False
+                    )
+                except VectorError:
+                    raise
+                except Exception:
+                    raise VectorError(
+                        "agent_execution_failed",
+                        "Vector Agent could not execute the approved plan",
+                        503,
+                    ) from None
+                answer_text = (
+                    out.content if isinstance(out.content, str) else str(out.content or "")
+                )
+                usage = _merge_usage(usage, _extract_usage(getattr(out, "metrics", None)))
+                for step in plan_steps:
+                    step.status = "done"
+                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                    answer_text, ledger, strict_citations=request.strict_citations
+                )
+                mem_job_id = await self._maybe_enqueue_memory(
+                    user_id, session_id, request, answer_text
+                )
+                return VectorAgentChatResponse(
+                    status=status,
+                    session_id=session_id,
+                    run_id=getattr(out, "run_id", run_id),
+                    mode="plan",
+                    answer=answer_text,
+                    citations=citations,
+                    invalid_citations=invalid,
+                    sql_citations=sql_cites,
+                    evidences=ledger.evidences,
+                    sql_receipts=ledger.sql_receipts,
+                    steps=ledger.steps,
+                    plan=plan_steps,
+                    iterations=2,
+                    artifacts_written=ledger.artifacts_written,
+                    memory_job_id=mem_job_id,
+                    usage=usage,
+                    warnings=warnings,
+                )
+
+            if request.mode == "goal":
+                ledger = VectorTurnLedger(warnings=list(mcp_warnings))
+                total_usage = VectorTokenUsage()
+                plan_steps = [
+                    VectorPlanStep(
+                        step_id="G1",
+                        title="Gather grounded facts via RAG, SQL, workspace, web, or subagents",
+                        tool_hint="auto",
+                        status="in_progress",
+                    ),
+                    VectorPlanStep(
+                        step_id="G2",
+                        title="Verify all [ref:E#] / [sql:Q#] citations and produce complete deliverable",
+                        tool_hint="auto",
+                        status="pending",
+                    ),
+                ]
+                goal_tools = build_vector_tools(
+                    self._platform,
+                    user_id,
+                    ledger,
+                    default_top_k=request.top_k,
+                    default_use_rerank=request.use_rerank,
+                    default_rewrite=request.rewrite_query,
+                    default_filters=request.filters,
+                    enable_subagents=request.enable_subagents,
+                )
+                goal_agent = self._build_agent(
+                    user_id,
+                    session_id,
+                    [*goal_tools, *mcp_toolkits],
+                    enable_memory=request.enable_memory,
+                    async_memory=request.async_memory,
+                    tool_call_limit=12,
+                    extra_instructions=[
+                        "You are running in autonomous GOAL MODE.",
+                        "Pursue the user's goal thoroughly using Vector tools and specialist subagents.",
+                        f"Append {GOAL_COMPLETE_MARKER} on a final line ONLY when every part of the goal "
+                        "is verified with exact [ref:E#] / [sql:Q#] citations (and saved artifacts if requested).",
+                    ],
+                )
+                answer_text = ""
+                run_id = None
+                iterations = 0
+                current_prompt = (
+                    f"Goal to achieve completely:\n{request.message.strip()}\n\n"
+                    f"When all requirements are verified, finish with {GOAL_COMPLETE_MARKER}."
+                )
+                for idx in range(1, request.max_goal_iterations + 1):
+                    iterations = idx
+                    try:
+                        out = await goal_agent.arun(
+                            current_prompt, user_id=user_id, session_id=session_id, stream=False
+                        )
+                    except VectorError:
+                        raise
+                    except Exception:
+                        raise VectorError(
+                            "agent_execution_failed",
+                            "Vector Goal Agent could not complete the iteration",
+                            503,
+                        ) from None
+                    run_id = getattr(out, "run_id", run_id)
+                    total_usage = _merge_usage(
+                        total_usage, _extract_usage(getattr(out, "metrics", None))
+                    )
+                    raw_text = (
+                        out.content if isinstance(out.content, str) else str(out.content or "")
+                    )
+                    marked_done = GOAL_COMPLETE_MARKER in raw_text
+                    answer_text = raw_text.replace(GOAL_COMPLETE_MARKER, "").strip()
+                    status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                        answer_text, ledger, strict_citations=request.strict_citations
+                    )
+                    if marked_done and status == "succeeded" and not invalid:
+                        for step in plan_steps:
+                            step.status = "done"
+                        break
+                    if idx < request.max_goal_iterations:
+                        issues: list[str] = []
+                        if not marked_done:
+                            issues.append("Goal was not yet marked complete with [GOAL_COMPLETE].")
+                        if invalid:
+                            issues.append(f"Remove invalid fabricated citations: {invalid}.")
+                        if "missing_citations" in warnings:
+                            issues.append("Include exact inline [ref:E#] or [sql:Q#] citations.")
+                        current_prompt = (
+                            "Verification feedback before completing the goal:\n- "
+                            + "\n- ".join(issues)
+                            + f"\nFix these gaps and conclude with {GOAL_COMPLETE_MARKER}."
+                        )
+                else:
+                    if status == "succeeded":
+                        for step in plan_steps:
+                            step.status = "done"
+                    else:
+                        plan_steps[0].status = "done"
+                        plan_steps[1].status = "in_progress"
+                        if "goal_iteration_budget_reached" not in warnings:
+                            warnings.append("goal_iteration_budget_reached")
+
+                mem_job_id = await self._maybe_enqueue_memory(
+                    user_id, session_id, request, answer_text
+                )
+                return VectorAgentChatResponse(
+                    status=status,
+                    session_id=session_id,
+                    run_id=run_id,
+                    mode="goal",
+                    answer=answer_text,
+                    citations=citations,
+                    invalid_citations=invalid,
+                    sql_citations=sql_cites,
+                    evidences=ledger.evidences,
+                    sql_receipts=ledger.sql_receipts,
+                    steps=ledger.steps,
+                    plan=plan_steps,
+                    iterations=iterations,
+                    artifacts_written=ledger.artifacts_written,
+                    memory_job_id=mem_job_id,
+                    usage=total_usage,
+                    warnings=warnings,
+                )
+
+            # Standard auto / rag_first / sql_first
+            agent, ledger, session_id, prompt = await self._prepare_turn(
+                user_id, request, mcp_toolkits=mcp_toolkits
+            )
+            ledger.warnings.extend(mcp_warnings)
+            try:
+                output = await agent.arun(
+                    prompt, user_id=user_id, session_id=session_id, stream=False
+                )
+            except VectorError:
+                raise
+            except Exception:
+                raise VectorError(
+                    "agent_execution_failed", "Vector Agent could not complete the request", 503
+                ) from None
+
+            answer_text = (
+                output.content if isinstance(output.content, str) else str(output.content or "")
+            )
+            status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                answer_text, ledger, strict_citations=request.strict_citations
+            )
+            mem_job_id = await self._maybe_enqueue_memory(user_id, session_id, request, answer_text)
+            return VectorAgentChatResponse(
+                status=status,
+                session_id=session_id,
+                run_id=getattr(output, "run_id", None),
+                mode=request.mode,
+                answer=answer_text,
+                citations=citations,
+                invalid_citations=invalid,
+                sql_citations=sql_cites,
+                evidences=ledger.evidences,
+                sql_receipts=ledger.sql_receipts,
+                steps=ledger.steps,
+                artifacts_written=ledger.artifacts_written,
+                memory_job_id=mem_job_id,
+                usage=_extract_usage(getattr(output, "metrics", None)),
+                warnings=warnings,
+            )
 
     async def stream_chat(
         self, user_id: str, request: VectorAgentChatRequest
@@ -275,94 +727,128 @@ class VectorAgentService:
         if not self.llm_enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
-        agent, ledger, session_id, prompt = await self._prepare_turn(user_id, request)
-        emitted_steps = 0
-        for step in ledger.steps:
-            yield _sse("step", step.model_dump(mode="json"))
-            emitted_steps += 1
-
-        chunks: list[str] = []
-        run_id: str | None = None
-        usage = VectorTokenUsage()
-        try:
-            async for event in agent.arun(
-                prompt,
-                user_id=user_id,
-                session_id=session_id,
-                stream=True,
-                stream_events=True,
-            ):
-                ev_name = getattr(event, "event", None)
-                if getattr(event, "run_id", None):
-                    run_id = event.run_id
-                if ev_name == RunEvent.run_content.value:
-                    piece = getattr(event, "content", None)
-                    if isinstance(piece, str) and piece:
-                        chunks.append(piece)
-                        yield _sse("delta", {"text": piece})
-                elif ev_name in {
-                    RunEvent.tool_call_completed.value,
-                    RunEvent.tool_call_error.value,
-                }:
-                    while emitted_steps < len(ledger.steps):
-                        yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
-                        emitted_steps += 1
-                elif ev_name == RunEvent.run_completed.value:
-                    usage = _extract_usage(getattr(event, "metrics", None))
-                    if not chunks and isinstance(getattr(event, "content", None), str):
-                        chunks.append(event.content)
-                        yield _sse("delta", {"text": event.content})
-                elif ev_name == RunEvent.run_error.value:
-                    yield _sse(
-                        "error",
-                        {"code": "agent_execution_failed", "message": "Vector Agent stream failed"},
-                    )
-                    return
-        except VectorError as exc:
-            yield _sse("error", {"code": exc.code, "message": str(exc)})
-            return
-        except Exception:
-            yield _sse(
-                "error",
-                {"code": "agent_execution_failed", "message": "Vector Agent stream failed"},
-            )
+        if request.mode in {"plan", "goal"}:
+            res = await self.chat(user_id, request)
+            for step in res.steps:
+                yield _sse("step", step.model_dump(mode="json"))
+            if res.plan:
+                yield _sse("plan", {"steps": [p.model_dump(mode="json") for p in res.plan]})
+            if res.evidences or res.sql_receipts:
+                yield _sse(
+                    "evidences",
+                    {
+                        "evidences": [item.model_dump(mode="json") for item in res.evidences],
+                        "sql_receipts": [item.model_dump(mode="json") for item in res.sql_receipts],
+                    },
+                )
+            if res.answer:
+                yield _sse("delta", {"text": res.answer})
+            yield _sse("final", res.model_dump(mode="json"))
             return
 
-        while emitted_steps < len(ledger.steps):
-            yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
-            emitted_steps += 1
-
-        if ledger.evidences or ledger.sql_receipts:
-            yield _sse(
-                "evidences",
-                {
-                    "evidences": [item.model_dump(mode="json") for item in ledger.evidences],
-                    "sql_receipts": [item.model_dump(mode="json") for item in ledger.sql_receipts],
-                },
+        async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
+            mcp_toolkits,
+            mcp_warnings,
+        ):
+            agent, ledger, session_id, prompt = await self._prepare_turn(
+                user_id, request, mcp_toolkits=mcp_toolkits
             )
+            ledger.warnings.extend(mcp_warnings)
+            emitted_steps = 0
+            for step in ledger.steps:
+                yield _sse("step", step.model_dump(mode="json"))
+                emitted_steps += 1
 
-        full_answer = "".join(chunks)
-        status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-            full_answer, ledger, strict_citations=request.strict_citations
-        )
-        yield _sse(
-            "final",
-            VectorAgentChatResponse(
-                status=status,
-                session_id=session_id,
-                run_id=run_id,
-                mode=request.mode,
-                answer=full_answer,
-                citations=citations,
-                invalid_citations=invalid,
-                sql_citations=sql_cites,
-                evidences=ledger.evidences,
-                sql_receipts=ledger.sql_receipts,
-                steps=ledger.steps,
-                usage=usage,
-                warnings=warnings,
-            ).model_dump(mode="json"),
-        )
+            chunks: list[str] = []
+            run_id: str | None = None
+            usage = VectorTokenUsage()
+            try:
+                async for event in agent.arun(
+                    prompt,
+                    user_id=user_id,
+                    session_id=session_id,
+                    stream=True,
+                    stream_events=True,
+                ):
+                    ev_name = getattr(event, "event", None)
+                    if getattr(event, "run_id", None):
+                        run_id = event.run_id
+                    if ev_name == RunEvent.run_content.value:
+                        piece = getattr(event, "content", None)
+                        if isinstance(piece, str) and piece:
+                            chunks.append(piece)
+                            yield _sse("delta", {"text": piece})
+                    elif ev_name in {
+                        RunEvent.tool_call_completed.value,
+                        RunEvent.tool_call_error.value,
+                    }:
+                        while emitted_steps < len(ledger.steps):
+                            yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
+                            emitted_steps += 1
+                    elif ev_name == RunEvent.run_completed.value:
+                        usage = _extract_usage(getattr(event, "metrics", None))
+                        if not chunks and isinstance(getattr(event, "content", None), str):
+                            chunks.append(event.content)
+                            yield _sse("delta", {"text": event.content})
+                    elif ev_name == RunEvent.run_error.value:
+                        yield _sse(
+                            "error",
+                            {
+                                "code": "agent_execution_failed",
+                                "message": "Vector Agent stream failed",
+                            },
+                        )
+                        return
+            except VectorError as exc:
+                yield _sse("error", {"code": exc.code, "message": str(exc)})
+                return
+            except Exception:
+                yield _sse(
+                    "error",
+                    {"code": "agent_execution_failed", "message": "Vector Agent stream failed"},
+                )
+                return
+
+            while emitted_steps < len(ledger.steps):
+                yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
+                emitted_steps += 1
+
+            if ledger.evidences or ledger.sql_receipts:
+                yield _sse(
+                    "evidences",
+                    {
+                        "evidences": [item.model_dump(mode="json") for item in ledger.evidences],
+                        "sql_receipts": [
+                            item.model_dump(mode="json") for item in ledger.sql_receipts
+                        ],
+                    },
+                )
+
+            full_answer = "".join(chunks)
+            status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                full_answer, ledger, strict_citations=request.strict_citations
+            )
+            mem_job_id = await self._maybe_enqueue_memory(user_id, session_id, request, full_answer)
+            yield _sse(
+                "final",
+                VectorAgentChatResponse(
+                    status=status,
+                    session_id=session_id,
+                    run_id=run_id,
+                    mode=request.mode,
+                    answer=full_answer,
+                    citations=citations,
+                    invalid_citations=invalid,
+                    sql_citations=sql_cites,
+                    evidences=ledger.evidences,
+                    sql_receipts=ledger.sql_receipts,
+                    steps=ledger.steps,
+                    artifacts_written=ledger.artifacts_written,
+                    memory_job_id=mem_job_id,
+                    usage=usage,
+                    warnings=warnings,
+                ).model_dump(mode="json"),
+            )
 
     async def list_sessions(
         self, user_id: str, *, limit: int = 50, page: int = 1
