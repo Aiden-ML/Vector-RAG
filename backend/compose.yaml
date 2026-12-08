@@ -1,0 +1,70 @@
+name: vector-data
+x-vector-app: &vector-app
+  build: .
+  image: vector-data-backend:local
+  profiles: ["app"]
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    VRAG_DATABASE_URL: ${VRAG_CONTAINER_DATABASE_URL:-postgresql+psycopg://vector:vector-local@postgres:5432/vector_rag}
+    VRAG_QDRANT_URL: ${VRAG_CONTAINER_QDRANT_URL:-http://qdrant:6333}
+    VRAG_ORIGINALS_PATH: /var/lib/vector/originals
+    VRAG_API_HOST: 0.0.0.0
+    VRAG_API_PORT: 8000
+  volumes:
+    - originals:/var/lib/vector/originals
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: vector_rag
+      POSTGRES_USER: vector
+      POSTGRES_PASSWORD: ${VRAG_POSTGRES_PASSWORD:-vector-local}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vector -d vector_rag"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  qdrant:
+    image: qdrant/qdrant:v1.16.3
+    ports:
+      - "127.0.0.1:56333:6333"
+    volumes:
+      - qdrantdata:/qdrant/storage
+  migrate:
+    <<: *vector-app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *vector-app
+    restart: on-failure
+    ports:
+      - "127.0.0.1:${VRAG_API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  worker:
+    <<: *vector-app
+    command: ["vector-worker"]
+    restart: on-failure
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_started
+volumes:
+  pgdata:
+  qdrantdata:
+  originals:
