@@ -1,11 +1,13 @@
-"""Server-bound Vector tools exposed to the Agno Agent loop."""
+"""Server-bound Vector tools (RAG, SQL, Workspace, Web, Subagents) exposed to Agno."""
 
 import asyncio
 import json
 from dataclasses import dataclass, field
 from time import perf_counter
+from typing import Literal
 from uuid import UUID
 
+from agno.agent import Agent
 from sqlalchemy import func, select
 
 from ..core.errors import VectorError
@@ -16,19 +18,29 @@ from ..platform import Platform
 from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorSearchRequest
 from ..sql_gateway import blocked_sql, check_select, run_read_query
 from .contracts import VectorAgentToolStep, VectorSQLReceipt
+from .web import fetch_webpage
+from .workspace import (
+    build_workspace_tree,
+    read_workspace_file,
+    write_workspace_artifact,
+)
 
 MAX_TOOL_EVIDENCE_CHARS = 1800
 MAX_SQL_PREVIEW_ROWS = 50
 MAX_SQL_PREVIEW_CHARS = 8000
 
+SUBAGENT_ROLES = ("knowledge_researcher", "data_analyst", "report_writer")
+SpecialistName = Literal["knowledge_researcher", "data_analyst", "report_writer"]
+
 
 @dataclass
 class VectorTurnLedger:
-    """Per-request evidence, SQL receipt, and step ledger isolated to one turn."""
+    """Per-request evidence, SQL receipt, artifact, and step ledger isolated to one turn."""
 
     evidences: list[VectorEvidence] = field(default_factory=list)
     sql_receipts: list[VectorSQLReceipt] = field(default_factory=list)
     steps: list[VectorAgentToolStep] = field(default_factory=list)
+    artifacts_written: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     max_items: int | None = None
 
@@ -69,6 +81,10 @@ class VectorTurnLedger:
         if self.max_items is not None and len(self.steps) > self.max_items:
             del self.steps[: len(self.steps) - self.max_items]
 
+    def record_artifact(self, path: str) -> None:
+        if path not in self.artifacts_written:
+            self.artifacts_written.append(path)
+
 
 def format_evidence_blocks(evidences: list[VectorEvidence]) -> str:
     """Format Vector evidences with exact [ref:E#] tags and bounded excerpts."""
@@ -101,12 +117,16 @@ def build_vector_tools(
     default_use_rerank: bool = False,
     default_rewrite: bool = False,
     default_filters: VectorSearchFilters | None = None,
+    read_only: bool = False,
+    enable_subagents: bool = False,
+    include_groups: set[str] | None = None,
 ) -> list:
     """Create owner-bound async tool callables for one Vector Agent turn.
 
     The authenticated user_id is captured strictly on the server side and never
     accepted from LLM tool arguments.
     """
+    groups = include_groups or {"rag", "sql", "workspace", "web"}
 
     async def vector_search_knowledge(
         query: str,
@@ -387,9 +407,279 @@ def build_vector_tools(
             payload = payload[:MAX_SQL_PREVIEW_CHARS] + "...[truncated]"
         return payload
 
-    return [
-        vector_search_knowledge,
-        vector_list_db_connections,
-        vector_get_db_schema,
-        vector_query_database,
-    ]
+    async def vector_list_workspace_files(scope: str = "all", prefix: str = "") -> str:
+        """Browse the folder tree of the user's knowledge files and sandbox artifacts.
+
+        Args:
+            scope: 'all', 'knowledge' (ingested repo/docs), or 'artifacts' (generated files).
+            prefix: Optional relative folder prefix to filter results.
+        """
+        started = perf_counter()
+        safe_scope = scope if scope in {"all", "knowledge", "artifacts"} else "all"
+        try:
+            tree = await build_workspace_tree(
+                platform,
+                user_id,
+                scope=safe_scope,
+                prefix=prefix,  # type: ignore[arg-type]
+            )
+            duration = round(1000 * (perf_counter() - started))
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_list_workspace_files",
+                    arguments={"scope": safe_scope, "prefix": prefix},
+                    status="succeeded",
+                    duration_ms=duration,
+                    summary=f"{tree['total_files']} file(s)",
+                )
+            )
+            return json.dumps(tree, ensure_ascii=False)
+        except Exception as exc:
+            duration = round(1000 * (perf_counter() - started))
+            code = exc.code if isinstance(exc, VectorError) else "workspace_list_failed"
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_list_workspace_files",
+                    arguments={"scope": safe_scope, "prefix": prefix},
+                    status="failed",
+                    duration_ms=duration,
+                    summary=code,
+                )
+            )
+            return f"Workspace listing failed ({code})."
+
+    async def vector_read_workspace_file(
+        scope: str,
+        path: str,
+        start_line: int = 1,
+        end_line: int = 200,
+    ) -> str:
+        """Read a bounded line range from an ingested knowledge file or sandbox artifact.
+
+        Args:
+            scope: Either 'knowledge' or 'artifacts'.
+            path: Relative POSIX file path returned by vector_list_workspace_files.
+            start_line: 1-based start line number.
+            end_line: 1-based inclusive end line number.
+        """
+        started = perf_counter()
+        safe_scope = "artifacts" if scope == "artifacts" else "knowledge"
+        try:
+            preview = await read_workspace_file(
+                platform,
+                user_id,
+                scope=safe_scope,  # type: ignore[arg-type]
+                path=path,
+                start_line=start_line,
+                end_line=end_line,
+            )
+            duration = round(1000 * (perf_counter() - started))
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_read_workspace_file",
+                    arguments={"scope": safe_scope, "path": path},
+                    status="succeeded",
+                    duration_ms=duration,
+                    summary=f"lines {preview['start_line']}-{preview['end_line']}/{preview['total_lines']}",
+                )
+            )
+            return json.dumps(preview, ensure_ascii=False)
+        except Exception as exc:
+            duration = round(1000 * (perf_counter() - started))
+            code = exc.code if isinstance(exc, VectorError) else "workspace_read_failed"
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_read_workspace_file",
+                    arguments={"scope": safe_scope, "path": path},
+                    status="failed",
+                    duration_ms=duration,
+                    summary=code,
+                )
+            )
+            return f"Could not read file ({code})."
+
+    async def vector_write_workspace_file(path: str, content: str) -> str:
+        """Write a Markdown report, SQL script, or text artifact into the user's sandbox.
+
+        Args:
+            path: Relative path inside artifacts/ (e.g., 'reports/revenue-q4.md').
+            content: Full UTF-8 text content to save.
+        """
+        started = perf_counter()
+        try:
+            receipt = write_workspace_artifact(platform, user_id, path=path, content=content)
+            ledger.record_artifact(receipt["path"])
+            duration = round(1000 * (perf_counter() - started))
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_write_workspace_file",
+                    arguments={"path": receipt["path"]},
+                    status="succeeded",
+                    duration_ms=duration,
+                    summary=f"wrote {receipt['size_bytes']} byte(s)",
+                )
+            )
+            return json.dumps(receipt, ensure_ascii=False)
+        except Exception as exc:
+            duration = round(1000 * (perf_counter() - started))
+            code = exc.code if isinstance(exc, VectorError) else "workspace_write_failed"
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_write_workspace_file",
+                    arguments={"path": path},
+                    status="blocked" if code == "invalid_path" else "failed",
+                    duration_ms=duration,
+                    summary=code,
+                )
+            )
+            return f"Could not write workspace file ({code})."
+
+    async def vector_fetch_webpage(url: str, max_chars: int = 6000) -> str:
+        """Fetch and extract readable text/links from an external http(s) URL (SSRF-guarded).
+
+        Args:
+            url: External http:// or https:// URL to read.
+            max_chars: Maximum characters of extracted readable content (500-16000).
+        """
+        started = perf_counter()
+        try:
+            page = await fetch_webpage(platform, url, max_chars=max_chars)
+            duration = round(1000 * (perf_counter() - started))
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_fetch_webpage",
+                    arguments={"url": url},
+                    status="succeeded",
+                    duration_ms=duration,
+                    summary=f"HTTP {page['status_code']} ({len(page['content'])} chars)",
+                )
+            )
+            return json.dumps(page, ensure_ascii=False)
+        except Exception as exc:
+            duration = round(1000 * (perf_counter() - started))
+            code = exc.code if isinstance(exc, VectorError) else "web_fetch_failed"
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_fetch_webpage",
+                    arguments={"url": url},
+                    status="blocked" if code in {"web_host_denied", "invalid_url"} else "failed",
+                    duration_ms=duration,
+                    summary=code,
+                )
+            )
+            return f"Webpage fetch failed ({code}): {exc}"
+
+    async def vector_delegate_subagent(specialist: str, task: str) -> str:
+        """Delegate a focused sub-task to a specialized Vector Subagent sharing this turn's ledger.
+
+        Args:
+            specialist: One of 'knowledge_researcher', 'data_analyst', or 'report_writer'.
+            task: Concrete instructions and expected output for the subagent.
+        """
+        started = perf_counter()
+        role = specialist.strip().lower()
+        if role not in SUBAGENT_ROLES:
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_delegate_subagent",
+                    arguments={"specialist": specialist},
+                    status="failed",
+                    duration_ms=0,
+                    summary="unknown_specialist",
+                )
+            )
+            return f"Unknown specialist '{specialist}'. Use one of: {', '.join(SUBAGENT_ROLES)}."
+
+        role_specs = {
+            "knowledge_researcher": (
+                {"rag", "web", "workspace"},
+                True,
+                [
+                    "You are Vector Knowledge Researcher, a specialist subagent.",
+                    "Search internal knowledge and workspace files thoroughly and return concise grounded findings.",
+                    "Always preserve exact [ref:E#] citation tags returned by vector_search_knowledge.",
+                ],
+            ),
+            "data_analyst": (
+                {"sql"},
+                True,
+                [
+                    "You are Vector Data Analyst, a specialist subagent for live SQL analytics.",
+                    "Inspect connections and schemas before querying, run safe read-only SELECTs, and retry once on SQL errors.",
+                    "Always preserve exact [sql:Q#] citation tags returned by vector_query_database.",
+                ],
+            ),
+            "report_writer": (
+                {"workspace"},
+                False,
+                [
+                    "You are Vector Report Writer, a specialist subagent.",
+                    "Draft structured Markdown reports and save them via vector_write_workspace_file.",
+                    "Preserve all [ref:E#] and [sql:Q#] citations supplied in your task brief.",
+                ],
+            ),
+        }
+        sub_groups, sub_ro, sub_instructions = role_specs[role]
+        sub_tools = build_vector_tools(
+            platform,
+            user_id,
+            ledger,
+            default_top_k=default_top_k,
+            default_use_rerank=default_use_rerank,
+            default_rewrite=default_rewrite,
+            default_filters=default_filters,
+            read_only=read_only or sub_ro,
+            enable_subagents=False,
+            include_groups=sub_groups,
+        )
+        try:
+            subagent = Agent(
+                id=f"vector-subagent-{role}",
+                name=f"Vector {role.replace('_', ' ').title()}",
+                model=platform.agent._build_model(),
+                tools=sub_tools,
+                instructions=sub_instructions,
+                tool_call_limit=5,
+                telemetry=False,
+            )
+            output = await subagent.arun(task, stream=False)
+            text = output.content if isinstance(output.content, str) else str(output.content or "")
+            duration = round(1000 * (perf_counter() - started))
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_delegate_subagent",
+                    arguments={"specialist": role, "task": task[:160]},
+                    status="succeeded",
+                    duration_ms=duration,
+                    summary=f"{role} completed ({len(text)} chars)",
+                )
+            )
+            return text or f"{role} produced an empty response."
+        except Exception as exc:
+            duration = round(1000 * (perf_counter() - started))
+            code = exc.code if isinstance(exc, VectorError) else "subagent_failed"
+            ledger.record_step(
+                VectorAgentToolStep(
+                    tool_name="vector_delegate_subagent",
+                    arguments={"specialist": role, "task": task[:160]},
+                    status="failed",
+                    duration_ms=duration,
+                    summary=code,
+                )
+            )
+            return f"Subagent '{role}' failed ({code})."
+
+    tools: list = []
+    if "rag" in groups:
+        tools.append(vector_search_knowledge)
+    if "sql" in groups:
+        tools.extend([vector_list_db_connections, vector_get_db_schema, vector_query_database])
+    if "workspace" in groups:
+        tools.extend([vector_list_workspace_files, vector_read_workspace_file])
+        if not read_only:
+            tools.append(vector_write_workspace_file)
+    if "web" in groups and platform.settings.web_fetch_enabled:
+        tools.append(vector_fetch_webpage)
+    if enable_subagents:
+        tools.append(vector_delegate_subagent)
+    return tools

@@ -33,6 +33,7 @@ dependencies = [
     "mmh3>=5,<6",
     "haystack-ai>=2.10,<3",
     "agno>=2,<3",
+    "mcp>=1.9,<2",
 ]
 
 [project.scripts]
@@ -40,6 +41,7 @@ vector-worker = "vector_rag.worker:main"
 vector-import = "vector_rag.import_dir:main"
 vector-api = "vector_rag.main:main"
 vector-agent-os = "vector_rag.agent.os_app:main"
+vector-mcp = "vector_rag.agent.mcp_server:main"
 vector-redact-index = "vector_rag.remediation:main"
 
 [dependency-groups]

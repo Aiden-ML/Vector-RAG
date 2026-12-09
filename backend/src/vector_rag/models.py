@@ -14,6 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -161,7 +162,10 @@ class ProcessingJob(Owned, Created, Base):
         ),
         ForeignKeyConstraint(["doc_id", "user_id"], ["documents.id", "documents.user_id"]),
         ForeignKeyConstraint(["source_id", "user_id"], ["sources.id", "sources.user_id"]),
-        CheckConstraint("kind IN ('index','project','delete','sync')"),
+        CheckConstraint(
+            "kind IN ('index','project','delete','sync','memory_extract','agent_task')",
+            name="ck_processing_jobs_kind",
+        ),
         CheckConstraint("status IN ('pending','running','succeeded','failed','cancelled')"),
         Index("ix_processing_jobs_claim", "status", "available_at", "lease_expires_at"),
         Index("ix_processing_jobs_owner", "user_id", "created_at", "id"),
@@ -173,6 +177,7 @@ class ProcessingJob(Owned, Created, Base):
     source_id: Mapped[UUID | None]
     table_name: Mapped[str | None] = mapped_column(String(260))
     reconcile_deleted: Mapped[bool] = mapped_column(default=False, server_default="false")
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     attempts: Mapped[int] = mapped_column(default=0)
     fencing_token: Mapped[int] = mapped_column(default=0)

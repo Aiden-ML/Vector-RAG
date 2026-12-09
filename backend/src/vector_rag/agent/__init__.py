@@ -1,4 +1,4 @@
-"""Vector Agent capability package powered by Agno, PostgreSQL, Haystack RAG, and SQL gateway."""
+"""Vector Agent capability layer powered by Agno, Skills, MCP, Subagents, and PG queues."""
 
 from .contracts import (
     VectorAgentCapabilitiesResponse,
@@ -8,13 +8,22 @@ from .contracts import (
     VectorAgentMemoryItem,
     VectorAgentMode,
     VectorAgentSessionDetail,
+    VectorAgentSessionMessage,
     VectorAgentSessionSummary,
+    VectorAgentSkillItem,
+    VectorAgentTaskDetail,
+    VectorAgentTaskSummary,
     VectorAgentToolStep,
+    VectorMCPServerSummary,
+    VectorPlanStep,
     VectorSQLReceipt,
+    VectorWorkspaceFileWriteRequest,
 )
-from .service import VectorAgentService
+from .service import AGENT_DB_SCHEMA, AGENT_ID, VectorAgentService
 
 __all__ = [
+    "AGENT_DB_SCHEMA",
+    "AGENT_ID",
     "VectorAgentCapabilitiesResponse",
     "VectorAgentChatRequest",
     "VectorAgentChatResponse",
@@ -23,7 +32,14 @@ __all__ = [
     "VectorAgentMode",
     "VectorAgentService",
     "VectorAgentSessionDetail",
+    "VectorAgentSessionMessage",
     "VectorAgentSessionSummary",
+    "VectorAgentSkillItem",
+    "VectorAgentTaskDetail",
+    "VectorAgentTaskSummary",
     "VectorAgentToolStep",
+    "VectorMCPServerSummary",
+    "VectorPlanStep",
     "VectorSQLReceipt",
+    "VectorWorkspaceFileWriteRequest",
 ]

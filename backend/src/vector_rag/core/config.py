@@ -44,7 +44,12 @@ class Settings(BaseSettings):
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
     originals_path: Path = Path("./data/originals")
+    skills_path: Path | None = None
     external_db_cidrs: str = ""
+    web_fetch_enabled: bool = True
+    web_allowed_cidrs: str = ""
+    mcp_servers_json: str = ""
+    allow_stdio_mcp: bool = False
     max_upload_bytes: int = Field(default=16 * 1024**2, ge=1024, le=100 * 1024**2)
     max_text_chars: int = Field(default=1_000_000, ge=1000, le=5_000_000)
     max_pdf_pages: int = Field(default=300, ge=1, le=1000)
@@ -65,6 +70,9 @@ class Settings(BaseSettings):
                 raise ValueError
             Fernet(self.fernet_key.get_secret_value().encode())
             for cidr in self.external_db_cidrs.split(","):
+                if cidr.strip():
+                    ip_network(cidr.strip())
+            for cidr in self.web_allowed_cidrs.split(","):
                 if cidr.strip():
                     ip_network(cidr.strip())
             for service_url in (
