@@ -17,6 +17,7 @@ from ..rag.contracts import (
 VectorAgentMode = Literal["auto", "rag_first", "sql_first", "plan", "goal"]
 VectorPermissionMode = Literal["ask_every", "default", "auto", "full_auto"]
 VectorAgentStatus = Literal["succeeded", "partial", "planned", "awaiting_approval", "failed"]
+VectorSubagentRole = Literal["knowledge_researcher", "data_analyst", "report_writer"]
 
 
 class VectorPlanStep(BaseModel):
@@ -46,6 +47,11 @@ class VectorAgentChatRequest(Input):
     max_goal_iterations: int = Field(default=3, ge=1, le=5)
     enable_subagents: bool = True
     enable_mcp: bool = True
+    target_subagent: VectorSubagentRole | None = None
+    selected_db_connection_ids: list[UUID] = Field(default_factory=list, max_length=10)
+    selected_source_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    selected_skills: list[str] = Field(default_factory=list, max_length=10)
+    selected_mcp_servers: list[str] = Field(default_factory=list, max_length=10)
     filters: VectorSearchFilters | None = None
 
     @model_validator(mode="after")
@@ -132,6 +138,47 @@ class VectorAgentPermissionsResponse(BaseModel):
     hard_locked_boundaries: list[str]
 
 
+class VectorResolvedInvocations(BaseModel):
+    """Explicit @mentions (subagent/db/kb) and /commands (skill/mcp) active on this turn."""
+
+    target_subagent: VectorSubagentRole | None = None
+    selected_db_connection_ids: list[UUID] = Field(default_factory=list)
+    selected_source_ids: list[UUID] = Field(default_factory=list)
+    selected_skills: list[str] = Field(default_factory=list)
+    selected_mcp_servers: list[str] = Field(default_factory=list)
+
+
+class VectorMentionItem(BaseModel):
+    """One autocomplete candidate for the frontend '@' menu (subagent / database / knowledge_base)."""
+
+    id: str
+    kind: Literal["subagent", "database", "knowledge_base"]
+    trigger: Literal["@"] = "@"
+    syntax: str
+    label: str
+    description: str = ""
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class VectorCommandItem(BaseModel):
+    """One autocomplete candidate for the frontend '/' menu (skill / mcp)."""
+
+    id: str
+    kind: Literal["skill", "mcp"]
+    trigger: Literal["/"] = "/"
+    syntax: str
+    label: str
+    description: str = ""
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class VectorAgentInvocationsResponse(BaseModel):
+    """Unified owner-scoped catalog for frontend '@' mentions and '/' slash commands."""
+
+    mentions: dict[str, list[VectorMentionItem]]
+    commands: dict[str, list[VectorCommandItem]]
+
+
 class VectorAgentChatResponse(BaseModel):
     """Grounded Vector Agent turn output with tool steps, plan/goal trace, approvals, citations, and usage."""
 
@@ -140,6 +187,7 @@ class VectorAgentChatResponse(BaseModel):
     run_id: str | None = None
     mode: VectorAgentMode
     permission_mode: VectorPermissionMode = "full_auto"
+    invocations: VectorResolvedInvocations | None = None
     answer: str
     citations: list[VectorCitation] = Field(default_factory=list)
     invalid_citations: list[str] = Field(default_factory=list)
@@ -161,6 +209,9 @@ class VectorAgentSessionSummary(BaseModel):
 
     session_id: str
     title: str | None = None
+    parent_session_id: str | None = None
+    branched_from_run_id: str | None = None
+    branched_from_run_index: int | None = None
     created_at: int | None = None
     updated_at: int | None = None
     run_count: int = 0
@@ -171,6 +222,8 @@ class VectorAgentSessionMessage(BaseModel):
 
     role: str
     content: str
+    run_id: str | None = None
+    run_index: int | None = None
     created_at: int | None = None
 
 
@@ -178,6 +231,14 @@ class VectorAgentSessionDetail(VectorAgentSessionSummary):
     """Session summary plus persisted turn messages."""
 
     messages: list[VectorAgentSessionMessage] = Field(default_factory=list)
+
+
+class VectorAgentBranchRequest(Input):
+    """Fork an existing owned session from a specific run_id or 0-based run_index into a new branch."""
+
+    from_run_id: str | None = Field(default=None, max_length=128)
+    from_run_index: int | None = Field(default=None, ge=0, le=500)
+    title: str | None = Field(default=None, max_length=200)
 
 
 class VectorAgentMemoryInput(Input):

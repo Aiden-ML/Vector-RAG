@@ -1,10 +1,12 @@
 """Vector Agent capability layer powered by Agno, Skills, MCP, Subagents, and PG queues."""
 
 from .contracts import (
+    VectorAgentBranchRequest,
     VectorAgentCapabilitiesResponse,
     VectorAgentChatRequest,
     VectorAgentChatResponse,
     VectorAgentContinueRequest,
+    VectorAgentInvocationsResponse,
     VectorAgentMemoryInput,
     VectorAgentMemoryItem,
     VectorAgentMode,
@@ -17,12 +19,16 @@ from .contracts import (
     VectorAgentTaskSummary,
     VectorAgentToolStep,
     VectorApprovalDecision,
+    VectorCommandItem,
     VectorMCPServerSummary,
+    VectorMentionItem,
     VectorPendingApproval,
     VectorPermissionMode,
     VectorPermissionModeSpec,
     VectorPlanStep,
+    VectorResolvedInvocations,
     VectorSQLReceipt,
+    VectorSubagentRole,
     VectorWorkspaceFileWriteRequest,
 )
 from .service import AGENT_DB_SCHEMA, AGENT_ID, VectorAgentService
@@ -30,10 +36,12 @@ from .service import AGENT_DB_SCHEMA, AGENT_ID, VectorAgentService
 __all__ = [
     "AGENT_DB_SCHEMA",
     "AGENT_ID",
+    "VectorAgentBranchRequest",
     "VectorAgentCapabilitiesResponse",
     "VectorAgentChatRequest",
     "VectorAgentChatResponse",
     "VectorAgentContinueRequest",
+    "VectorAgentInvocationsResponse",
     "VectorAgentMemoryInput",
     "VectorAgentMemoryItem",
     "VectorAgentMode",
@@ -47,11 +55,15 @@ __all__ = [
     "VectorAgentTaskSummary",
     "VectorAgentToolStep",
     "VectorApprovalDecision",
+    "VectorCommandItem",
     "VectorMCPServerSummary",
+    "VectorMentionItem",
     "VectorPendingApproval",
     "VectorPermissionMode",
     "VectorPermissionModeSpec",
     "VectorPlanStep",
+    "VectorResolvedInvocations",
     "VectorSQLReceipt",
+    "VectorSubagentRole",
     "VectorWorkspaceFileWriteRequest",
 ]
