@@ -7,10 +7,12 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 
 from .core.errors import VectorError, not_found
-from .models import VERSION_STATES, DocVersion, ProcessingJob
+from .models import VERSION_STATES, DocVersion, ProcessingJob, VectorEvalRun, VectorTrace
 
 router = APIRouter()
 JOB_STATES = ("pending", "running", "succeeded", "failed", "cancelled")
+TRACE_STATES = ("succeeded", "partial", "insufficient_evidence", "planned", "failed")
+EVAL_STATES = ("pending", "running", "succeeded", "failed")
 
 
 @router.get("/metrics", response_class=PlainTextResponse)
@@ -31,6 +33,8 @@ async def read_metrics(request: Request) -> PlainTextResponse:
         for name, model, states in (
             ("vector_jobs", ProcessingJob, JOB_STATES),
             ("vector_document_versions", DocVersion, VERSION_STATES),
+            ("vector_traces", VectorTrace, TRACE_STATES),
+            ("vector_eval_runs", VectorEvalRun, EVAL_STATES),
         ):
             counts = dict(
                 (

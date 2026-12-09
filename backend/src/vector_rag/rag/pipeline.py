@@ -51,6 +51,10 @@ class VectorRAGService:
         self.reranker = VectorRerankClient(platform.settings, platform.http)
         self._pipeline = self._build_pipeline()
 
+    @property
+    def llm_enabled(self) -> bool:
+        return self.llm.enabled
+
     def _build_pipeline(self) -> AsyncPipeline:
         pipeline = AsyncPipeline()
         pipeline.add_component("rewriter", VectorQueryRewriter(self.llm))
@@ -114,7 +118,9 @@ class VectorRAGService:
             )
         return evidences
 
-    async def search(self, user_id: str, request: VectorSearchRequest) -> VectorSearchResponse:
+    async def search(
+        self, user_id: str, request: VectorSearchRequest, *, _emit_trace: bool = True
+    ) -> VectorSearchResponse:
         """Execute the Haystack retrieval pipeline scoped strictly to the authenticated user."""
         started = perf_counter()
         outputs = await self._pipeline.run_async(
@@ -166,21 +172,59 @@ class VectorRAGService:
             rerank_ms=reranker_out["rerank_ms"],
             total_ms=total_ms,
         )
-        return VectorSearchResponse(
+        response = VectorSearchResponse(
             query=request.query.strip(),
             effective_query=rewriter_out["effective_query"],
             evidences=evidences,
             trace=trace,
             warnings=warnings,
         )
+        if _emit_trace:
+            from ..eval_center.telemetry import build_rag_spans
+
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_search",
+                status="succeeded" if evidences else "insufficient_evidence",
+                mode=request.mode,
+                query=response.query,
+                latency_ms=total_ms,
+                spans=build_rag_spans(trace),
+                scores={"retrieval_hit": 1.0 if evidences else 0.0},
+                warnings=warnings,
+            )
+        return response
 
     async def answer(self, user_id: str, request: VectorAnswerRequest) -> VectorAnswerResponse:
         """Retrieve verified Vector evidences and generate a citation-checked grounded answer."""
         if not self.llm.enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
-        retrieval = await self.search(user_id, request)
+        from ..eval_center.contracts import VectorSpanRecord
+        from ..eval_center.telemetry import build_rag_spans, compute_grounding_scores
+
+        started = perf_counter()
+        retrieval = await self.search(user_id, request, _emit_trace=False)
+        spans = build_rag_spans(retrieval.trace)
         if not retrieval.evidences:
+            total_ms = round(1000 * (perf_counter() - started))
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_answer",
+                status="insufficient_evidence",
+                mode=request.mode,
+                query=retrieval.query,
+                answer=INSUFFICIENT_EVIDENCE_MESSAGE,
+                latency_ms=total_ms,
+                spans=spans,
+                scores=compute_grounding_scores(
+                    answer=INSUFFICIENT_EVIDENCE_MESSAGE,
+                    contexts=[],
+                    valid_citations=0,
+                    invalid_citations=0,
+                ),
+                warnings=[*retrieval.warnings, "no_visible_evidence"],
+            )
             return VectorAnswerResponse(
                 status="insufficient_evidence",
                 query=retrieval.query,
@@ -199,15 +243,63 @@ class VectorRAGService:
             retrieval.evidences,
             system_prompt=request.system_prompt,
         )
+        llm_started = perf_counter()
         answer_text, usage = await self.llm.complete(
             messages,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
         )
+        llm_ms = round(1000 * (perf_counter() - llm_started))
         status, citations, invalid, cite_warnings = VectorCitationVerifier.verify(
             answer_text,
             retrieval.evidences,
             strict_citations=request.strict_citations,
+        )
+        spans.append(
+            VectorSpanRecord(
+                span_name="rag.llm_generate",
+                component="VectorLLMClient",
+                openinference_kind="LLM",
+                status="ok",
+                start_ms=retrieval.trace.total_ms,
+                duration_ms=llm_ms,
+                attributes={"model": self.llm.model or "", "total_tokens": usage.total_tokens or 0},
+            )
+        )
+        spans.append(
+            VectorSpanRecord(
+                span_name="rag.citation_verify",
+                component="VectorCitationVerifier",
+                openinference_kind="GUARDRAIL",
+                status="ok" if not invalid else "error",
+                start_ms=retrieval.trace.total_ms + llm_ms,
+                duration_ms=1,
+                attributes={"valid": len(citations), "invalid": len(invalid)},
+            )
+        )
+        total_ms = round(1000 * (perf_counter() - started))
+        warnings = [*retrieval.warnings, *cite_warnings]
+        await self._platform.telemetry.record_trace(
+            user_id=user_id,
+            kind="rag_answer",
+            status=status,
+            mode=request.mode,
+            query=retrieval.query,
+            answer=answer_text,
+            latency_ms=total_ms,
+            prompt_tokens=usage.prompt_tokens or 0,
+            completion_tokens=usage.completion_tokens or 0,
+            total_tokens=usage.total_tokens or 0,
+            citation_count=len(citations),
+            invalid_citation_count=len(invalid),
+            spans=spans,
+            scores=compute_grounding_scores(
+                answer=answer_text,
+                contexts=[ev.parent_content or ev.content for ev in retrieval.evidences],
+                valid_citations=len(citations),
+                invalid_citations=len(invalid),
+            ),
+            warnings=warnings,
         )
         return VectorAnswerResponse(
             status=status,
@@ -219,7 +311,7 @@ class VectorRAGService:
             evidences=retrieval.evidences,
             trace=retrieval.trace,
             usage=usage,
-            warnings=[*retrieval.warnings, *cite_warnings],
+            warnings=warnings,
         )
 
     async def stream_answer(self, user_id: str, request: VectorAnswerRequest) -> AsyncIterator[str]:
@@ -227,7 +319,12 @@ class VectorRAGService:
         if not self.llm.enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
-        retrieval = await self.search(user_id, request)
+        from ..eval_center.contracts import VectorSpanRecord
+        from ..eval_center.telemetry import build_rag_spans, compute_grounding_scores
+
+        started = perf_counter()
+        retrieval = await self.search(user_id, request, _emit_trace=False)
+        spans = build_rag_spans(retrieval.trace)
         yield _sse_event(
             "evidences",
             {
@@ -239,6 +336,24 @@ class VectorRAGService:
             },
         )
         if not retrieval.evidences:
+            total_ms = round(1000 * (perf_counter() - started))
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_stream",
+                status="insufficient_evidence",
+                mode=request.mode,
+                query=retrieval.query,
+                answer=INSUFFICIENT_EVIDENCE_MESSAGE,
+                latency_ms=total_ms,
+                spans=spans,
+                scores=compute_grounding_scores(
+                    answer=INSUFFICIENT_EVIDENCE_MESSAGE,
+                    contexts=[],
+                    valid_citations=0,
+                    invalid_citations=0,
+                ),
+                warnings=[*retrieval.warnings, "no_visible_evidence"],
+            )
             yield _sse_event(
                 "final",
                 VectorAnswerResponse(
@@ -263,6 +378,7 @@ class VectorRAGService:
         )
         chunks: list[str] = []
         final_usage = VectorTokenUsage()
+        llm_started = perf_counter()
         try:
             async for delta, usage in self.llm.stream(
                 messages,
@@ -275,14 +391,63 @@ class VectorRAGService:
                 if usage is not None:
                     final_usage = usage
         except VectorError as exc:
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="rag_stream",
+                status="failed",
+                mode=request.mode,
+                query=retrieval.query,
+                latency_ms=round(1000 * (perf_counter() - started)),
+                spans=spans,
+                warnings=[*retrieval.warnings, exc.code],
+            )
             yield _sse_event("error", {"code": exc.code, "message": str(exc)})
             return
 
+        llm_ms = round(1000 * (perf_counter() - llm_started))
         full_answer = "".join(chunks)
         status, citations, invalid, cite_warnings = VectorCitationVerifier.verify(
             full_answer,
             retrieval.evidences,
             strict_citations=request.strict_citations,
+        )
+        spans.append(
+            VectorSpanRecord(
+                span_name="rag.llm_stream",
+                component="VectorLLMClient",
+                openinference_kind="LLM",
+                status="ok",
+                start_ms=retrieval.trace.total_ms,
+                duration_ms=llm_ms,
+                attributes={
+                    "model": self.llm.model or "",
+                    "total_tokens": final_usage.total_tokens or 0,
+                },
+            )
+        )
+        total_ms = round(1000 * (perf_counter() - started))
+        warnings = [*retrieval.warnings, *cite_warnings]
+        await self._platform.telemetry.record_trace(
+            user_id=user_id,
+            kind="rag_stream",
+            status=status,
+            mode=request.mode,
+            query=retrieval.query,
+            answer=full_answer,
+            latency_ms=total_ms,
+            prompt_tokens=final_usage.prompt_tokens or 0,
+            completion_tokens=final_usage.completion_tokens or 0,
+            total_tokens=final_usage.total_tokens or 0,
+            citation_count=len(citations),
+            invalid_citation_count=len(invalid),
+            spans=spans,
+            scores=compute_grounding_scores(
+                answer=full_answer,
+                contexts=[ev.parent_content or ev.content for ev in retrieval.evidences],
+                valid_citations=len(citations),
+                invalid_citations=len(invalid),
+            ),
+            warnings=warnings,
         )
         yield _sse_event(
             "final",
@@ -296,6 +461,6 @@ class VectorRAGService:
                 evidences=retrieval.evidences,
                 trace=retrieval.trace,
                 usage=final_usage,
-                warnings=[*retrieval.warnings, *cite_warnings],
+                warnings=warnings,
             ).model_dump(mode="json"),
         )

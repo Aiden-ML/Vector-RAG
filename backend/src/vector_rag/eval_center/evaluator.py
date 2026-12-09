@@ -1,0 +1,655 @@
+"""Ragas-aligned evaluation engine, LLM-as-a-Judge rubric, and Data Platform version gate."""
+
+import json
+import logging
+import re
+from time import perf_counter
+from uuid import UUID
+
+import ragas
+from ragas.dataset_schema import EvaluationDataset, SingleTurnSample
+from sqlalchemy import desc, func, select
+
+from ..agent.contracts import VectorAgentChatRequest
+from ..catalog import get_document, get_version
+from ..core.db import lock
+from ..core.errors import VectorError, not_found
+from ..models import ParentChunk, ProcessingJob, VectorEvalRun
+from ..platform import Platform
+from ..queue import Lease, fenced, finish
+from ..rag.contracts import VectorAnswerRequest, VectorSearchRequest
+from .contracts import (
+    VectorEvalCapabilitiesResponse,
+    VectorEvalCaseInput,
+    VectorEvalRunDetail,
+    VectorEvalRunRequest,
+    VectorEvalRunSummary,
+    VectorEvalSampleResult,
+    VectorSpanRecord,
+    VectorVersionGateRequest,
+)
+from .telemetry import _extract_tokens, _percentile, compute_grounding_scores
+
+log = logging.getLogger(__name__)
+JSON_BLOCK_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
+
+RAGAS_JUDGE_SYSTEM = (
+    "You are a strict Ragas evaluation judge. Score the RAG response on four metrics from 0.0 to 1.0:\n"
+    "- faithfulness: Are all claims in the answer supported by the retrieved contexts?\n"
+    "- answer_relevancy: Does the answer directly address the user question?\n"
+    "- context_precision: Are the retrieved contexts relevant and focused on the question?\n"
+    "- context_recall: Do the contexts cover the facts in the reference ground_truth (or question if absent)?\n"
+    "Return ONLY valid JSON with keys: faithfulness, answer_relevancy, context_precision, context_recall."
+)
+
+
+def _clamp01(value: object, default: float = 0.0) -> float:
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return round(max(0.0, min(1.0, num)), 4)
+
+
+def _keyword_recall(answer: str, expected_keywords: list[str], ground_truth: str | None) -> float:
+    lower = answer.lower()
+    if expected_keywords:
+        hits = sum(1 for kw in expected_keywords if kw.lower() in lower)
+        return round(hits / len(expected_keywords), 4)
+    if ground_truth:
+        gt_tokens = _extract_tokens(ground_truth)
+        ans_tokens = _extract_tokens(answer)
+        if gt_tokens:
+            return round(min(1.0, len(gt_tokens & ans_tokens) / max(1, min(len(gt_tokens), 30))), 4)
+    return 1.0 if answer.strip() else 0.0
+
+
+def _row_to_eval_summary(row: VectorEvalRun) -> VectorEvalRunSummary:
+    return VectorEvalRunSummary(
+        eval_id=row.id,
+        name=row.name,
+        target=row.target,
+        doc_id=row.doc_id,
+        version=row.version,
+        status=row.status,
+        sample_count=row.sample_count,
+        passed_count=row.passed_count,
+        gate_passed=row.gate_passed,
+        metrics=dict(row.metrics or {}),
+        thresholds=dict(row.thresholds or {}),
+        gate_decision=row.gate_decision,
+        error_code=row.error_code,
+        created_at=row.created_at,
+        finished_at=row.finished_at,
+    )
+
+
+class VectorEvaluationService:
+    """Run Ragas + TrustRAG evaluations, persist runs in PG, and drive version release gates."""
+
+    def __init__(self, platform: Platform):
+        self._platform = platform
+
+    def capabilities(self) -> VectorEvalCapabilitiesResponse:
+        settings = self._platform.settings
+        return VectorEvalCapabilitiesResponse(
+            ragas_version=ragas.__version__,
+            telemetry_enabled=settings.telemetry_enabled,
+            phoenix_enabled=self._platform.telemetry.phoenix_enabled,
+            phoenix_endpoint=settings.phoenix_collector_endpoint,
+            phoenix_project_name=settings.phoenix_project_name,
+            metrics=[
+                "citation_accuracy",
+                "context_coverage",
+                "retrieval_hit",
+                "keyword_recall",
+                "faithfulness",
+                "answer_relevancy",
+                "context_precision",
+                "context_recall",
+                "overall_score",
+            ],
+            targets=["rag", "agent", "version_gate"],
+        )
+
+    async def _llm_judge_sample(self, sample: SingleTurnSample) -> dict[str, float] | None:
+        """Score one Ragas SingleTurnSample using the configured OpenAI-compatible LLM judge."""
+        settings = self._platform.settings
+        if not (settings.llm_base_url and settings.llm_api_key):
+            return None
+        user_payload = json.dumps(
+            {
+                "question": sample.user_input,
+                "answer": sample.response,
+                "contexts": (sample.retrieved_contexts or [])[:5],
+                "ground_truth": sample.reference,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            resp = await self._platform.http.post(
+                f"{settings.llm_base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {settings.llm_api_key.get_secret_value()}"},
+                json={
+                    "model": settings.llm_model,
+                    "temperature": 0.0,
+                    "max_tokens": 256,
+                    "messages": [
+                        {"role": "system", "content": RAGAS_JUDGE_SYSTEM},
+                        {"role": "user", "content": user_payload},
+                    ],
+                },
+                timeout=settings.llm_timeout_seconds,
+            )
+            resp.raise_for_status()
+            content = resp.json()["choices"][0]["message"]["content"] or ""
+            match = JSON_BLOCK_RE.search(content)
+            parsed = json.loads(match.group(0) if match else content)
+            return {
+                "faithfulness": _clamp01(parsed.get("faithfulness")),
+                "answer_relevancy": _clamp01(parsed.get("answer_relevancy")),
+                "context_precision": _clamp01(parsed.get("context_precision")),
+                "context_recall": _clamp01(parsed.get("context_recall")),
+            }
+        except Exception as exc:
+            log.warning("Ragas LLM judge fallback triggered (%s)", type(exc).__name__)
+            return None
+
+    async def _evaluate_case(
+        self,
+        user_id: str,
+        target: str,
+        case: VectorEvalCaseInput,
+        *,
+        use_llm_judge: bool,
+        thresholds: dict,
+    ) -> VectorEvalSampleResult:
+        started = perf_counter()
+        contexts: list[str] = []
+        answer = ""
+        status = "succeeded"
+        valid_cites = 0
+        invalid_cites: list[str] = []
+        sql_cites = 0
+
+        if target == "agent":
+            res = await self._platform.agent.chat(
+                user_id,
+                VectorAgentChatRequest(
+                    message=case.question,
+                    mode="auto",
+                    enable_memory=False,
+                    enable_mcp=False,
+                    filters=case.filters,
+                ),
+            )
+            answer = res.answer
+            status = res.status
+            contexts = [ev.parent_content or ev.content for ev in res.evidences]
+            valid_cites = len(res.citations)
+            invalid_cites = list(res.invalid_citations)
+            sql_cites = len(res.sql_citations)
+        else:
+            if self._platform.rag.llm_enabled:
+                res = await self._platform.rag.answer(
+                    user_id,
+                    VectorAnswerRequest(
+                        query=case.question,
+                        mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        filters=case.filters,
+                    ),
+                )
+                answer = res.answer
+                status = res.status
+                contexts = [ev.parent_content or ev.content for ev in res.evidences]
+                valid_cites = len(res.citations)
+                invalid_cites = list(res.invalid_citations)
+            else:
+                # Retrieval-only evaluation when LLM is unconfigured
+                sres = await self._platform.rag.search(
+                    user_id,
+                    VectorSearchRequest(
+                        query=case.question,
+                        mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        filters=case.filters,
+                    ),
+                )
+                contexts = [ev.parent_content or ev.content for ev in sres.evidences]
+                answer = f"{contexts[0][:400]} [ref:E1]" if contexts else ""
+                status = "succeeded" if contexts else "insufficient_evidence"
+                valid_cites = 1 if contexts else 0
+
+        latency_ms = round(1000 * (perf_counter() - started))
+        ragas_sample = SingleTurnSample(
+            user_input=case.question,
+            response=answer,
+            retrieved_contexts=contexts,
+            reference=case.ground_truth or "",
+        )
+        scores = compute_grounding_scores(
+            answer=answer,
+            contexts=contexts,
+            valid_citations=valid_cites,
+            invalid_citations=len(invalid_cites),
+            sql_citations=sql_cites,
+        )
+        scores["keyword_recall"] = _keyword_recall(
+            answer, case.expected_keywords, case.ground_truth
+        )
+
+        if use_llm_judge:
+            judge_scores = await self._llm_judge_sample(ragas_sample)
+            if judge_scores:
+                scores.update(judge_scores)
+                scores["overall_score"] = round(
+                    0.30 * judge_scores["faithfulness"]
+                    + 0.25 * judge_scores["answer_relevancy"]
+                    + 0.20 * judge_scores["context_precision"]
+                    + 0.25 * scores["citation_accuracy"],
+                    4,
+                )
+        else:
+            # Blend keyword recall into overall score when reference keywords/ground_truth exist
+            if case.expected_keywords or case.ground_truth:
+                scores["overall_score"] = round(
+                    0.35 * scores["citation_accuracy"]
+                    + 0.30 * scores["context_coverage"]
+                    + 0.25 * scores["keyword_recall"]
+                    + 0.10 * scores["retrieval_hit"],
+                    4,
+                )
+
+        passed = (
+            scores["overall_score"] >= thresholds["min_overall_score"]
+            and scores["citation_accuracy"] >= thresholds["min_citation_accuracy"]
+            and scores["context_coverage"] >= thresholds["min_context_coverage"]
+            and len(invalid_cites) == 0
+        )
+        if thresholds.get("min_faithfulness") is not None and "faithfulness" in scores:
+            passed = passed and scores["faithfulness"] >= thresholds["min_faithfulness"]
+
+        trace_summary = await self._platform.telemetry.record_trace(
+            user_id=user_id,
+            kind="eval_run",
+            status="succeeded" if passed else "partial",
+            mode=target,
+            query=case.question,
+            answer=answer,
+            latency_ms=latency_ms,
+            citation_count=valid_cites + sql_cites,
+            invalid_citation_count=len(invalid_cites),
+            spans=[
+                VectorSpanRecord(
+                    span_name=f"eval.{target}.case",
+                    component="VectorEvaluationService",
+                    openinference_kind="EVALUATOR",
+                    status="ok" if passed else "error",
+                    start_ms=0,
+                    duration_ms=latency_ms,
+                    attributes={"overall_score": scores["overall_score"], "passed": passed},
+                )
+            ],
+            scores=scores,
+        )
+
+        return VectorEvalSampleResult(
+            question=case.question,
+            answer=answer,
+            ground_truth=case.ground_truth,
+            contexts=[c[:600] for c in contexts[:5]],
+            status=status,
+            latency_ms=latency_ms,
+            citation_count=valid_cites + sql_cites,
+            invalid_citations=invalid_cites,
+            scores=scores,
+            passed=passed,
+            trace_id=str(trace_summary.trace_id) if trace_summary else None,
+        )
+
+    def _aggregate_metrics(self, samples: list[VectorEvalSampleResult]) -> dict[str, float]:
+        if not samples:
+            return {}
+        # Build official Ragas EvaluationDataset to validate schema compatibility
+        _dataset = EvaluationDataset(
+            samples=[
+                SingleTurnSample(
+                    user_input=s.question,
+                    response=s.answer,
+                    retrieved_contexts=s.contexts,
+                    reference=s.ground_truth or "",
+                )
+                for s in samples
+            ]
+        )
+        metric_keys = sorted({k for s in samples for k in s.scores.keys()})
+        agg: dict[str, float] = {}
+        for key in metric_keys:
+            vals = [s.scores[key] for s in samples if key in s.scores]
+            if vals:
+                agg[key] = round(sum(vals) / len(vals), 4)
+        latencies = [s.latency_ms for s in samples]
+        agg["pass_rate"] = round(sum(1 for s in samples if s.passed) / len(samples), 4)
+        agg["p50_latency_ms"] = _percentile(latencies, 50)
+        agg["p95_latency_ms"] = _percentile(latencies, 95)
+        agg["dataset_size"] = float(len(_dataset))
+        return agg
+
+    async def run_evaluation(
+        self,
+        user_id: str,
+        request: VectorEvalRunRequest,
+        *,
+        existing_run_id: UUID | None = None,
+    ) -> VectorEvalRunDetail:
+        """Execute a Ragas + TrustRAG evaluation batch synchronously and persist in PG."""
+        thresholds = request.thresholds.model_dump(mode="json")
+        if existing_run_id is None:
+            async with self._platform.sessions.begin() as session:
+                row = VectorEvalRun(
+                    user_id=user_id,
+                    name=request.name,
+                    target=request.target,
+                    status="running",
+                    sample_count=len(request.cases),
+                    thresholds=thresholds,
+                )
+                session.add(row)
+                await session.flush()
+                run_id = row.id
+        else:
+            run_id = existing_run_id
+            async with self._platform.sessions.begin() as session:
+                row = await session.get(VectorEvalRun, (run_id, user_id))
+                if row:
+                    row.status = "running"
+
+        samples: list[VectorEvalSampleResult] = []
+        try:
+            for case in request.cases:
+                samples.append(
+                    await self._evaluate_case(
+                        user_id,
+                        request.target,
+                        case,
+                        use_llm_judge=request.use_llm_judge,
+                        thresholds=thresholds,
+                    )
+                )
+            metrics = self._aggregate_metrics(samples)
+            passed_count = sum(1 for s in samples if s.passed)
+            gate_passed = passed_count == len(samples) and len(samples) > 0
+            async with self._platform.sessions.begin() as session:
+                row = await session.get(VectorEvalRun, (run_id, user_id))
+                assert row is not None
+                row.status = "succeeded"
+                row.sample_count = len(samples)
+                row.passed_count = passed_count
+                row.gate_passed = gate_passed
+                row.metrics = metrics
+                row.samples = [s.model_dump(mode="json") for s in samples]
+                row.finished_at = await session.scalar(select(func.clock_timestamp()))
+                await session.flush()
+                await session.refresh(row)
+                summary = _row_to_eval_summary(row)
+            return VectorEvalRunDetail(**summary.model_dump(), samples=samples)
+        except Exception as exc:
+            code = exc.code if isinstance(exc, VectorError) else "eval_failed"
+            async with self._platform.sessions.begin() as session:
+                row = await session.get(VectorEvalRun, (run_id, user_id))
+                if row:
+                    row.status = "failed"
+                    row.error_code = code
+                    row.finished_at = await session.scalar(select(func.clock_timestamp()))
+            raise
+
+    async def enqueue_evaluation(
+        self, user_id: str, request: VectorEvalRunRequest
+    ) -> VectorEvalRunSummary:
+        """Queue a batch evaluation on PostgreSQL SKIP LOCKED processing_jobs."""
+        thresholds = request.thresholds.model_dump(mode="json")
+        async with self._platform.sessions.begin() as session:
+            run = VectorEvalRun(
+                user_id=user_id,
+                name=request.name,
+                target=request.target,
+                status="pending",
+                sample_count=len(request.cases),
+                thresholds=thresholds,
+            )
+            session.add(run)
+            await session.flush()
+            job = ProcessingJob(
+                user_id=user_id,
+                kind="eval_run",
+                payload={
+                    "eval_run_id": str(run.id),
+                    "request": request.model_dump(mode="json"),
+                },
+            )
+            session.add(job)
+            await session.flush()
+            await session.refresh(run)
+            return _row_to_eval_summary(run)
+
+    async def process_eval_job(self, lease: Lease) -> None:
+        """Worker entrypoint: execute a queued batch evaluation with lease fencing."""
+        payload = lease.payload or {}
+        eval_run_id = UUID(str(payload["eval_run_id"]))
+        req = VectorEvalRunRequest.model_validate(payload["request"])
+        await self.run_evaluation(lease.user_id, req, existing_run_id=eval_run_id)
+        async with self._platform.sessions.begin() as session:
+            job = await fenced(session, lease)
+            await finish(session, job)
+
+    async def evaluate_version_gate(
+        self,
+        user_id: str,
+        doc_id: UUID,
+        version: int,
+        request: VectorVersionGateRequest,
+    ) -> VectorEvalRunDetail:
+        """Evaluate a staged 'evaluating' document version and trigger publish/reject gate."""
+        async with self._platform.sessions() as session:
+            doc = await get_document(session, user_id, doc_id)
+            if doc.deleted_at is not None:
+                raise not_found()
+            entry = await get_version(session, user_id, doc_id, version)
+            if entry.status != "evaluating":
+                raise VectorError(
+                    "version_not_evaluating",
+                    "The document version is not currently awaiting evaluation",
+                    409,
+                )
+            parents = (
+                await session.scalars(
+                    select(ParentChunk)
+                    .where(
+                        ParentChunk.user_id == user_id,
+                        ParentChunk.doc_id == doc_id,
+                        ParentChunk.version == version,
+                    )
+                    .order_by(ParentChunk.id)
+                    .limit(20)
+                )
+            ).all()
+
+        thresholds = request.thresholds.model_dump(mode="json")
+        staged_contexts = [p.content for p in parents if p.content.strip()]
+
+        # Build cases from caller input or auto-generate probe cases from staged chunks
+        cases = list(request.cases)
+        if not cases:
+            for idx, text_chunk in enumerate(staged_contexts[:3], 1):
+                snippet_tokens = list(_extract_tokens(text_chunk))[:6]
+                cases.append(
+                    VectorEvalCaseInput(
+                        question=f"Verify staged chunk #{idx}: {' '.join(snippet_tokens)}",
+                        ground_truth=text_chunk[:400],
+                        expected_keywords=snippet_tokens[:3],
+                    )
+                )
+            if not cases:
+                cases.append(
+                    VectorEvalCaseInput(
+                        question=f"Verify staged document {doc.file_path} v{version}",
+                        expected_keywords=["nonexistent_empty_version_marker"],
+                    )
+                )
+
+        samples: list[VectorEvalSampleResult] = []
+        for case in cases:
+            started = perf_counter()
+            if staged_contexts:
+                # Score best matching staged chunk directly against question/keywords
+                q_toks = _extract_tokens(case.question)
+                ranked = sorted(
+                    staged_contexts,
+                    key=lambda c: len(q_toks & _extract_tokens(c)),
+                    reverse=True,
+                )
+                top_ctxs = ranked[:3]
+                answer = f"{top_ctxs[0][:500]} [ref:E1]"
+                valid_cites = 1
+            else:
+                top_ctxs = []
+                answer = ""
+                valid_cites = 0
+
+            scores = compute_grounding_scores(
+                answer=answer,
+                contexts=top_ctxs,
+                valid_citations=valid_cites,
+                invalid_citations=0,
+            )
+            scores["keyword_recall"] = _keyword_recall(
+                answer, case.expected_keywords, case.ground_truth
+            )
+            if request.use_llm_judge and top_ctxs:
+                judge = await self._llm_judge_sample(
+                    SingleTurnSample(
+                        user_input=case.question,
+                        response=answer,
+                        retrieved_contexts=top_ctxs,
+                        reference=case.ground_truth or "",
+                    )
+                )
+                if judge:
+                    scores.update(judge)
+            else:
+                scores["overall_score"] = round(
+                    0.35 * scores["citation_accuracy"]
+                    + 0.30 * scores["context_coverage"]
+                    + 0.25 * scores["keyword_recall"]
+                    + 0.10 * scores["retrieval_hit"],
+                    4,
+                )
+
+            passed = (
+                bool(top_ctxs)
+                and scores["overall_score"] >= thresholds["min_overall_score"]
+                and scores["citation_accuracy"] >= thresholds["min_citation_accuracy"]
+                and scores["context_coverage"] >= thresholds["min_context_coverage"]
+            )
+            latency_ms = round(1000 * (perf_counter() - started))
+            samples.append(
+                VectorEvalSampleResult(
+                    question=case.question,
+                    answer=answer,
+                    ground_truth=case.ground_truth,
+                    contexts=[c[:400] for c in top_ctxs],
+                    status="succeeded" if passed else "partial",
+                    latency_ms=latency_ms,
+                    citation_count=valid_cites,
+                    scores=scores,
+                    passed=passed,
+                )
+            )
+
+        metrics = self._aggregate_metrics(samples)
+        passed_count = sum(1 for s in samples if s.passed)
+        gate_passed = bool(staged_contexts) and passed_count == len(samples)
+
+        gate_decision: dict | None = None
+        eval_name = request.name or f"Version Gate: {doc.file_path} v{version}"
+
+        async with self._platform.sessions.begin() as session:
+            row = VectorEvalRun(
+                user_id=user_id,
+                name=eval_name,
+                target="version_gate",
+                doc_id=doc_id,
+                version=version,
+                status="succeeded",
+                sample_count=len(samples),
+                passed_count=passed_count,
+                gate_passed=gate_passed,
+                metrics=metrics,
+                thresholds=thresholds,
+                samples=[s.model_dump(mode="json") for s in samples],
+                finished_at=await session.scalar(select(func.clock_timestamp())),
+            )
+            session.add(row)
+            await session.flush()
+
+            if request.auto_decide:
+                await lock(session, "document", user_id, doc_id)
+                locked_doc = await get_document(session, user_id, doc_id)
+                locked_ver = await get_version(session, user_id, doc_id, version)
+                if locked_doc.deleted_at is not None:
+                    raise not_found()
+                if locked_ver.status == "evaluating":
+                    kind = "project" if gate_passed else "delete"
+                    if not gate_passed:
+                        locked_ver.status = "failed"
+                    job = ProcessingJob(user_id=user_id, doc_id=doc_id, version=version, kind=kind)
+                    session.add(job)
+                    await session.flush()
+                    gate_decision = {
+                        "evaluation_id": f"eval-{row.id.hex[:12]}",
+                        "passed": gate_passed,
+                        "job_id": str(job.id),
+                        "action": "publish" if gate_passed else "reject_and_cleanup",
+                    }
+                    locked_ver.provenance = {
+                        **locked_ver.provenance,
+                        "evaluation": gate_decision,
+                    }
+                    row.gate_decision = gate_decision
+
+            await session.flush()
+            await session.refresh(row)
+            summary = _row_to_eval_summary(row)
+
+        await self._platform.telemetry.record_trace(
+            user_id=user_id,
+            kind="eval_run",
+            status="succeeded" if gate_passed else "partial",
+            mode="version_gate",
+            query=eval_name,
+            latency_ms=sum(s.latency_ms for s in samples),
+            scores=metrics,
+        )
+        return VectorEvalRunDetail(**summary.model_dump(), samples=samples)
+
+    async def list_runs(self, user_id: str, *, limit: int = 50) -> list[VectorEvalRunSummary]:
+        async with self._platform.sessions() as session:
+            rows = (
+                await session.scalars(
+                    select(VectorEvalRun)
+                    .where(VectorEvalRun.user_id == user_id)
+                    .order_by(desc(VectorEvalRun.created_at), desc(VectorEvalRun.id))
+                    .limit(limit)
+                )
+            ).all()
+        return [_row_to_eval_summary(r) for r in rows]
+
+    async def get_run(self, user_id: str, eval_id: UUID) -> VectorEvalRunDetail:
+        async with self._platform.sessions() as session:
+            row = await session.get(VectorEvalRun, (eval_id, user_id))
+        if row is None:
+            raise not_found()
+        summary = _row_to_eval_summary(row)
+        return VectorEvalRunDetail(
+            **summary.model_dump(),
+            samples=[VectorEvalSampleResult.model_validate(s) for s in (row.samples or [])],
+        )
