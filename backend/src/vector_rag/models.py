@@ -163,7 +163,7 @@ class ProcessingJob(Owned, Created, Base):
         ForeignKeyConstraint(["doc_id", "user_id"], ["documents.id", "documents.user_id"]),
         ForeignKeyConstraint(["source_id", "user_id"], ["sources.id", "sources.user_id"]),
         CheckConstraint(
-            "kind IN ('index','project','delete','sync','memory_extract','agent_task')",
+            "kind IN ('index','project','delete','sync','memory_extract','agent_task','eval_run')",
             name="ck_processing_jobs_kind",
         ),
         CheckConstraint("status IN ('pending','running','succeeded','failed','cancelled')"),
@@ -244,3 +244,58 @@ class SQLAudit(Owned, Created, Base):
     status: Mapped[str] = mapped_column(String(16))
     duration_ms: Mapped[int]
     row_count: Mapped[int]
+
+
+class VectorTrace(Owned, Created, Base):
+    """Full-link execution trace with child spans, token usage, and live grounding scores."""
+
+    __tablename__ = "vector_traces"
+    __table_args__ = (
+        Index("ix_vector_traces_owner_recent", "user_id", "created_at", "id"),
+        Index("ix_vector_traces_owner_kind", "user_id", "kind"),
+    )
+    otel_trace_id: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32))
+    session_id: Mapped[str | None] = mapped_column(String(128))
+    mode: Mapped[str | None] = mapped_column(String(32))
+    query: Mapped[str] = mapped_column(Text)
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    prompt_tokens: Mapped[int] = mapped_column(default=0)
+    completion_tokens: Mapped[int] = mapped_column(default=0)
+    total_tokens: Mapped[int] = mapped_column(default=0)
+    citation_count: Mapped[int] = mapped_column(default=0)
+    invalid_citation_count: Mapped[int] = mapped_column(default=0)
+    tool_count: Mapped[int] = mapped_column(default=0)
+    spans: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    scores: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    warnings: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+
+
+class VectorEvalRun(Owned, Created, Base):
+    """Persisted Ragas / TrustRAG evaluation run and optional version release-gate decision."""
+
+    __tablename__ = "vector_eval_runs"
+    __table_args__ = (
+        CheckConstraint("target IN ('rag','agent','version_gate')", name="ck_vector_eval_target"),
+        CheckConstraint(
+            "status IN ('pending','running','succeeded','failed')", name="ck_vector_eval_status"
+        ),
+        Index("ix_vector_eval_runs_owner_recent", "user_id", "created_at", "id"),
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    target: Mapped[str] = mapped_column(String(32))
+    doc_id: Mapped[UUID | None]
+    version: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    sample_count: Mapped[int] = mapped_column(default=0)
+    passed_count: Mapped[int] = mapped_column(default=0)
+    gate_passed: Mapped[bool | None]
+    metrics: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    thresholds: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    gate_decision: Mapped[dict | None] = mapped_column(JSONB)
+    samples: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    finished_at: Mapped[datetime | None]

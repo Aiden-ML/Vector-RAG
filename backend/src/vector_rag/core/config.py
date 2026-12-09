@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     evaluation_enabled: bool = False
     evaluation_token: SecretStr | None = None
     metrics_token: SecretStr | None = None
+    telemetry_enabled: bool = True
+    phoenix_collector_endpoint: str | None = None
+    phoenix_project_name: str = "vector-rag"
     lease_seconds: int = Field(default=90, ge=15, le=900)
     max_attempts: int = Field(default=4, ge=1, le=12)
     embedding_batch_size: int = Field(default=32, ge=1, le=100)
@@ -78,7 +81,15 @@ class Settings(BaseSettings):
             for service_url in (
                 self.embedding_base_url,
                 self.qdrant_url,
-                *(u for u in (self.llm_base_url, self.rerank_base_url) if u is not None),
+                *(
+                    u
+                    for u in (
+                        self.llm_base_url,
+                        self.rerank_base_url,
+                        self.phoenix_collector_endpoint,
+                    )
+                    if u is not None
+                ),
             ):
                 parsed = urlsplit(service_url)
                 if (
