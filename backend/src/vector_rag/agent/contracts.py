@@ -15,7 +15,8 @@ from ..rag.contracts import (
 )
 
 VectorAgentMode = Literal["auto", "rag_first", "sql_first", "plan", "goal"]
-VectorAgentStatus = Literal["succeeded", "partial", "planned", "failed"]
+VectorPermissionMode = Literal["ask_every", "default", "auto", "full_auto"]
+VectorAgentStatus = Literal["succeeded", "partial", "planned", "awaiting_approval", "failed"]
 
 
 class VectorPlanStep(BaseModel):
@@ -33,12 +34,14 @@ class VectorAgentChatRequest(Input):
     message: str = Field(min_length=1, max_length=8000)
     session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
     mode: VectorAgentMode = "auto"
+    permission_mode: VectorPermissionMode = "full_auto"
     top_k: int = Field(default=5, ge=1, le=20)
     use_rerank: bool = False
     rewrite_query: bool = False
     strict_citations: bool = True
     enable_memory: bool = True
     async_memory: bool = True
+    enable_guardrails: bool = True
     execute_plan: bool = False
     max_goal_iterations: int = Field(default=3, ge=1, le=5)
     enable_subagents: bool = True
@@ -72,13 +75,71 @@ class VectorSQLReceipt(BaseModel):
     duration_ms: int
 
 
+class VectorPendingApproval(BaseModel):
+    """One Agno RunRequirement paused awaiting user confirmation before tool execution."""
+
+    tool_call_id: str
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    risk_level: Literal["read_internal", "read_external", "write_or_delegate"] = "write_or_delegate"
+    pause_type: str = "confirmation"
+    requires_confirmation: bool = True
+
+
+class VectorApprovalDecision(Input):
+    """User approve/reject decision for one paused Agno tool call."""
+
+    tool_call_id: str = Field(min_length=1, max_length=200)
+    approved: bool
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class VectorAgentContinueRequest(Input):
+    """Resume a paused Agno run after user confirms or rejects pending tool requirements."""
+
+    session_id: str = Field(
+        min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+    )
+    permission_mode: VectorPermissionMode = "auto"
+    decisions: list[VectorApprovalDecision] = Field(min_length=1, max_length=20)
+    strict_citations: bool = True
+    enable_memory: bool = True
+    async_memory: bool = True
+    enable_subagents: bool = True
+    enable_mcp: bool = True
+
+
+class VectorPermissionModeSpec(BaseModel):
+    """Frontend-ready metadata describing one Vector Agent permission tier."""
+
+    mode: VectorPermissionMode
+    label: str
+    label_en: str
+    description: str
+    default_for_ui: bool = False
+    requires_confirmation_risks: list[str] = Field(default_factory=list)
+
+
+class VectorAgentPermissionsResponse(BaseModel):
+    """Complete permission policy schema, Agno approval types, tool risk matrix, and locked guardrails."""
+
+    modes: list[VectorPermissionModeSpec]
+    agno_approval_types: list[str]
+    agno_pause_types: list[str]
+    tool_risks: dict[str, str]
+    guardrails_enabled: bool
+    guardrails: list[str]
+    hard_locked_boundaries: list[str]
+
+
 class VectorAgentChatResponse(BaseModel):
-    """Grounded Vector Agent turn output with tool steps, plan/goal trace, citations, and usage."""
+    """Grounded Vector Agent turn output with tool steps, plan/goal trace, approvals, citations, and usage."""
 
     status: VectorAgentStatus
     session_id: str
     run_id: str | None = None
     mode: VectorAgentMode
+    permission_mode: VectorPermissionMode = "full_auto"
     answer: str
     citations: list[VectorCitation] = Field(default_factory=list)
     invalid_citations: list[str] = Field(default_factory=list)
@@ -87,6 +148,7 @@ class VectorAgentChatResponse(BaseModel):
     sql_receipts: list[VectorSQLReceipt] = Field(default_factory=list)
     steps: list[VectorAgentToolStep] = Field(default_factory=list)
     plan: list[VectorPlanStep] = Field(default_factory=list)
+    pending_approvals: list[VectorPendingApproval] = Field(default_factory=list)
     iterations: int = 1
     artifacts_written: list[str] = Field(default_factory=list)
     memory_job_id: UUID | None = None
@@ -190,7 +252,11 @@ class VectorAgentCapabilitiesResponse(BaseModel):
     task_queue: bool = True
     workspace_enabled: bool = True
     web_fetch_enabled: bool = True
+    guardrails_enabled: bool = True
     modes: list[VectorAgentMode]
+    permission_modes: list[VectorPermissionMode] = Field(
+        default_factory=lambda: ["ask_every", "default", "auto", "full_auto"]
+    )
     tools: list[str]
     subagents: list[str] = Field(default_factory=list)
     skills: list[VectorAgentSkillItem] = Field(default_factory=list)
