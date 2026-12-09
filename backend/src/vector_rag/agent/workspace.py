@@ -2,13 +2,15 @@
 
 import hashlib
 import mimetypes
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
+from uuid import UUID
 
 from sqlalchemy import select
 
 from ..core.errors import VectorError, not_found
-from ..models import Document, DocVersion, ParentChunk
+from ..models import Document, DocVersion, ParentChunk, Source
 from ..platform import Platform
 
 WorkspaceScope = Literal["knowledge", "artifacts"]
@@ -127,30 +129,49 @@ async def build_workspace_tree(
     if scope in {"all", "knowledge"}:
         knowledge_map: dict[str, Any] = {}
         async with platform.sessions() as session:
-            docs = (
-                await session.scalars(
-                    select(Document)
+            doc_rows = (
+                await session.execute(
+                    select(Document, Source.name)
+                    .outerjoin(
+                        Source,
+                        (Source.id == Document.source_id) & (Source.user_id == Document.user_id),
+                    )
                     .where(
                         Document.user_id == user_id,
                         Document.deleted_at.is_(None),
                         Document.active_version.is_not(None),
                     )
-                    .order_by(Document.file_path.asc())
+                    .order_by(Document.file_path.asc(), Document.source_id.asc(), Document.id.asc())
                     .limit(1000)
                 )
             ).all()
-        for doc in docs:
+        normalized_rows: list[tuple[Document, str, str]] = []
+        path_counts: Counter[str] = Counter()
+        for doc, source_name in doc_rows:
             fp = doc.file_path.strip().replace("\\", "/").lstrip("/")
             if not fp:
                 continue
-            if norm_prefix and not (fp == norm_prefix or fp.startswith(norm_prefix + "/")):
+            normalized_rows.append((doc, str(source_name or ""), fp))
+            path_counts[fp] += 1
+
+        for doc, source_name, fp in normalized_rows:
+            tree_rel_path = f"sources/{doc.source_id}/{fp}" if path_counts[fp] > 1 else fp
+            if norm_prefix and not (
+                tree_rel_path == norm_prefix
+                or tree_rel_path.startswith(norm_prefix + "/")
+                or fp == norm_prefix
+                or fp.startswith(norm_prefix + "/")
+            ):
                 continue
             _insert_tree_file(
                 knowledge_map,
-                rel_path=fp,
+                rel_path=tree_rel_path,
                 scope="knowledge",
                 meta={
                     "doc_id": str(doc.id),
+                    "source_id": str(doc.source_id),
+                    "source_name": source_name,
+                    "file_path": fp,
                     "version": doc.active_version,
                     "language": _language_hint(fp),
                 },
@@ -198,12 +219,23 @@ async def build_workspace_tree(
     return {"scope": scope, "total_files": total_files, "roots": sections}
 
 
+def _parse_source_qualified_path(norm_path: str) -> tuple[UUID, str] | None:
+    parts = norm_path.split("/", 2)
+    if len(parts) == 3 and parts[0] == "sources" and parts[2]:
+        try:
+            return UUID(parts[1]), parts[2]
+        except ValueError:
+            return None
+    return None
+
+
 async def read_workspace_file(
     platform: Platform,
     user_id: str,
     *,
     scope: WorkspaceScope,
     path: str,
+    doc_id: UUID | None = None,
     start_line: int = 1,
     end_line: int = 200,
 ) -> dict[str, Any]:
@@ -223,15 +255,26 @@ async def read_workspace_file(
         raw_text = raw_bytes.decode("utf-8", errors="replace")
         meta["size_bytes"] = len(raw_bytes)
     else:
+        source_qualified = _parse_source_qualified_path(norm)
         async with platform.sessions() as session:
-            doc = await session.scalar(
-                select(Document).where(
-                    Document.user_id == user_id,
-                    Document.deleted_at.is_(None),
-                    Document.active_version.is_not(None),
-                    Document.file_path == norm,
-                )
+            stmt = select(Document).where(
+                Document.user_id == user_id,
+                Document.deleted_at.is_(None),
+                Document.active_version.is_not(None),
             )
+            if doc_id is not None:
+                stmt = stmt.where(Document.id == doc_id)
+            elif source_qualified is not None:
+                src_uuid, inner_path = source_qualified
+                stmt = stmt.where(
+                    Document.source_id == src_uuid,
+                    Document.file_path == inner_path,
+                )
+            else:
+                stmt = stmt.where(Document.file_path == norm).order_by(
+                    Document.source_id.asc(), Document.id.asc()
+                )
+            doc = await session.scalar(stmt)
             if doc is None or doc.active_version is None:
                 raise not_found()
             ver = await session.get(DocVersion, (user_id, doc.id, doc.active_version))
@@ -247,6 +290,8 @@ async def read_workspace_file(
                 )
             ).all()
         meta["doc_id"] = str(doc.id)
+        meta["source_id"] = str(doc.source_id)
+        meta["file_path"] = doc.file_path
         meta["version"] = doc.active_version
         raw_text = ""
         if ver is not None:
