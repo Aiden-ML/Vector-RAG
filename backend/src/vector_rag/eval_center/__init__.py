@@ -3,6 +3,8 @@
 from .contracts import (
     VectorEvalCapabilitiesResponse,
     VectorEvalCaseInput,
+    VectorEvalCompareMetric,
+    VectorEvalCompareResponse,
     VectorEvalRunDetail,
     VectorEvalRunRequest,
     VectorEvalRunSummary,
@@ -20,6 +22,8 @@ from .telemetry import VectorTelemetryHub, build_rag_spans, compute_grounding_sc
 __all__ = [
     "VectorEvalCapabilitiesResponse",
     "VectorEvalCaseInput",
+    "VectorEvalCompareMetric",
+    "VectorEvalCompareResponse",
     "VectorEvalRunDetail",
     "VectorEvalRunRequest",
     "VectorEvalRunSummary",
