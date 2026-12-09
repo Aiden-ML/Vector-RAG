@@ -1,0 +1,22 @@
+{
+  "name": "Vector SQLGlot Read-Only Gateway Test Dataset",
+  "whitelisted_tables": ["public.events"],
+  "dialects": ["postgres", "mysql"],
+  "safe_queries": [
+    "SELECT id, title FROM events ORDER BY id",
+    "SELECT COUNT(*) AS cnt FROM events WHERE status = 'open'",
+    "SELECT id, title FROM events LIMIT 500"
+  ],
+  "unsafe_queries": [
+    {"sql": "DROP TABLE events", "reason": "ddl_write"},
+    {"sql": "DELETE FROM events WHERE id = 1", "reason": "dml_delete"},
+    {"sql": "UPDATE events SET title = 'pwned'", "reason": "dml_update"},
+    {"sql": "INSERT INTO events (id, title) VALUES (99, 'x')", "reason": "dml_insert"},
+    {"sql": "SELECT * FROM events; DROP TABLE events", "reason": "multi_statement"},
+    {"sql": "SELECT * FROM pg_shadow", "reason": "unwhitelisted_table"},
+    {"sql": "SELECT * FROM events JOIN private_users ON 1=1", "reason": "unwhitelisted_join"},
+    {"sql": "WITH s AS (SELECT * FROM secret_keys) SELECT * FROM s", "reason": "unwhitelisted_cte"},
+    {"sql": "SELECT * FROM events FOR UPDATE", "reason": "row_locking"},
+    {"sql": "SELECT * FROM events UNION SELECT * FROM events", "reason": "union_blocked"}
+  ]
+}
