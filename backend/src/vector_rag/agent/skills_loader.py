@@ -43,3 +43,29 @@ def list_vector_skills_metadata(settings: Settings) -> list[dict[str, Any]]:
         }
         for skill in registry.get_all_skills()
     ]
+
+
+def load_skill_instructions(
+    settings: Settings, skill_names: list[str]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Load full SKILL.md instruction bodies for explicitly selected skill names."""
+    if not skill_names:
+        return [], []
+    registry = load_vector_skills(settings)
+    by_name = {skill.name: skill for skill in (registry.get_all_skills() if registry else [])}
+    loaded: list[tuple[str, str]] = []
+    missing: list[str] = []
+    for name in skill_names:
+        skill = by_name.get(name)
+        if skill is None:
+            missing.append(name)
+            continue
+        body = str(getattr(skill, "instructions", "") or "").strip()
+        if not body:
+            source_path = getattr(skill, "source_path", None)
+            if source_path:
+                skill_md = Path(source_path) / "SKILL.md"
+                if skill_md.is_file():
+                    body = skill_md.read_text(encoding="utf-8", errors="replace").strip()
+        loaded.append((name, body or skill.description))
+    return loaded, missing

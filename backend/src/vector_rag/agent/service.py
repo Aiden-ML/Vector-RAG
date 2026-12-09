@@ -1,11 +1,12 @@
 """Agno-backed Vector Agent service with Skills, MCP, Subagents, Plan/Goal modes, and PG queues."""
 
 import asyncio
+import copy
 import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from time import perf_counter
+from time import perf_counter, time
 from uuid import UUID, uuid4
 
 import agno
@@ -18,17 +19,22 @@ from agno.exceptions import InputCheckError
 from agno.models.openai import OpenAILike
 from agno.run.agent import RunEvent
 from agno.run.base import RunStatus
+from agno.session.agent import AgentSession
 from openai import AsyncOpenAI
+from sqlalchemy import select
 
 from ..core.errors import VectorError, not_found
+from ..models import DBConnection, Source
 from ..platform import Platform
 from ..rag.citations import VectorCitationVerifier
-from ..rag.contracts import VectorTokenUsage
+from ..rag.contracts import VectorSearchFilters, VectorTokenUsage
 from .contracts import (
+    VectorAgentBranchRequest,
     VectorAgentCapabilitiesResponse,
     VectorAgentChatRequest,
     VectorAgentChatResponse,
     VectorAgentContinueRequest,
+    VectorAgentInvocationsResponse,
     VectorAgentMemoryInput,
     VectorAgentMemoryItem,
     VectorAgentPermissionsResponse,
@@ -36,12 +42,16 @@ from .contracts import (
     VectorAgentSessionMessage,
     VectorAgentSessionSummary,
     VectorAgentSkillItem,
+    VectorCommandItem,
     VectorMCPServerSummary,
+    VectorMentionItem,
     VectorPendingApproval,
     VectorPermissionMode,
     VectorPermissionModeSpec,
     VectorPlanStep,
+    VectorResolvedInvocations,
 )
+from .invocations import SUBAGENT_MENTION_SPECS, parse_inline_invocations
 from .mcp_bridge import open_mcp_toolkits, summarize_mcp_servers
 from .memory_queue import enqueue_memory_extraction
 from .permissions import (
@@ -52,7 +62,11 @@ from .permissions import (
     build_agent_guardrails,
     tool_risk_level,
 )
-from .skills_loader import list_vector_skills_metadata, load_vector_skills
+from .skills_loader import (
+    list_vector_skills_metadata,
+    load_skill_instructions,
+    load_vector_skills,
+)
 from .tools import SUBAGENT_ROLES, VectorTurnLedger, build_vector_tools
 from .workspace import write_workspace_artifact
 
@@ -433,6 +447,202 @@ class VectorAgentService:
             for item in list_vector_skills_metadata(self._platform.settings)
         ]
 
+    async def list_invocations(self, user_id: str) -> VectorAgentInvocationsResponse:
+        """Return owner-scoped '@' mentions (subagent/db/kb) and '/' commands (skill/mcp)."""
+        async with self._platform.sessions() as session:
+            db_rows = (
+                await session.scalars(
+                    select(DBConnection)
+                    .where(DBConnection.user_id == user_id, DBConnection.is_deleted.is_(False))
+                    .order_by(DBConnection.created_at.desc(), DBConnection.id)
+                    .limit(100)
+                )
+            ).all()
+            source_rows = (
+                await session.scalars(
+                    select(Source)
+                    .where(Source.user_id == user_id, Source.is_deleted.is_(False))
+                    .order_by(Source.created_at.desc(), Source.id)
+                    .limit(100)
+                )
+            ).all()
+
+        subagent_items = [
+            VectorMentionItem(
+                id=spec["id"],
+                kind="subagent",
+                syntax=spec["syntax"],
+                label=spec["label"],
+                description=spec["description"],
+                meta={"label_en": spec["label_en"]},
+            )
+            for spec in SUBAGENT_MENTION_SPECS
+        ]
+        db_items = [
+            VectorMentionItem(
+                id=str(conn.id),
+                kind="database",
+                syntax=f"@db:{conn.id}",
+                label=conn.name,
+                description=f"{conn.dialect} · {len(conn.tables)} tables ({conn.health})",
+                meta={
+                    "dialect": conn.dialect,
+                    "health": conn.health,
+                    "tables": [f"{t['schema_name']}.{t['table_name']}" for t in conn.tables],
+                },
+            )
+            for conn in db_rows
+        ]
+        kb_items = [
+            VectorMentionItem(
+                id=str(src.id),
+                kind="knowledge_base",
+                syntax=f"@kb:{src.id}",
+                label=src.name,
+                description=f"{src.kind} knowledge base",
+                meta={"source_kind": src.kind},
+            )
+            for src in source_rows
+        ]
+        skill_items = [
+            VectorCommandItem(
+                id=sk.name,
+                kind="skill",
+                syntax=f"/{sk.name}",
+                label=sk.name,
+                description=sk.description,
+                meta={"scripts": sk.scripts, "references": sk.references},
+            )
+            for sk in self.list_skills()
+        ]
+        mcp_items = [
+            VectorCommandItem(
+                id=srv["name"],
+                kind="mcp",
+                syntax=f"/mcp:{srv['name']}",
+                label=srv["name"],
+                description=f"MCP ({srv['transport']}) {srv['endpoint']}",
+                meta={"transport": srv["transport"], "endpoint": srv["endpoint"]},
+            )
+            for srv in summarize_mcp_servers(self._platform.settings)
+        ]
+        return VectorAgentInvocationsResponse(
+            mentions={
+                "subagents": subagent_items,
+                "databases": db_items,
+                "knowledge_bases": kb_items,
+            },
+            commands={
+                "skills": skill_items,
+                "mcp_servers": mcp_items,
+            },
+        )
+
+    def _resolve_turn_invocations(
+        self, request: VectorAgentChatRequest
+    ) -> tuple[
+        str,
+        VectorResolvedInvocations,
+        list[str],
+        VectorSearchFilters | None,
+        set[UUID] | None,
+    ]:
+        """Merge inline @mentions / /commands with explicit request fields and build runtime constraints."""
+        known_skills = {s.name for s in self.list_skills()}
+        known_mcps = {m["name"] for m in summarize_mcp_servers(self._platform.settings)}
+        parsed = parse_inline_invocations(
+            request.message,
+            known_skills=known_skills,
+            known_mcp_servers=known_mcps,
+        )
+
+        target_subagent = request.target_subagent or parsed.target_subagent
+        db_ids = list(
+            dict.fromkeys([*request.selected_db_connection_ids, *parsed.selected_db_connection_ids])
+        )
+        source_ids = list(
+            dict.fromkeys([*request.selected_source_ids, *parsed.selected_source_ids])
+        )
+        skill_names = list(dict.fromkeys([*request.selected_skills, *parsed.selected_skills]))
+        mcp_names = list(
+            dict.fromkeys([*request.selected_mcp_servers, *parsed.selected_mcp_servers])
+        )
+
+        extra_instructions: list[str] = []
+
+        if skill_names:
+            loaded_skills, missing_skills = load_skill_instructions(
+                self._platform.settings, skill_names
+            )
+            if missing_skills:
+                raise VectorError(
+                    "invalid_skill",
+                    f"Unknown Vector skill(s): {', '.join(missing_skills)}",
+                    422,
+                )
+            for sname, sbody in loaded_skills:
+                extra_instructions.append(
+                    f"[Explicitly Invoked Vector Skill: /{sname}]\n"
+                    f"Follow this skill procedure strictly for the current turn:\n{sbody}"
+                )
+
+        if mcp_names:
+            missing_mcps = [m for m in mcp_names if m not in known_mcps]
+            if missing_mcps:
+                raise VectorError(
+                    "invalid_mcp_server",
+                    f"Unknown MCP server(s): {', '.join(missing_mcps)}",
+                    422,
+                )
+            extra_instructions.append(
+                f"The user explicitly invoked MCP server(s): {', '.join(mcp_names)}. "
+                "Prefer tools prefixed with the selected MCP server(s) when relevant."
+            )
+
+        effective_filters = request.filters
+        if source_ids:
+            existing_sources = list(effective_filters.source_ids) if effective_filters else []
+            merged_sources = list(dict.fromkeys([*existing_sources, *source_ids]))
+            if effective_filters is None:
+                effective_filters = VectorSearchFilters(source_ids=merged_sources)
+            else:
+                effective_filters = effective_filters.model_copy(
+                    update={"source_ids": merged_sources}
+                )
+            extra_instructions.append(
+                "Knowledge base search is explicitly scoped by @kb to the user-selected source_ids."
+            )
+
+        allowed_db_ids = set(db_ids) if db_ids else None
+        if allowed_db_ids:
+            extra_instructions.append(
+                "External SQL tools are explicitly scoped by @db to the user-selected database "
+                f"connection(s): {', '.join(str(x) for x in db_ids)}. "
+                "Inspect their schema and query them as needed."
+            )
+
+        if target_subagent:
+            extra_instructions.append(
+                f"The user explicitly mentioned @{target_subagent}. "
+                f"Delegate the core work to vector_delegate_subagent(specialist='{target_subagent}', ...) "
+                "and synthesize the specialist's cited findings cleanly."
+            )
+
+        resolved = VectorResolvedInvocations(
+            target_subagent=target_subagent,  # type: ignore[arg-type]
+            selected_db_connection_ids=db_ids,
+            selected_source_ids=source_ids,
+            selected_skills=skill_names,
+            selected_mcp_servers=mcp_names,
+        )
+        return (
+            parsed.cleaned_message,
+            resolved,
+            extra_instructions,
+            effective_filters,
+            allowed_db_ids,
+        )
+
     def capabilities(self) -> VectorAgentCapabilitiesResponse:
         settings = self._platform.settings
         tools = [
@@ -565,6 +775,10 @@ class VectorAgentService:
         tool_call_limit: int = 8,
         extra_instructions: list[str] | None = None,
         turn_budget: _TurnBudget | None = None,
+        prompt_override: str | None = None,
+        effective_filters: VectorSearchFilters | None = None,
+        allowed_db_connection_ids: set[UUID] | None = None,
+        force_enable_subagents: bool = False,
     ) -> tuple[Agent, VectorTurnLedger, str, str]:
         session_id = request.session_id or uuid4().hex
         ledger = VectorTurnLedger()
@@ -575,10 +789,11 @@ class VectorAgentService:
             default_top_k=request.top_k,
             default_use_rerank=request.use_rerank,
             default_rewrite=request.rewrite_query,
-            default_filters=request.filters,
+            default_filters=effective_filters if effective_filters is not None else request.filters,
             read_only=False,
-            enable_subagents=request.enable_subagents,
+            enable_subagents=request.enable_subagents or force_enable_subagents,
             turn_budget=turn_budget,
+            allowed_db_connection_ids=allowed_db_connection_ids,
         )
         all_tools = [*tools, *mcp_toolkits]
         agent = self._build_agent(
@@ -594,7 +809,7 @@ class VectorAgentService:
             enable_guardrails=request.enable_guardrails,
         )
 
-        prompt = request.message.strip()
+        prompt = (prompt_override if prompt_override is not None else request.message).strip()
         if request.mode == "rag_first":
             pre_rag = await tools[0](query=prompt, mode="hybrid", top_k=request.top_k)
             prompt = (
@@ -718,8 +933,19 @@ class VectorAgentService:
 
         session_id = request.session_id or uuid4().hex
         turn_budget = self._new_turn_budget()
+        (
+            cleaned_message,
+            resolved_invocations,
+            invocation_instructions,
+            effective_filters,
+            allowed_db_ids,
+        ) = self._resolve_turn_invocations(request)
 
-        async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
+        async with open_mcp_toolkits(
+            self._platform.settings,
+            enabled=request.enable_mcp or bool(resolved_invocations.selected_mcp_servers),
+            server_names=resolved_invocations.selected_mcp_servers or None,
+        ) as (
             mcp_toolkits,
             mcp_warnings,
         ):
@@ -999,7 +1225,15 @@ class VectorAgentService:
 
             # Standard auto / rag_first / sql_first
             agent, ledger, session_id, prompt = await self._prepare_turn(
-                user_id, request, mcp_toolkits=mcp_toolkits, turn_budget=turn_budget
+                user_id,
+                request,
+                mcp_toolkits=mcp_toolkits,
+                extra_instructions=invocation_instructions or None,
+                turn_budget=turn_budget,
+                prompt_override=cleaned_message,
+                effective_filters=effective_filters,
+                allowed_db_connection_ids=allowed_db_ids,
+                force_enable_subagents=bool(resolved_invocations.target_subagent),
             )
             ledger.warnings.extend(mcp_warnings)
             try:
@@ -1060,6 +1294,7 @@ class VectorAgentService:
                 run_id=getattr(output, "run_id", None),
                 mode=request.mode,
                 permission_mode=request.permission_mode,
+                invocations=resolved_invocations,
                 answer=answer_text,
                 citations=citations,
                 invalid_citations=invalid,
@@ -1105,12 +1340,31 @@ class VectorAgentService:
 
         started = perf_counter()
         turn_budget = self._new_turn_budget()
-        async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
+        (
+            cleaned_message,
+            resolved_invocations,
+            invocation_instructions,
+            effective_filters,
+            allowed_db_ids,
+        ) = self._resolve_turn_invocations(request)
+        async with open_mcp_toolkits(
+            self._platform.settings,
+            enabled=request.enable_mcp or bool(resolved_invocations.selected_mcp_servers),
+            server_names=resolved_invocations.selected_mcp_servers or None,
+        ) as (
             mcp_toolkits,
             mcp_warnings,
         ):
             agent, ledger, session_id, prompt = await self._prepare_turn(
-                user_id, request, mcp_toolkits=mcp_toolkits, turn_budget=turn_budget
+                user_id,
+                request,
+                mcp_toolkits=mcp_toolkits,
+                extra_instructions=invocation_instructions or None,
+                turn_budget=turn_budget,
+                prompt_override=cleaned_message,
+                effective_filters=effective_filters,
+                allowed_db_connection_ids=allowed_db_ids,
+                force_enable_subagents=bool(resolved_invocations.target_subagent),
             )
             ledger.warnings.extend(mcp_warnings)
             emitted_steps = 0
@@ -1303,6 +1557,7 @@ class VectorAgentService:
                 run_id=run_id,
                 mode=request.mode,
                 permission_mode=request.permission_mode,
+                invocations=resolved_invocations,
                 answer=full_answer,
                 citations=citations,
                 invalid_citations=invalid,
@@ -1472,6 +1727,45 @@ class VectorAgentService:
             )
             return res
 
+    def _session_to_summary(self, item: object) -> VectorAgentSessionSummary:
+        sdata = getattr(item, "session_data", None) or {}
+        runs = getattr(item, "runs", None) or []
+        return VectorAgentSessionSummary(
+            session_id=item.session_id,
+            title=sdata.get("session_name") if isinstance(sdata, dict) else None,
+            parent_session_id=sdata.get("parent_session_id") if isinstance(sdata, dict) else None,
+            branched_from_run_id=(
+                sdata.get("branched_from_run_id") if isinstance(sdata, dict) else None
+            ),
+            branched_from_run_index=(
+                sdata.get("branched_from_run_index") if isinstance(sdata, dict) else None
+            ),
+            created_at=getattr(item, "created_at", None),
+            updated_at=getattr(item, "updated_at", None),
+            run_count=len(runs),
+        )
+
+    def _session_to_detail(self, item: object) -> VectorAgentSessionDetail:
+        summary = self._session_to_summary(item)
+        runs = getattr(item, "runs", None) or []
+        messages: list[VectorAgentSessionMessage] = []
+        for idx, run in enumerate(runs):
+            rid = getattr(run, "run_id", None)
+            for msg in getattr(run, "messages", None) or []:
+                role = getattr(msg, "role", None)
+                content = getattr(msg, "content", None)
+                if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+                    messages.append(
+                        VectorAgentSessionMessage(
+                            role=role,
+                            content=content,
+                            run_id=rid,
+                            run_index=idx,
+                            created_at=getattr(msg, "created_at", None),
+                        )
+                    )
+        return VectorAgentSessionDetail(**summary.model_dump(), messages=messages)
+
     async def list_sessions(
         self, user_id: str, *, limit: int = 50, page: int = 1
     ) -> list[VectorAgentSessionSummary]:
@@ -1482,20 +1776,7 @@ class VectorAgentService:
             page=page,
             deserialize=True,
         )
-        results: list[VectorAgentSessionSummary] = []
-        for item in sessions or []:
-            sdata = getattr(item, "session_data", None) or {}
-            runs = getattr(item, "runs", None) or []
-            results.append(
-                VectorAgentSessionSummary(
-                    session_id=item.session_id,
-                    title=sdata.get("session_name") if isinstance(sdata, dict) else None,
-                    created_at=getattr(item, "created_at", None),
-                    updated_at=getattr(item, "updated_at", None),
-                    run_count=len(runs),
-                )
-            )
-        return results
+        return [self._session_to_summary(item) for item in (sessions or [])]
 
     async def get_session(self, user_id: str, session_id: str) -> VectorAgentSessionDetail:
         item = await self.db.get_session(
@@ -1504,31 +1785,104 @@ class VectorAgentService:
             user_id=user_id,
             deserialize=True,
         )
-        if item is None:
+        if item is None or getattr(item, "user_id", None) != user_id:
             raise not_found()
-        sdata = getattr(item, "session_data", None) or {}
-        runs = getattr(item, "runs", None) or []
-        messages: list[VectorAgentSessionMessage] = []
-        for run in runs:
-            for msg in getattr(run, "messages", None) or []:
-                role = getattr(msg, "role", None)
-                content = getattr(msg, "content", None)
-                if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
-                    messages.append(
-                        VectorAgentSessionMessage(
-                            role=role,
-                            content=content,
-                            created_at=getattr(msg, "created_at", None),
-                        )
-                    )
-        return VectorAgentSessionDetail(
-            session_id=item.session_id,
-            title=sdata.get("session_name") if isinstance(sdata, dict) else None,
-            created_at=getattr(item, "created_at", None),
-            updated_at=getattr(item, "updated_at", None),
-            run_count=len(runs),
-            messages=messages,
+        return self._session_to_detail(item)
+
+    async def branch_session(
+        self, user_id: str, session_id: str, request: VectorAgentBranchRequest
+    ) -> VectorAgentSessionDetail:
+        """Fork an owned conversation at a specific run_id / run_index into a new persisted branch."""
+        source = await self.db.get_session(
+            session_id=session_id,
+            session_type=SessionType.AGENT,
+            user_id=user_id,
+            deserialize=True,
         )
+        if source is None or getattr(source, "user_id", None) != user_id:
+            raise not_found()
+
+        runs = list(getattr(source, "runs", None) or [])
+        if not runs:
+            raise VectorError("empty_session", "Cannot branch a session with no turns yet", 422)
+
+        if request.from_run_id is not None:
+            branch_idx = next(
+                (
+                    i
+                    for i, r in enumerate(runs)
+                    if getattr(r, "run_id", None) == request.from_run_id
+                ),
+                None,
+            )
+            if branch_idx is None:
+                raise not_found()
+        elif request.from_run_index is not None:
+            if request.from_run_index >= len(runs):
+                raise VectorError(
+                    "invalid_branch_index",
+                    f"from_run_index {request.from_run_index} exceeds session run count ({len(runs)})",
+                    422,
+                )
+            branch_idx = request.from_run_index
+        else:
+            branch_idx = len(runs) - 1
+
+        new_session_id = uuid4().hex
+        cloned_runs = copy.deepcopy(runs[: branch_idx + 1])
+        for r in cloned_runs:
+            if hasattr(r, "session_id"):
+                r.session_id = new_session_id
+
+        branch_run_id = getattr(runs[branch_idx], "run_id", None)
+        orig_sdata = dict(getattr(source, "session_data", None) or {})
+        orig_title = orig_sdata.get("session_name") or f"Session {session_id[:8]}"
+        new_sdata = {
+            **orig_sdata,
+            "session_name": (request.title or f"{orig_title} (分支)").strip(),
+            "parent_session_id": session_id,
+            "branched_from_run_id": branch_run_id,
+            "branched_from_run_index": branch_idx,
+        }
+        now_ts = int(time())
+        branched = AgentSession(
+            session_id=new_session_id,
+            agent_id=getattr(source, "agent_id", None) or AGENT_ID,
+            user_id=user_id,
+            session_data=new_sdata,
+            agent_data=copy.deepcopy(getattr(source, "agent_data", None)),
+            metadata=copy.deepcopy(getattr(source, "metadata", None)),
+            runs=cloned_runs,
+            summary=copy.deepcopy(getattr(source, "summary", None)),
+            created_at=now_ts,
+            updated_at=now_ts,
+        )
+        await self.db.upsert_session(branched)
+        return self._session_to_detail(branched)
+
+    async def list_branches(self, user_id: str, session_id: str) -> list[VectorAgentSessionSummary]:
+        """List all child conversation branches forked from an owned parent session."""
+        parent = await self.db.get_session(
+            session_id=session_id,
+            session_type=SessionType.AGENT,
+            user_id=user_id,
+            deserialize=True,
+        )
+        if parent is None or getattr(parent, "user_id", None) != user_id:
+            raise not_found()
+        all_sessions = await self.db.get_sessions(
+            session_type=SessionType.AGENT,
+            user_id=user_id,
+            limit=200,
+            page=1,
+            deserialize=True,
+        )
+        branches: list[VectorAgentSessionSummary] = []
+        for item in all_sessions or []:
+            sdata = getattr(item, "session_data", None) or {}
+            if isinstance(sdata, dict) and sdata.get("parent_session_id") == session_id:
+                branches.append(self._session_to_summary(item))
+        return branches
 
     async def delete_session(self, user_id: str, session_id: str) -> dict:
         existing = await self.db.get_session(

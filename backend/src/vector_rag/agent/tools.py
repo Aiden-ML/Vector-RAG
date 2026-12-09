@@ -121,6 +121,7 @@ def build_vector_tools(
     enable_subagents: bool = False,
     include_groups: set[str] | None = None,
     turn_budget: Any = None,
+    allowed_db_connection_ids: set[UUID] | None = None,
 ) -> list:
     """Create owner-bound async tool callables for one Vector Agent turn.
 
@@ -186,12 +187,14 @@ def build_vector_tools(
         """List external databases configured by the current user and their allowlisted tables."""
         started = perf_counter()
         async with platform.sessions() as session:
+            stmt = select(DBConnection).where(
+                DBConnection.user_id == user_id, DBConnection.is_deleted.is_(False)
+            )
+            if allowed_db_connection_ids:
+                stmt = stmt.where(DBConnection.id.in_(allowed_db_connection_ids))
             items = (
                 await session.scalars(
-                    select(DBConnection)
-                    .where(DBConnection.user_id == user_id, DBConnection.is_deleted.is_(False))
-                    .order_by(DBConnection.created_at.desc(), DBConnection.id)
-                    .limit(50)
+                    stmt.order_by(DBConnection.created_at.desc(), DBConnection.id).limit(50)
                 )
             ).all()
         duration = round(1000 * (perf_counter() - started))
@@ -239,6 +242,8 @@ def build_vector_tools(
             )
             return "Invalid connection_id UUID."
 
+        if allowed_db_connection_ids and conn_uuid not in allowed_db_connection_ids:
+            return "Connection is outside the @db scope selected for this turn."
         try:
             async with platform.sessions() as session:
                 snapshot = await owned_connection(session, user_id, conn_uuid)
@@ -306,6 +311,8 @@ def build_vector_tools(
             )
             return "Invalid connection_id UUID."
 
+        if allowed_db_connection_ids and conn_uuid not in allowed_db_connection_ids:
+            return "Connection is outside the @db scope selected for this turn."
         try:
             async with platform.sessions() as session:
                 snapshot = await owned_connection(session, user_id, conn_uuid)
@@ -633,6 +640,7 @@ def build_vector_tools(
             enable_subagents=False,
             include_groups=sub_groups,
             turn_budget=turn_budget,
+            allowed_db_connection_ids=allowed_db_connection_ids,
         )
         try:
             subagent = Agent(
