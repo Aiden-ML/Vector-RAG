@@ -121,12 +121,19 @@ async def workspace_read_file(
     runtime: Runtime,
     scope: Literal["knowledge", "artifacts"] = Query(default="knowledge"),
     path: str = Query(min_length=1, max_length=400),
+    doc_id: UUID | None = Query(default=None),
     start_line: int = Query(default=1, ge=1, le=100_000),
     end_line: int = Query(default=200, ge=1, le=100_500),
 ) -> dict:
     """Preview bounded lines of a knowledge file or sandbox artifact."""
     return await read_workspace_file(
-        runtime, user, scope=scope, path=path, start_line=start_line, end_line=end_line
+        runtime,
+        user,
+        scope=scope,
+        path=path,
+        doc_id=doc_id,
+        start_line=start_line,
+        end_line=end_line,
     )
 
 

@@ -115,7 +115,9 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.CheckConstraint("target IN ('rag','agent','version_gate')", name="ck_vector_eval_target"),
+        sa.CheckConstraint(
+            "target IN ('rag','agent','version_gate')", name="ck_vector_eval_target"
+        ),
         sa.CheckConstraint(
             "status IN ('pending','running','succeeded','failed')", name="ck_vector_eval_status"
         ),
