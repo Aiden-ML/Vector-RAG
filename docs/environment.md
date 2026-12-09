@@ -45,12 +45,19 @@ uv run alembic upgrade head
 Start `uv run vector-api` and `uv run vector-worker` in separate terminals
 from `backend/`. Use the same environment file for both processes.
 
-Install the evaluation service package listed in the [third-party notices](third-party.md#evaluation-service) in a separate Python environment. From
-`backend/`, start `python phoenix_bridge.py serve` with that environment.
+Build the evaluation service from `backend/vendor/evaluation` in a separate Python environment. From that directory, run:
+
+```sh
+python -m venv .venv
+# Activate .venv before running these commands.
+python fetch_dashboard.py src/phoenix/server/static
+python -m pip install ".[pg]"
+```
+
 Set `PHOENIX_HOST=127.0.0.1`, `PHOENIX_HOST_ROOT_PATH=/phoenix`,
 `PHOENIX_PORT=6006`, and `PHOENIX_ENABLE_AUTH=false` for this loopback
 instance. Set `VECTOR_ASSISTANT_MODEL_URL` to the API's
-`/v1/eval/assistant-model` address. Set `VRAG_PHOENIX_API_URL` in
+`/v1/eval/assistant-model` address, then run `python -m phoenix.server.main serve`. Set `VRAG_PHOENIX_API_URL` in
 `backend/.env` to `http://127.0.0.1:6006` and
 `VRAG_PHOENIX_COLLECTOR_ENDPOINT` to `http://127.0.0.1:6006/v1/traces`.
 Restart the API and worker if they already run.
