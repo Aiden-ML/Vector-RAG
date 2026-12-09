@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import AsyncIterator
+from time import perf_counter
 from uuid import UUID, uuid4
 
 import agno
@@ -433,8 +434,93 @@ class VectorAgentService:
             )
         return agent, ledger, session_id, prompt
 
+    async def _record_agent_trace(
+        self,
+        *,
+        user_id: str,
+        kind: str,
+        request: VectorAgentChatRequest,
+        response: VectorAgentChatResponse,
+        latency_ms: int,
+    ) -> None:
+        from ..eval_center.contracts import VectorSpanRecord
+        from ..eval_center.telemetry import compute_grounding_scores
+
+        spans: list[VectorSpanRecord] = []
+        offset = 0
+        for step in response.steps:
+            spans.append(
+                VectorSpanRecord(
+                    span_name=f"agent.tool.{step.tool_name}",
+                    component=step.tool_name,
+                    openinference_kind="AGENT" if "subagent" in step.tool_name else "TOOL",
+                    status="ok"
+                    if step.status == "succeeded"
+                    else ("blocked" if step.status == "blocked" else "error"),
+                    start_ms=offset,
+                    duration_ms=max(0, int(step.duration_ms)),
+                    attributes={"summary": step.summary[:200]},
+                )
+            )
+            offset += max(0, int(step.duration_ms))
+        spans.append(
+            VectorSpanRecord(
+                span_name="agent.citation_verify",
+                component="VectorCitationVerifier",
+                openinference_kind="GUARDRAIL",
+                status="ok" if not response.invalid_citations else "error",
+                start_ms=offset,
+                duration_ms=1,
+                attributes={
+                    "rag_citations": len(response.citations),
+                    "sql_citations": len(response.sql_citations),
+                    "invalid": len(response.invalid_citations),
+                },
+            )
+        )
+        scores = compute_grounding_scores(
+            answer=response.answer,
+            contexts=[ev.parent_content or ev.content for ev in response.evidences],
+            valid_citations=len(response.citations),
+            invalid_citations=len(response.invalid_citations),
+            sql_citations=len(response.sql_citations),
+        )
+        await self._platform.telemetry.record_trace(
+            user_id=user_id,
+            kind=kind,
+            status=response.status,
+            session_id=response.session_id,
+            mode=response.mode,
+            query=request.message.strip(),
+            answer=response.answer,
+            latency_ms=latency_ms,
+            prompt_tokens=response.usage.prompt_tokens or 0,
+            completion_tokens=response.usage.completion_tokens or 0,
+            total_tokens=response.usage.total_tokens or 0,
+            citation_count=len(response.citations) + len(response.sql_citations),
+            invalid_citation_count=len(response.invalid_citations),
+            tool_count=len(response.steps),
+            spans=spans,
+            scores=scores,
+            warnings=response.warnings,
+        )
+
     async def chat(self, user_id: str, request: VectorAgentChatRequest) -> VectorAgentChatResponse:
         """Execute one synchronous Vector Agent turn (auto / rag_first / sql_first / plan / goal)."""
+        started = perf_counter()
+        response = await self._run_chat(user_id, request)
+        await self._record_agent_trace(
+            user_id=user_id,
+            kind="agent_chat",
+            request=request,
+            response=response,
+            latency_ms=round(1000 * (perf_counter() - started)),
+        )
+        return response
+
+    async def _run_chat(
+        self, user_id: str, request: VectorAgentChatRequest
+    ) -> VectorAgentChatResponse:
         if not self.llm_enabled:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
@@ -746,6 +832,7 @@ class VectorAgentService:
             yield _sse("final", res.model_dump(mode="json"))
             return
 
+        started = perf_counter()
         async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
             mcp_toolkits,
             mcp_warnings,
@@ -829,26 +916,31 @@ class VectorAgentService:
                 full_answer, ledger, strict_citations=request.strict_citations
             )
             mem_job_id = await self._maybe_enqueue_memory(user_id, session_id, request, full_answer)
-            yield _sse(
-                "final",
-                VectorAgentChatResponse(
-                    status=status,
-                    session_id=session_id,
-                    run_id=run_id,
-                    mode=request.mode,
-                    answer=full_answer,
-                    citations=citations,
-                    invalid_citations=invalid,
-                    sql_citations=sql_cites,
-                    evidences=ledger.evidences,
-                    sql_receipts=ledger.sql_receipts,
-                    steps=ledger.steps,
-                    artifacts_written=ledger.artifacts_written,
-                    memory_job_id=mem_job_id,
-                    usage=usage,
-                    warnings=warnings,
-                ).model_dump(mode="json"),
+            final_response = VectorAgentChatResponse(
+                status=status,
+                session_id=session_id,
+                run_id=run_id,
+                mode=request.mode,
+                answer=full_answer,
+                citations=citations,
+                invalid_citations=invalid,
+                sql_citations=sql_cites,
+                evidences=ledger.evidences,
+                sql_receipts=ledger.sql_receipts,
+                steps=ledger.steps,
+                artifacts_written=ledger.artifacts_written,
+                memory_job_id=mem_job_id,
+                usage=usage,
+                warnings=warnings,
             )
+            await self._record_agent_trace(
+                user_id=user_id,
+                kind="agent_stream",
+                request=request,
+                response=final_response,
+                latency_ms=round(1000 * (perf_counter() - started)),
+            )
+            yield _sse("final", final_response.model_dump(mode="json"))
 
     async def list_sessions(
         self, user_id: str, *, limit: int = 50, page: int = 1

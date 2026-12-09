@@ -40,6 +40,8 @@ class Platform:
         self.cipher = CredentialCipher(settings.fernet_key)
         self._rag = None
         self._agent = None
+        self._telemetry = None
+        self._eval_center = None
 
     @property
     def rag(self):
@@ -59,6 +61,24 @@ class Platform:
             self._agent = VectorAgentService(self)
         return self._agent
 
+    @property
+    def telemetry(self):
+        """Lazily initialize the full-link real-time telemetry and Phoenix OTLP hub."""
+        if self._telemetry is None:
+            from .eval_center import VectorTelemetryHub
+
+            self._telemetry = VectorTelemetryHub(self)
+        return self._telemetry
+
+    @property
+    def eval_center(self):
+        """Lazily initialize the Ragas evaluation and version release-gate service."""
+        if self._eval_center is None:
+            from .eval_center import VectorEvaluationService
+
+            self._eval_center = VectorEvaluationService(self)
+        return self._eval_center
+
     async def ensure_vectors(self) -> None:
         """Serialize idempotent collection initialization across workers."""
         from .core.db import lock
@@ -68,7 +88,9 @@ class Platform:
             await self.vectors.ensure()
 
     async def close(self) -> None:
-        """Close outbound clients and the PostgreSQL pool."""
+        """Close outbound clients, flush telemetry spans, and dispose the PostgreSQL pool."""
+        if self._telemetry is not None:
+            self._telemetry.shutdown()
         await self.http.aclose()
         await self.vectors.client.close()
         await self.engine.dispose()
