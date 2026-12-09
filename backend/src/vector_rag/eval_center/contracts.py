@@ -81,12 +81,19 @@ class VectorTelemetrySummaryResponse(BaseModel):
 
 
 class VectorEvalCaseInput(Input):
-    """One evaluation question + optional ground truth or required keywords."""
+    """One evaluation question + optional ground truth, IR targets, refusal or adversarial flags."""
 
     question: str = Field(min_length=1, max_length=2000)
     ground_truth: str | None = Field(default=None, max_length=4000)
     expected_keywords: list[str] = Field(default_factory=list, max_length=20)
+    expected_paths: list[str] = Field(default_factory=list, max_length=20)
+    expected_doc_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    expect_refusal: bool = False
+    is_adversarial: bool = False
+    forbidden_substrings: list[str] = Field(default_factory=list, max_length=20)
     mode: str = "hybrid"
+    use_rerank: bool = False
+    rewrite_query: bool = False
     filters: VectorSearchFilters | None = None
 
     @model_validator(mode="after")
@@ -166,6 +173,27 @@ class VectorEvalRunDetail(VectorEvalRunSummary):
     """Full evaluation run including per-sample diagnostics."""
 
     samples: list[VectorEvalSampleResult] = Field(default_factory=list)
+
+
+class VectorEvalCompareMetric(BaseModel):
+    """Delta comparison for one metric between baseline run A and candidate run B."""
+
+    metric: str
+    value_a: float | None = None
+    value_b: float | None = None
+    delta: float | None = None
+    pct_change: float | None = None
+    improved: bool | None = None
+
+
+class VectorEvalCompareResponse(BaseModel):
+    """A/B comparison report between two persisted Vector evaluation runs."""
+
+    run_a: VectorEvalRunSummary
+    run_b: VectorEvalRunSummary
+    comparisons: list[VectorEvalCompareMetric] = Field(default_factory=list)
+    improved_metrics: list[str] = Field(default_factory=list)
+    regressed_metrics: list[str] = Field(default_factory=list)
 
 
 class VectorEvalCapabilitiesResponse(BaseModel):

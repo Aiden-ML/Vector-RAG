@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .api_support import Runtime, User
 from .eval_center import (
     VectorEvalCapabilitiesResponse,
+    VectorEvalCompareResponse,
     VectorEvalRunDetail,
     VectorEvalRunRequest,
     VectorEvalRunSummary,
@@ -106,6 +107,17 @@ async def list_eval_runs(
 async def get_eval_run(eval_id: UUID, user: User, runtime: Runtime) -> VectorEvalRunDetail:
     """Inspect aggregate metrics, gate decision, and per-sample diagnostics of an eval run."""
     return await runtime.eval_center.get_run(user, eval_id)
+
+
+@router.get("/compare", response_model=VectorEvalCompareResponse)
+async def compare_eval_runs(
+    user: User,
+    runtime: Runtime,
+    run_a: UUID = Query(..., description="Baseline evaluation run ID"),
+    run_b: UUID = Query(..., description="Candidate evaluation run ID"),
+) -> VectorEvalCompareResponse:
+    """Compare two owned evaluation runs (e.g. dense vs hybrid vs rerank) with deltas."""
+    return await runtime.eval_center.compare_runs(user, run_a, run_b)
 
 
 @router.post("/versions/{doc_id}/{version}/gate", response_model=VectorEvalRunDetail)

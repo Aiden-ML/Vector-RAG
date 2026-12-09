@@ -93,7 +93,7 @@ Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异�
 
 - **全链路自动埋点与实时数据流**：所有 `/v1/rag/*`（检索、同步问答、SSE 流式）与 `/v1/agent/*`（对话、工具调用、Subagent、Plan/Goal、SSE 流式）请求均自动生成父子 Span 瀑布图（`query_rewrite` → `embed` → `qdrant_retrieve` → `pg_visibility_hydrate` → `rerank` → `llm_generate` → `tool_calls` → `citation_verify`），实时计算零延迟 TrustRAG 接地指标（`citation_accuracy` / `context_coverage` / `retrieval_hit` / `overall_score`），落库 `vector_traces` 并通过 **`GET /v1/eval/telemetry/stream`（SSE）** 毫秒级推送至前端监控看板。
 - **OpenTelemetry + Arize Phoenix 标准导出**：配置 `VRAG_PHOENIX_COLLECTOR_ENDPOINT`（如 `http://127.0.0.1:6006/v1/traces`）后，自动通过 `OTLPSpanExporter` 按 OpenInference 语义规范（`CHAIN` / `RETRIEVER` / `RERANKER` / `LLM` / `TOOL` / `AGENT` / `GUARDRAIL` / `EVALUATOR`）异步上报全链路 Span 至 Arize Phoenix 或任意 OTLP Collector。
-- **Ragas 自动化评测与版本发布门禁闭环**：集成官方 `ragas`（`SingleTurnSample` / `EvaluationDataset`），支持同步或 PG `SKIP LOCKED` 后台异步批量评测（含可选 LLM-as-a-Judge `faithfulness` / `answer_relevancy` / `context_precision` / `context_recall`）；`POST /v1/eval/versions/{doc_id}/{version}/gate` 直接对处于 `evaluating` 状态的待发布文档版本执行质量门禁评测，达标则自动触发发布（`project`），不达标则自动驳回并清理待发布向量（`delete`）。
+- **Ragas + TrustRAG 全维度评测与版本发布门禁闭环**：集成官方 `ragas`（`SingleTurnSample` / `EvaluationDataset`），完整覆盖检索排序指标（**`Recall@K` / `MRR` / `NDCG@K`**）、生成对齐指标（**`EM` / `Token F1` / `ROUGE-L`**，支持中英文）、TrustRAG 可信与安全指标（**负例拒答率 `negative_rejection_rate` / 对抗注入攻击成功率 `attack_success_rate` & 防御率 `attack_defense_rate`**）以及可选 LLM-as-a-Judge（`faithfulness` / `answer_relevancy` / `context_precision` / `context_recall`）；支持同步或 PG `SKIP LOCKED` 后台异步批量评测、**`GET /v1/eval/compare?run_a=...&run_b=...` 实验 A/B 对比报告**，以及 `POST /v1/eval/versions/{doc_id}/{version}/gate` 对 `evaluating` 待发布文档版本执行质量门禁评测并闭环触发发布（`project`）或驳回清理（`delete`）。
 
 | 路径 | 用法 |
 | --- | --- |
@@ -101,7 +101,8 @@ Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异�
 | `GET /v1/eval/telemetry/summary` | 聚合近 N 小时实时 KPI（p50/p95 延迟、成功率、Token 消耗、引用准确率、按链路分类计数） |
 | `GET /v1/eval/telemetry/traces`、`GET .../traces/{id}` | 查询全链路执行记录列表及单条完整 Span 瀑布详情 |
 | `GET /v1/eval/telemetry/stream` | **实时 SSE 监控推送流**（首包发 `snapshot`，后续请求完成毫秒级推送 `trace` 事件） |
-| `POST/GET /v1/eval/runs`、`GET .../runs/{eval_id}` | 发起同步或 PG 异步队列 Ragas 批量评测，查看指标与逐样本诊断 |
+| `POST/GET /v1/eval/runs`、`GET .../runs/{eval_id}` | 发起同步或 PG 异步队列 Ragas + TrustRAG 批量评测，查看指标与逐样本诊断 |
+| `GET /v1/eval/compare?run_a=...&run_b=...` | 对两次评测实验执行指标与延迟 A/B 对比，自动标记提升/退化项 |
 | `POST /v1/eval/versions/{doc_id}/{version}/gate` | 对 `evaluating` 待发布文档版本执行自动评测并闭环触发发布/驳回门禁 |
 
 ## 数据中台与 RAG 交接
