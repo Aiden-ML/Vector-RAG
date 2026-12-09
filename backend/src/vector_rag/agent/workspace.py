@@ -45,7 +45,7 @@ def _resolve_artifact_path(platform: Platform, user_id: str, rel_path: str) -> t
 
 
 def _insert_tree_file(
-    root_children: dict[str, Any],
+    root_children: dict[tuple[str, str], Any],
     *,
     rel_path: str,
     scope: WorkspaceScope,
@@ -57,8 +57,9 @@ def _insert_tree_file(
     for part in parts[:-1]:
         prefix_parts.append(part)
         dir_path = "/".join(prefix_parts)
-        node = cursor.get(part)
-        if node is None or node["type"] != "dir":
+        dir_key = ("dir", part)
+        node = cursor.get(dir_key)
+        if node is None:
             node = {
                 "name": part,
                 "path": dir_path,
@@ -66,10 +67,10 @@ def _insert_tree_file(
                 "scope": scope,
                 "_children": {},
             }
-            cursor[part] = node
+            cursor[dir_key] = node
         cursor = node["_children"]
     leaf = parts[-1]
-    cursor[leaf] = {
+    cursor[("file", leaf)] = {
         "name": leaf,
         "path": rel_path,
         "type": "file",
@@ -78,9 +79,9 @@ def _insert_tree_file(
     }
 
 
-def _finalize_tree(mapping: dict[str, Any]) -> list[dict[str, Any]]:
+def _finalize_tree(mapping: dict[tuple[str, str], Any]) -> list[dict[str, Any]]:
     nodes: list[dict[str, Any]] = []
-    for key in sorted(mapping.keys(), key=lambda k: (mapping[k]["type"] != "dir", k.lower())):
+    for key in sorted(mapping.keys(), key=lambda k: (k[0] != "dir", k[1].lower())):
         item = dict(mapping[key])
         if item["type"] == "dir":
             raw_children = item.pop("_children")
@@ -155,7 +156,7 @@ async def build_workspace_tree(
             path_counts[fp] += 1
 
         for doc, source_name, fp in normalized_rows:
-            tree_rel_path = f"sources/{doc.source_id}/{fp}" if path_counts[fp] > 1 else fp
+            tree_rel_path = f"@source/{doc.source_id}/{fp}" if path_counts[fp] > 1 else fp
             if norm_prefix and not (
                 tree_rel_path == norm_prefix
                 or tree_rel_path.startswith(norm_prefix + "/")
@@ -221,7 +222,7 @@ async def build_workspace_tree(
 
 def _parse_source_qualified_path(norm_path: str) -> tuple[UUID, str] | None:
     parts = norm_path.split("/", 2)
-    if len(parts) == 3 and parts[0] == "sources" and parts[2]:
+    if len(parts) == 3 and parts[0] in {"@source", "sources"} and parts[2]:
         try:
             return UUID(parts[1]), parts[2]
         except ValueError:
@@ -257,24 +258,32 @@ async def read_workspace_file(
     else:
         source_qualified = _parse_source_qualified_path(norm)
         async with platform.sessions() as session:
-            stmt = select(Document).where(
+            base = select(Document).where(
                 Document.user_id == user_id,
                 Document.deleted_at.is_(None),
                 Document.active_version.is_not(None),
             )
             if doc_id is not None:
-                stmt = stmt.where(Document.id == doc_id)
-            elif source_qualified is not None:
+                doc = await session.scalar(base.where(Document.id == doc_id))
+            elif norm.startswith("@source/") and source_qualified is not None:
                 src_uuid, inner_path = source_qualified
-                stmt = stmt.where(
-                    Document.source_id == src_uuid,
-                    Document.file_path == inner_path,
+                doc = await session.scalar(
+                    base.where(Document.source_id == src_uuid, Document.file_path == inner_path)
                 )
             else:
-                stmt = stmt.where(Document.file_path == norm).order_by(
-                    Document.source_id.asc(), Document.id.asc()
+                doc = await session.scalar(
+                    base.where(Document.file_path == norm).order_by(
+                        Document.source_id.asc(), Document.id.asc()
+                    )
                 )
-            doc = await session.scalar(stmt)
+                if doc is None and source_qualified is not None:
+                    src_uuid, inner_path = source_qualified
+                    doc = await session.scalar(
+                        base.where(
+                            Document.source_id == src_uuid,
+                            Document.file_path == inner_path,
+                        )
+                    )
             if doc is None or doc.active_version is None:
                 raise not_found()
             ver = await session.get(DocVersion, (user_id, doc.id, doc.active_version))

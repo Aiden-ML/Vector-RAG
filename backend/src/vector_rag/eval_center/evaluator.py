@@ -445,6 +445,8 @@ class VectorEvaluationService:
                 row = await session.get(VectorEvalRun, (run_id, user_id))
                 if row:
                     row.status = "running"
+                    row.error_code = None
+                    row.finished_at = None
 
         samples: list[VectorEvalSampleResult] = []
         try:
@@ -465,6 +467,7 @@ class VectorEvaluationService:
                 row = await session.get(VectorEvalRun, (run_id, user_id))
                 assert row is not None
                 row.status = "succeeded"
+                row.error_code = None
                 row.sample_count = len(samples)
                 row.passed_count = passed_count
                 row.gate_passed = gate_passed
@@ -541,6 +544,12 @@ class VectorEvaluationService:
                 raise VectorError(
                     "version_not_evaluating",
                     "The document version is not currently awaiting evaluation",
+                    409,
+                )
+            if request.auto_decide and (entry.provenance or {}).get("evaluation"):
+                raise VectorError(
+                    "evaluation_conflict",
+                    "An evaluation decision already exists for this version",
                     409,
                 )
             parents = (
@@ -696,24 +705,35 @@ class VectorEvaluationService:
                 locked_ver = await get_version(session, user_id, doc_id, version)
                 if locked_doc.deleted_at is not None:
                     raise not_found()
-                if locked_ver.status == "evaluating":
-                    kind = "project" if gate_passed else "delete"
-                    if not gate_passed:
-                        locked_ver.status = "failed"
-                    job = ProcessingJob(user_id=user_id, doc_id=doc_id, version=version, kind=kind)
-                    session.add(job)
-                    await session.flush()
-                    gate_decision = {
-                        "evaluation_id": f"eval-{row.id.hex[:12]}",
-                        "passed": gate_passed,
-                        "job_id": str(job.id),
-                        "action": "publish" if gate_passed else "reject_and_cleanup",
-                    }
-                    locked_ver.provenance = {
-                        **locked_ver.provenance,
-                        "evaluation": gate_decision,
-                    }
-                    row.gate_decision = gate_decision
+                if (locked_ver.provenance or {}).get("evaluation"):
+                    raise VectorError(
+                        "evaluation_conflict",
+                        "An evaluation decision already exists for this version",
+                        409,
+                    )
+                if locked_ver.status != "evaluating":
+                    raise VectorError(
+                        "version_not_evaluating",
+                        "The document version is not currently awaiting evaluation",
+                        409,
+                    )
+                kind = "project" if gate_passed else "delete"
+                if not gate_passed:
+                    locked_ver.status = "failed"
+                job = ProcessingJob(user_id=user_id, doc_id=doc_id, version=version, kind=kind)
+                session.add(job)
+                await session.flush()
+                gate_decision = {
+                    "evaluation_id": f"eval-{row.id.hex[:12]}",
+                    "passed": gate_passed,
+                    "job_id": str(job.id),
+                    "action": "publish" if gate_passed else "reject_and_cleanup",
+                }
+                locked_ver.provenance = {
+                    **locked_ver.provenance,
+                    "evaluation": gate_decision,
+                }
+                row.gate_decision = gate_decision
 
             await session.flush()
             await session.refresh(row)
