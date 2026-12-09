@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     llm_max_tokens: int = Field(default=2048, ge=128, le=8192)
     agent_max_model_calls: int = Field(default=8, ge=1, le=50)
     agent_turn_timeout_seconds: float = Field(default=90.0, ge=1.0, le=600.0)
+    agent_guardrails_enabled: bool = True
+    agent_compress_tool_results: bool = False
     rerank_base_url: str | None = None
     rerank_api_key: SecretStr | None = None
     rerank_model: str = "BAAI/bge-reranker-v2-m3"

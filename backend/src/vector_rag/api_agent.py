@@ -10,8 +10,10 @@ from .agent import (
     VectorAgentCapabilitiesResponse,
     VectorAgentChatRequest,
     VectorAgentChatResponse,
+    VectorAgentContinueRequest,
     VectorAgentMemoryInput,
     VectorAgentMemoryItem,
+    VectorAgentPermissionsResponse,
     VectorAgentSessionDetail,
     VectorAgentSessionSummary,
     VectorAgentSkillItem,
@@ -51,12 +53,30 @@ async def agent_skills(user: User, runtime: Runtime) -> list[VectorAgentSkillIte
     return runtime.agent.list_skills()
 
 
+@router.get("/permissions", response_model=VectorAgentPermissionsResponse)
+async def agent_permissions(user: User, runtime: Runtime) -> VectorAgentPermissionsResponse:
+    """Return Agno-native 4-tier permission modes, approval/pause types, tool risks, and guardrails."""
+    _ = user
+    return runtime.agent.permissions_schema()
+
+
 @router.post("/chat", response_model=VectorAgentChatResponse)
 async def agent_chat(
     body: VectorAgentChatRequest, user: User, runtime: Runtime
 ) -> VectorAgentChatResponse:
     """Execute one owner-scoped stateful Vector Agent turn (auto/rag_first/sql_first/plan/goal)."""
     return await runtime.agent.chat(user, body)
+
+
+@router.post("/runs/{run_id}/continue", response_model=VectorAgentChatResponse)
+async def agent_continue_run(
+    run_id: str,
+    body: VectorAgentContinueRequest,
+    user: User,
+    runtime: Runtime,
+) -> VectorAgentChatResponse:
+    """Approve or reject paused Agno tool confirmation requirements and resume the run."""
+    return await runtime.agent.continue_run(user, run_id, body)
 
 
 @router.post("/chat/stream")

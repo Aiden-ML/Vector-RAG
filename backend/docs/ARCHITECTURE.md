@@ -75,13 +75,16 @@ Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异�
 - **后台 Agent 任务队列**：`POST /v1/agent/tasks` 将长耗时对话/Plan/Goal 任务以 `kind='agent_task'` 入队至同一 PG `SKIP LOCKED` 队列，支持租约续期、fencing 防僵尸、状态轮询与取消。
 - **服务端身份绑定的 9 个核心工具**：RAG 混合检索、外部库表发现/Schema/只读 SQL 网关、用户隔离工作区文件夹树预览与安全读写（`knowledge` 只读 + `artifacts` 沙箱）、SSRF 防护的外部网页阅读（`vector_fetch_webpage`），以及专业分工 Subagent 委派（`knowledge_researcher` / `data_analyst` / `report_writer`，共享主回合 `VectorTurnLedger` 证据账本）。
 - **5 种执行模式**：`auto`、`rag_first`、`sql_first`、**`plan`（只读探索 → 输出结构化步骤并落盘计划文档，可选审批后执行）** 与 **`goal`（自主多轮迭代 → 自检引用与完成标志 `[GOAL_COMPLETE]` → 缺口反馈重试）**。
+- **Agno 原生 4 档权限控制、HITL 审批恢复、安全护栏与上下文压缩**：复用 Agno 原生 `Function.requires_confirmation`、`ApprovalType`（`required` / `audit`）、`RunRequirement`、`agent.acontinue_run` 与 `AsyncPostgresDb(approvals_table="vector_agent_approvals")`，提供前端 4 档权限策略（`ask_every` 请求审核 / `default` 默认 / `auto` 自动 [UI默认] / `full_auto` 全自动模式）；同时启用 Agno 原生 `PromptInjectionGuardrail` + `PIIDetectionGuardrail(mask_pii=True)`（拦截返回 `422 guardrail_blocked`），并支持按需开启 `VRAG_AGENT_COMPRESS_TOOL_RESULTS`（Agno 原生 `compress_tool_results`）。底层 SQLGlot 只读网关、多租户隔离、Workspace 沙箱与 SSRF 防护始终硬锁不可绕过。
 - **渐进式 Skill 与双端 MCP**：通过 Agno 原生 `agno.skills.LocalSkills` 加载 `backend/skills/*/SKILL.md`；通过 `MCPTools` 客户端按需接入外部 MCP Server（如 `@playwright/mcp` 浏览器），并提供 `uv run vector-mcp` 将 Vector RAG/SQL/Workspace 暴露为标准 MCP Server。
 - **配套前端入口**：`uv run vector-agent-os`（端口 `7777`）同时注册 `vector-assistant` 单 Agent 与 `vector-team` 多 Agent Team，直接对接官方 `agno-agi/agent-ui`。
 
 | 路径 | 用法 |
 | --- | --- |
 | `GET /v1/agent/capabilities`、`GET /v1/agent/skills` | 查看引擎能力、工具、Subagent、Skills 与已配置 MCP Server 清单 |
-| `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（支持 `auto`/`rag_first`/`sql_first`/`plan`/`goal`） |
+| `GET /v1/agent/permissions` | 查询 4 档权限模式、Agno 原生审批/暂停类型、工具风险分级、护栏与不可绕过安全边界 |
+| `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（支持 `permission_mode`、`auto`/`rag_first`/`sql_first`/`plan`/`goal`，暂停时推送 `approval_required`） |
+| `POST /v1/agent/runs/{run_id}/continue` | 提交用户批准/拒绝决定，调用 Agno 原生 `acontinue_run` 恢复暂停的 Agent 回合 |
 | `POST/GET /v1/agent/tasks`、`GET/DELETE .../tasks/{id}` | 提交、轮询与取消 PostgreSQL `SKIP LOCKED` 后台 Agent/Goal 异步任务 |
 | `GET /v1/agent/workspace/tree`、`GET/PUT/DELETE .../workspace/file` | 文件夹树预览（`knowledge` 入库文件树 + `artifacts` 沙箱）与受限安全读写 |
 | `GET /v1/agent/sessions`、`GET/DELETE .../sessions/{id}` | 查询与删除当前用户的持久化会话及历史消息 |
