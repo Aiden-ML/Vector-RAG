@@ -15,7 +15,7 @@ from ..rag.contracts import (
 )
 
 VectorAgentMode = Literal["auto", "rag_first", "sql_first", "plan", "goal"]
-VectorAgentStatus = Literal["succeeded", "partial", "planned"]
+VectorAgentStatus = Literal["succeeded", "partial", "planned", "failed"]
 
 
 class VectorPlanStep(BaseModel):

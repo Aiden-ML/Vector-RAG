@@ -8,15 +8,20 @@ COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim AS runtime
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/home/vector \
+    HAYSTACK_TELEMETRY_ENABLED=False
 WORKDIR /app
 RUN groupadd --gid 10001 vector \
-    && useradd --uid 10001 --gid 10001 --no-create-home vector \
-    && mkdir -p /var/lib/vector/originals \
-    && chown -R 10001:10001 /var/lib/vector
+    && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/vector vector \
+    && mkdir -p /var/lib/vector/originals /home/vector/.haystack \
+    && chown -R 10001:10001 /var/lib/vector /home/vector
 COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY alembic ./alembic
+COPY skills ./skills
 USER 10001:10001
 EXPOSE 8000
 CMD ["vector-api"]

@@ -1,8 +1,10 @@
 """Agno-backed Vector Agent service with Skills, MCP, Subagents, Plan/Goal modes, and PG queues."""
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from time import perf_counter
 from uuid import UUID, uuid4
 
@@ -45,14 +47,77 @@ PLAN_LINE_PATTERN = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
 GOAL_COMPLETE_MARKER = "[GOAL_COMPLETE]"
 
 
+class _TurnBudgetExceeded(VectorError):
+    """Raised when an Agent turn exceeds its configured model-call or wall-clock budget."""
+
+
+@dataclass
+class _TurnBudget:
+    """Mutable per-turn model iteration and timeout budget shared across retries/deepcopies."""
+
+    max_calls: int
+    deadline: float
+    calls: int = 0
+    exceeded_code: str | None = None
+    exceeded_message: str | None = None
+
+    def remaining_seconds(self) -> float:
+        return max(0.05, self.deadline - perf_counter())
+
+    def consume(self) -> None:
+        if perf_counter() > self.deadline:
+            self.exceeded_code = "agent_turn_timeout"
+            self.exceeded_message = "Vector Agent turn exceeded maximum execution time"
+            raise _TurnBudgetExceeded(self.exceeded_code, self.exceeded_message, 504)
+        if self.calls >= self.max_calls:
+            self.exceeded_code = "agent_iteration_limit"
+            self.exceeded_message = (
+                f"Vector Agent turn exceeded maximum model iterations ({self.max_calls})"
+            )
+            raise _TurnBudgetExceeded(self.exceeded_code, self.exceeded_message, 504)
+        self.calls += 1
+
+    def raise_if_exceeded(self) -> None:
+        if self.exceeded_code is not None:
+            raise _TurnBudgetExceeded(
+                self.exceeded_code,
+                self.exceeded_message or "Vector Agent turn budget exceeded",
+                504,
+            )
+
+
 class _VectorOpenAILike(OpenAILike):
-    """Preserve Vector's shared AsyncOpenAI/httpx pool across Agno's internal deepcopy."""
+    """Preserve Vector's shared AsyncOpenAI/httpx pool and enforce per-turn model call budgets."""
+
+    turn_budget: _TurnBudget | None = None
 
     def __deepcopy__(self, memo):
         copied = super().__deepcopy__(memo)
         copied.http_client = self.http_client
         copied.async_client = self.async_client
+        copied.turn_budget = self.turn_budget
         return copied
+
+    async def ainvoke(self, *args, **kwargs):
+        if self.turn_budget is not None:
+            self.turn_budget.consume()
+        return await super().ainvoke(*args, **kwargs)
+
+    async def ainvoke_stream(self, *args, **kwargs):
+        if self.turn_budget is not None:
+            self.turn_budget.consume()
+        async for chunk in super().ainvoke_stream(*args, **kwargs):
+            if self.turn_budget is not None and perf_counter() > self.turn_budget.deadline:
+                self.turn_budget.exceeded_code = "agent_turn_timeout"
+                self.turn_budget.exceeded_message = (
+                    "Vector Agent turn exceeded maximum execution time"
+                )
+                raise _TurnBudgetExceeded(
+                    self.turn_budget.exceeded_code,
+                    self.turn_budget.exceeded_message,
+                    504,
+                )
+            yield chunk
 
 
 VECTOR_AGENT_INSTRUCTIONS = [
@@ -211,7 +276,14 @@ class VectorAgentService:
         settings = self._platform.settings
         return bool(settings.llm_base_url and settings.llm_api_key)
 
-    def _build_model(self) -> OpenAILike:
+    def _new_turn_budget(self, *, max_calls: int | None = None) -> _TurnBudget:
+        settings = self._platform.settings
+        return _TurnBudget(
+            max_calls=max_calls if max_calls is not None else settings.agent_max_model_calls,
+            deadline=perf_counter() + settings.agent_turn_timeout_seconds,
+        )
+
+    def _build_model(self, *, turn_budget: _TurnBudget | None = None) -> OpenAILike:
         settings = self._platform.settings
         if not settings.llm_base_url or not settings.llm_api_key:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
@@ -223,7 +295,7 @@ class VectorAgentService:
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )
-        return _VectorOpenAILike(
+        model = _VectorOpenAILike(
             id=settings.llm_model,
             name="VectorLLM",
             provider="VectorOpenAILike",
@@ -234,6 +306,8 @@ class VectorAgentService:
             http_client=self._platform.http,
             async_client=async_client,
         )
+        model.turn_budget = turn_budget
+        return model
 
     def _build_agent(
         self,
@@ -245,12 +319,13 @@ class VectorAgentService:
         async_memory: bool = True,
         tool_call_limit: int = 8,
         extra_instructions: list[str] | None = None,
+        turn_budget: _TurnBudget | None = None,
     ) -> Agent:
         instructions = [*VECTOR_AGENT_INSTRUCTIONS, *(extra_instructions or [])]
         return Agent(
             id=AGENT_ID,
             name="Vector Assistant",
-            model=self._build_model(),
+            model=self._build_model(turn_budget=turn_budget),
             db=self.db,
             user_id=user_id,
             session_id=session_id,
@@ -329,6 +404,8 @@ class VectorAgentService:
         session_id: str,
         request: VectorAgentChatRequest,
         ledger: VectorTurnLedger,
+        *,
+        turn_budget: _TurnBudget | None = None,
     ) -> tuple[str, list[VectorPlanStep], VectorTokenUsage, str | None]:
         """Run a read-only planning pass and persist the plan Markdown artifact."""
         ro_tools = build_vector_tools(
@@ -349,6 +426,7 @@ class VectorAgentService:
             enable_memory=request.enable_memory,
             async_memory=True,
             tool_call_limit=4,
+            turn_budget=turn_budget,
             extra_instructions=[
                 "You are currently in READ-ONLY PLAN MODE.",
                 "Inspect available knowledge, database schemas, or workspace files as needed, "
@@ -360,9 +438,17 @@ class VectorAgentService:
             f"Create an actionable numbered execution plan for the following request:\n\n"
             f"{request.message.strip()}"
         )
-        output = await planner.arun(
-            plan_prompt, user_id=user_id, session_id=session_id, stream=False
+        timeout_s = (
+            turn_budget.remaining_seconds()
+            if turn_budget
+            else self._platform.settings.agent_turn_timeout_seconds
         )
+        async with asyncio.timeout(timeout_s):
+            output = await planner.arun(
+                plan_prompt, user_id=user_id, session_id=session_id, stream=False
+            )
+        if turn_budget is not None:
+            turn_budget.raise_if_exceeded()
         plan_text = output.content if isinstance(output.content, str) else str(output.content or "")
         steps = _parse_plan_steps(plan_text)
         plan_path = f"plans/plan-{session_id[:16]}.md"
@@ -390,6 +476,7 @@ class VectorAgentService:
         mcp_toolkits: list,
         tool_call_limit: int = 8,
         extra_instructions: list[str] | None = None,
+        turn_budget: _TurnBudget | None = None,
     ) -> tuple[Agent, VectorTurnLedger, str, str]:
         session_id = request.session_id or uuid4().hex
         ledger = VectorTurnLedger()
@@ -413,6 +500,7 @@ class VectorAgentService:
             async_memory=request.async_memory,
             tool_call_limit=tool_call_limit,
             extra_instructions=extra_instructions,
+            turn_budget=turn_budget,
         )
 
         prompt = request.message.strip()
@@ -508,7 +596,20 @@ class VectorAgentService:
     async def chat(self, user_id: str, request: VectorAgentChatRequest) -> VectorAgentChatResponse:
         """Execute one synchronous Vector Agent turn (auto / rag_first / sql_first / plan / goal)."""
         started = perf_counter()
-        response = await self._run_chat(user_id, request)
+        try:
+            response = await self._run_chat(user_id, request)
+        except VectorError as exc:
+            await self._platform.telemetry.record_trace(
+                user_id=user_id,
+                kind="agent_chat",
+                status="failed",
+                session_id=request.session_id,
+                mode=request.mode,
+                query=request.message.strip(),
+                latency_ms=round(1000 * (perf_counter() - started)),
+                warnings=[exc.code],
+            )
+            raise
         await self._record_agent_trace(
             user_id=user_id,
             kind="agent_chat",
@@ -525,6 +626,7 @@ class VectorAgentService:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
         session_id = request.session_id or uuid4().hex
+        turn_budget = self._new_turn_budget()
 
         async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
             mcp_toolkits,
@@ -534,11 +636,18 @@ class VectorAgentService:
                 ledger = VectorTurnLedger(warnings=list(mcp_warnings))
                 try:
                     plan_text, plan_steps, usage, run_id = await self._run_plan_phase(
-                        user_id, session_id, request, ledger
+                        user_id, session_id, request, ledger, turn_budget=turn_budget
                     )
                 except VectorError:
                     raise
+                except TimeoutError:
+                    raise _TurnBudgetExceeded(
+                        "agent_turn_timeout",
+                        "Vector Agent turn exceeded maximum execution time",
+                        504,
+                    ) from None
                 except Exception:
+                    turn_budget.raise_if_exceeded()
                     raise VectorError(
                         "agent_execution_failed",
                         "Vector Agent could not generate the plan",
@@ -590,6 +699,7 @@ class VectorAgentService:
                     enable_memory=request.enable_memory,
                     async_memory=request.async_memory,
                     tool_call_limit=10,
+                    turn_budget=turn_budget,
                 )
                 exec_prompt = (
                     f"Execute this approved plan completely for the user's request.\n\n"
@@ -598,12 +708,21 @@ class VectorAgentService:
                     "Cite every retrieved fact with [ref:E#] and SQL metric with [sql:Q#]."
                 )
                 try:
-                    out = await executor.arun(
-                        exec_prompt, user_id=user_id, session_id=session_id, stream=False
-                    )
+                    async with asyncio.timeout(turn_budget.remaining_seconds()):
+                        out = await executor.arun(
+                            exec_prompt, user_id=user_id, session_id=session_id, stream=False
+                        )
+                    turn_budget.raise_if_exceeded()
                 except VectorError:
                     raise
+                except TimeoutError:
+                    raise _TurnBudgetExceeded(
+                        "agent_turn_timeout",
+                        "Vector Agent turn exceeded maximum execution time",
+                        504,
+                    ) from None
                 except Exception:
+                    turn_budget.raise_if_exceeded()
                     raise VectorError(
                         "agent_execution_failed",
                         "Vector Agent could not execute the approved plan",
@@ -675,6 +794,7 @@ class VectorAgentService:
                     enable_memory=request.enable_memory,
                     async_memory=request.async_memory,
                     tool_call_limit=12,
+                    turn_budget=turn_budget,
                     extra_instructions=[
                         "You are running in autonomous GOAL MODE.",
                         "Pursue the user's goal thoroughly using Vector tools and specialist subagents.",
@@ -692,12 +812,21 @@ class VectorAgentService:
                 for idx in range(1, request.max_goal_iterations + 1):
                     iterations = idx
                     try:
-                        out = await goal_agent.arun(
-                            current_prompt, user_id=user_id, session_id=session_id, stream=False
-                        )
+                        async with asyncio.timeout(turn_budget.remaining_seconds()):
+                            out = await goal_agent.arun(
+                                current_prompt, user_id=user_id, session_id=session_id, stream=False
+                            )
+                        turn_budget.raise_if_exceeded()
                     except VectorError:
                         raise
+                    except TimeoutError:
+                        raise _TurnBudgetExceeded(
+                            "agent_turn_timeout",
+                            "Vector Agent turn exceeded maximum execution time",
+                            504,
+                        ) from None
                     except Exception:
+                        turn_budget.raise_if_exceeded()
                         raise VectorError(
                             "agent_execution_failed",
                             "Vector Goal Agent could not complete the iteration",
@@ -767,16 +896,25 @@ class VectorAgentService:
 
             # Standard auto / rag_first / sql_first
             agent, ledger, session_id, prompt = await self._prepare_turn(
-                user_id, request, mcp_toolkits=mcp_toolkits
+                user_id, request, mcp_toolkits=mcp_toolkits, turn_budget=turn_budget
             )
             ledger.warnings.extend(mcp_warnings)
             try:
-                output = await agent.arun(
-                    prompt, user_id=user_id, session_id=session_id, stream=False
-                )
+                async with asyncio.timeout(turn_budget.remaining_seconds()):
+                    output = await agent.arun(
+                        prompt, user_id=user_id, session_id=session_id, stream=False
+                    )
+                turn_budget.raise_if_exceeded()
             except VectorError:
                 raise
+            except TimeoutError:
+                raise _TurnBudgetExceeded(
+                    "agent_turn_timeout",
+                    "Vector Agent turn exceeded maximum execution time",
+                    504,
+                ) from None
             except Exception:
+                turn_budget.raise_if_exceeded()
                 raise VectorError(
                     "agent_execution_failed", "Vector Agent could not complete the request", 503
                 ) from None
@@ -814,7 +952,11 @@ class VectorAgentService:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
 
         if request.mode in {"plan", "goal"}:
-            res = await self.chat(user_id, request)
+            try:
+                res = await self.chat(user_id, request)
+            except VectorError as exc:
+                yield _sse("error", {"code": exc.code, "message": str(exc)})
+                return
             for step in res.steps:
                 yield _sse("step", step.model_dump(mode="json"))
             if res.plan:
@@ -833,12 +975,13 @@ class VectorAgentService:
             return
 
         started = perf_counter()
+        turn_budget = self._new_turn_budget()
         async with open_mcp_toolkits(self._platform.settings, enabled=request.enable_mcp) as (
             mcp_toolkits,
             mcp_warnings,
         ):
             agent, ledger, session_id, prompt = await self._prepare_turn(
-                user_id, request, mcp_toolkits=mcp_toolkits
+                user_id, request, mcp_toolkits=mcp_toolkits, turn_budget=turn_budget
             )
             ledger.warnings.extend(mcp_warnings)
             emitted_steps = 0
@@ -850,50 +993,98 @@ class VectorAgentService:
             run_id: str | None = None
             usage = VectorTokenUsage()
             try:
-                async for event in agent.arun(
-                    prompt,
-                    user_id=user_id,
-                    session_id=session_id,
-                    stream=True,
-                    stream_events=True,
-                ):
-                    ev_name = getattr(event, "event", None)
-                    if getattr(event, "run_id", None):
-                        run_id = event.run_id
-                    if ev_name == RunEvent.run_content.value:
-                        piece = getattr(event, "content", None)
-                        if isinstance(piece, str) and piece:
-                            chunks.append(piece)
-                            yield _sse("delta", {"text": piece})
-                    elif ev_name in {
-                        RunEvent.tool_call_completed.value,
-                        RunEvent.tool_call_error.value,
-                    }:
-                        while emitted_steps < len(ledger.steps):
-                            yield _sse("step", ledger.steps[emitted_steps].model_dump(mode="json"))
-                            emitted_steps += 1
-                    elif ev_name == RunEvent.run_completed.value:
-                        usage = _extract_usage(getattr(event, "metrics", None))
-                        if not chunks and isinstance(getattr(event, "content", None), str):
-                            chunks.append(event.content)
-                            yield _sse("delta", {"text": event.content})
-                    elif ev_name == RunEvent.run_error.value:
-                        yield _sse(
-                            "error",
-                            {
-                                "code": "agent_execution_failed",
-                                "message": "Vector Agent stream failed",
-                            },
-                        )
-                        return
+                async with asyncio.timeout(turn_budget.remaining_seconds()):
+                    async for event in agent.arun(
+                        prompt,
+                        user_id=user_id,
+                        session_id=session_id,
+                        stream=True,
+                        stream_events=True,
+                    ):
+                        turn_budget.raise_if_exceeded()
+                        ev_name = getattr(event, "event", None)
+                        if getattr(event, "run_id", None):
+                            run_id = event.run_id
+                        if ev_name == RunEvent.run_content.value:
+                            piece = getattr(event, "content", None)
+                            if isinstance(piece, str) and piece:
+                                chunks.append(piece)
+                                yield _sse("delta", {"text": piece})
+                        elif ev_name in {
+                            RunEvent.tool_call_completed.value,
+                            RunEvent.tool_call_error.value,
+                        }:
+                            while emitted_steps < len(ledger.steps):
+                                yield _sse(
+                                    "step", ledger.steps[emitted_steps].model_dump(mode="json")
+                                )
+                                emitted_steps += 1
+                        elif ev_name == RunEvent.run_completed.value:
+                            usage = _extract_usage(getattr(event, "metrics", None))
+                            if not chunks and isinstance(getattr(event, "content", None), str):
+                                chunks.append(event.content)
+                                yield _sse("delta", {"text": event.content})
+                        elif ev_name == RunEvent.run_error.value:
+                            turn_budget.raise_if_exceeded()
+                            yield _sse(
+                                "error",
+                                {
+                                    "code": "agent_execution_failed",
+                                    "message": "Vector Agent stream failed",
+                                },
+                            )
+                            return
+                turn_budget.raise_if_exceeded()
             except VectorError as exc:
+                await self._platform.telemetry.record_trace(
+                    user_id=user_id,
+                    kind="agent_stream",
+                    status="failed",
+                    session_id=session_id,
+                    mode=request.mode,
+                    query=request.message.strip(),
+                    latency_ms=round(1000 * (perf_counter() - started)),
+                    warnings=[*ledger.warnings, exc.code],
+                )
                 yield _sse("error", {"code": exc.code, "message": str(exc)})
                 return
-            except Exception:
+            except TimeoutError:
+                await self._platform.telemetry.record_trace(
+                    user_id=user_id,
+                    kind="agent_stream",
+                    status="failed",
+                    session_id=session_id,
+                    mode=request.mode,
+                    query=request.message.strip(),
+                    latency_ms=round(1000 * (perf_counter() - started)),
+                    warnings=[*ledger.warnings, "agent_turn_timeout"],
+                )
                 yield _sse(
                     "error",
-                    {"code": "agent_execution_failed", "message": "Vector Agent stream failed"},
+                    {
+                        "code": "agent_turn_timeout",
+                        "message": "Vector Agent turn exceeded maximum execution time",
+                    },
                 )
+                return
+            except Exception:
+                if turn_budget.exceeded_code is not None:
+                    code = turn_budget.exceeded_code
+                    msg = turn_budget.exceeded_message or "Vector Agent turn budget exceeded"
+                else:
+                    code = "agent_execution_failed"
+                    msg = "Vector Agent stream failed"
+                await self._platform.telemetry.record_trace(
+                    user_id=user_id,
+                    kind="agent_stream",
+                    status="failed",
+                    session_id=session_id,
+                    mode=request.mode,
+                    query=request.message.strip(),
+                    latency_ms=round(1000 * (perf_counter() - started)),
+                    warnings=[*ledger.warnings, code],
+                )
+                yield _sse("error", {"code": code, "message": msg})
                 return
 
             while emitted_steps < len(ledger.steps):
