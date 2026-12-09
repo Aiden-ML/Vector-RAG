@@ -283,13 +283,26 @@ class VectorTelemetryHub:
         heartbeat_seconds: float = 15.0,
     ) -> AsyncIterator[str]:
         """Real-time SSE stream pushing live Vector traces across both API and Worker processes."""
-        queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100)
+        queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=200)
         self._subscribers.setdefault(user_id, set()).add(queue)
-        seen_ids: set[str] = set()
-        cursor_ts = None
-        cursor_id: UUID | None = None
+        seen_ids: dict[str, None] = {}
+        max_seen = 50_000
+        lookback = timedelta(seconds=15)
+        page_size = 100
+
+        def _mark_seen(rid: str) -> None:
+            seen_ids[rid] = None
+            if len(seen_ids) > max_seen:
+                oldest = next(iter(seen_ids))
+                seen_ids.pop(oldest, None)
+
+        watermark_ts = None
         try:
-            async with self._platform.sessions() as session:
+            async with self._platform.sessions.begin() as session:
+                await session.execute(
+                    text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                )
+                now_ts = await session.scalar(select(func.clock_timestamp()))
                 latest_rows = (
                     await session.scalars(
                         select(VectorTrace)
@@ -298,12 +311,19 @@ class VectorTelemetryHub:
                         .limit(max(include_recent, 1))
                     )
                 ).all()
-            if latest_rows:
-                newest = latest_rows[0]
-                cursor_ts = newest.created_at
-                cursor_id = newest.id
-                for row in latest_rows:
-                    seen_ids.add(str(row.id))
+                watermark_ts = latest_rows[0].created_at if latest_rows else now_ts
+                pre_ids = (
+                    await session.scalars(
+                        select(VectorTrace.id).where(
+                            VectorTrace.user_id == user_id,
+                            VectorTrace.created_at >= watermark_ts - lookback,
+                        )
+                    )
+                ).all()
+            for pid in pre_ids:
+                _mark_seen(str(pid))
+            for row in latest_rows:
+                _mark_seen(str(row.id))
             if include_recent > 0:
                 recent = [_row_to_summary(row) for row in latest_rows[:include_recent]]
                 yield (
@@ -318,10 +338,7 @@ class VectorTelemetryHub:
                     event = await asyncio.wait_for(queue.get(), timeout=poll_interval_seconds)
                     tid = str(event.get("trace_id", ""))
                     if tid and tid not in seen_ids:
-                        seen_ids.add(tid)
-                        if len(seen_ids) > 2000:
-                            seen_ids.clear()
-                            seen_ids.add(tid)
+                        _mark_seen(tid)
                         yield (
                             f"event: trace\n"
                             f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
@@ -331,41 +348,51 @@ class VectorTelemetryHub:
                 except TimeoutError:
                     pass
 
-                # Poll PostgreSQL for cross-process traces written by vector-worker or other replicas
-                async with self._platform.sessions() as session:
-                    stmt = select(VectorTrace).where(VectorTrace.user_id == user_id)
-                    if cursor_ts is not None and cursor_id is not None:
-                        stmt = stmt.where(
-                            or_(
-                                VectorTrace.created_at > cursor_ts,
-                                (VectorTrace.created_at == cursor_ts)
-                                & (VectorTrace.id != cursor_id),
+                # Poll PostgreSQL with a lookback window + strict (created_at, id) keyset pagination
+                # so same-timestamp batches > page_size and late-committing earlier-timestamp txns
+                # are each delivered exactly once without replaying pre-subscription history.
+                scan_ts = watermark_ts - lookback
+                scan_id: UUID | None = None
+                while True:
+                    async with self._platform.sessions() as session:
+                        stmt = select(VectorTrace).where(VectorTrace.user_id == user_id)
+                        if scan_id is None:
+                            stmt = stmt.where(VectorTrace.created_at >= scan_ts)
+                        else:
+                            stmt = stmt.where(
+                                or_(
+                                    VectorTrace.created_at > scan_ts,
+                                    (VectorTrace.created_at == scan_ts)
+                                    & (VectorTrace.id > scan_id),
+                                )
                             )
-                        )
-                    new_rows = (
-                        await session.scalars(
-                            stmt.order_by(asc(VectorTrace.created_at), asc(VectorTrace.id)).limit(
-                                50
+                        page_rows = (
+                            await session.scalars(
+                                stmt.order_by(
+                                    asc(VectorTrace.created_at), asc(VectorTrace.id)
+                                ).limit(page_size)
                             )
+                        ).all()
+                    if not page_rows:
+                        break
+                    for row in page_rows:
+                        scan_ts = row.created_at
+                        scan_id = row.id
+                        if watermark_ts is None or row.created_at > watermark_ts:
+                            watermark_ts = row.created_at
+                        rid = str(row.id)
+                        if rid in seen_ids:
+                            continue
+                        _mark_seen(rid)
+                        payload = _row_to_summary(row).model_dump(mode="json")
+                        yield (
+                            f"event: trace\n"
+                            f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
                         )
-                    ).all()
-                for row in new_rows:
-                    cursor_ts = row.created_at
-                    cursor_id = row.id
-                    rid = str(row.id)
-                    if rid in seen_ids:
-                        continue
-                    seen_ids.add(rid)
-                    if len(seen_ids) > 2000:
-                        seen_ids.clear()
-                        seen_ids.add(rid)
-                    payload = _row_to_summary(row).model_dump(mode="json")
-                    yield (
-                        f"event: trace\n"
-                        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-                    )
-                    emitted = True
-                    last_emit = monotonic()
+                        emitted = True
+                        last_emit = monotonic()
+                    if len(page_rows) < page_size:
+                        break
 
                 if not emitted and (monotonic() - last_emit) >= heartbeat_seconds:
                     yield "event: heartbeat\ndata: {}\n\n"
@@ -410,7 +437,8 @@ class VectorTelemetryHub:
         self, user_id: str, *, window_hours: int = 24
     ) -> VectorTelemetrySummaryResponse:
         """Compute exact window-wide operational and semantic KPIs directly in PostgreSQL."""
-        async with self._platform.sessions() as session:
+        async with self._platform.sessions.begin() as session:
+            await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             now = await session.scalar(select(func.clock_timestamp()))
             cutoff = now - timedelta(hours=window_hours)
             agg_row = (

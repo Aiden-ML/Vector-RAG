@@ -578,6 +578,7 @@ class VectorAgentService:
             default_filters=request.filters,
             read_only=False,
             enable_subagents=request.enable_subagents,
+            turn_budget=turn_budget,
         )
         all_tools = [*tools, *mcp_toolkits]
         agent = self._build_agent(
@@ -783,6 +784,7 @@ class VectorAgentService:
                     default_rewrite=request.rewrite_query,
                     default_filters=request.filters,
                     enable_subagents=request.enable_subagents,
+                    turn_budget=turn_budget,
                 )
                 executor = self._build_agent(
                     user_id,
@@ -882,6 +884,7 @@ class VectorAgentService:
                     default_rewrite=request.rewrite_query,
                     default_filters=request.filters,
                     enable_subagents=request.enable_subagents,
+                    turn_budget=turn_budget,
                 )
                 goal_agent = self._build_agent(
                     user_id,
@@ -1375,6 +1378,7 @@ class VectorAgentService:
                 ledger,
                 read_only=False,
                 enable_subagents=request.enable_subagents,
+                turn_budget=turn_budget,
             )
             agent = self._build_agent(
                 user_id,
