@@ -1,0 +1,141 @@
+import { useId, useMemo, useState } from 'react';
+import { Label, Radio } from '@librechat/client';
+import { Controller, useWatch, useFormContext } from 'react-hook-form';
+import type { AgentForm } from '~/common';
+import InstructionsPromptFields, { fieldWrapperClass, LoadError } from './InstructionsPromptFields';
+import { useWorkspace } from '~/components/Workspace/presentation';
+import { VariableEditor } from '~/components/Variables';
+import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
+
+/** Status of the expanded agent query that `instructionsPrompt` arrives on. A
+ * persisted agent's basic projection never carries `instructionsPrompt`, so this
+ * section stays in a disabled loading (or error) state until the expanded query
+ * resolves, rather than briefly reading the link as absent. */
+export type InstructionsPromptStatus = 'ready' | 'loading' | 'error';
+
+/** Two-way segmented toggle between the inline editor and a linked prompt group, matching the
+ *  skills mode control so the section headers read as one set. */
+function SourceToggle({ disabled = false }: { disabled?: boolean }) {
+  const localize = useLocalize();
+  const labelId = useId();
+  const { control } = useFormContext<AgentForm>();
+  const options = useMemo(
+    () => [
+      { value: 'inline', label: localize('com_agents_instructions_source_inline') },
+      { value: 'prompt', label: localize('com_agents_instructions_source_prompt') },
+    ],
+    [localize],
+  );
+
+  return (
+    <Controller
+      name="instructionsSource"
+      control={control}
+      render={({ field }) => (
+        <>
+          <span id={labelId} className="sr-only">
+            {localize('com_agents_instructions_source_toggle_aria')}
+          </span>
+          <Radio
+            options={options}
+            value={field.value}
+            onChange={field.onChange}
+            disabled={disabled}
+            size="sm"
+            aria-labelledby={labelId}
+          />
+        </>
+      )}
+    />
+  );
+}
+
+export default function Instructions({
+  promptStatus = 'ready',
+  onRetryLoad,
+}: {
+  promptStatus?: InstructionsPromptStatus;
+  onRetryLoad?: () => void;
+}) {
+  const localize = useLocalize();
+  const { control } = useFormContext<AgentForm>();
+  const instructionsSource = useWatch({ control, name: 'instructionsSource' });
+  const isPromptMode = instructionsSource === 'prompt';
+  const isReady = promptStatus === 'ready';
+  const [actionsContainer, setActionsContainer] = useState<HTMLDivElement | null>(null);
+  const workspace = useWorkspace();
+
+  return (
+    <div className={workspace ? 'flex min-h-0 flex-1 flex-col gap-2' : 'mb-3 flex flex-col gap-2'}>
+      <div className="flex items-center justify-between gap-3">
+        <Label
+          variant={workspace ? undefined : 'section'}
+          className={workspace ? 'text-sm font-medium' : undefined}
+          data-testid="instructions-heading"
+        >
+          {localize('com_ui_instructions')}
+        </Label>
+        <div className="flex shrink-0 items-center gap-2">
+          <div ref={setActionsContainer} hidden={!isReady || isPromptMode} />
+          <SourceToggle disabled={!isReady} />
+        </div>
+      </div>
+
+      {/* The expanded agent query (the only source of `instructionsPrompt`) has not
+       * resolved yet: nothing here is derived from the basic projection, which would
+       * otherwise read a linked agent as unlinked. The toggle stays disabled above so
+       * a save cannot carry an instructions change until the real link is known. */}
+      {!isReady && promptStatus === 'error' && (
+        <LoadError forbidden={false} onRetry={onRetryLoad ?? (() => {})} />
+      )}
+      {!isReady && promptStatus !== 'error' && (
+        <div className={fieldWrapperClass}>{localize('com_ui_loading')}</div>
+      )}
+
+      {isReady && isPromptMode && <InstructionsPromptFields />}
+
+      {isReady && (
+        <Controller
+          name="instructions"
+          control={control}
+          render={({ field, fieldState: { error } }) => (
+            <div
+              data-testid="instructions-inline-panel"
+              className={cn(
+                'flex flex-col',
+                workspace && 'min-h-0 flex-1',
+                isPromptMode && 'hidden',
+              )}
+            >
+              <VariableEditor
+                id="instructions"
+                actionsContainer={actionsContainer}
+                label={localize('com_ui_instructions')}
+                value={field.value ?? ''}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                inputRef={field.ref}
+                placeholder={localize('com_agents_instructions_placeholder')}
+                className={workspace ? 'min-h-40 flex-1 resize-none' : 'min-h-[5.5rem] resize-y'}
+                containerClassName={workspace ? 'min-h-0 flex-1' : undefined}
+                labelClassName="sr-only"
+                rows={3}
+                required={!isPromptMode}
+                invalid={error != null}
+              />
+              {error && (
+                <span
+                  className="text-text-destructive mt-1 text-xs transition duration-300 ease-in-out"
+                  role="alert"
+                >
+                  {localize('com_ui_field_required')}
+                </span>
+              )}
+            </div>
+          )}
+        />
+      )}
+    </div>
+  );
+}
