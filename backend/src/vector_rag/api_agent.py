@@ -217,10 +217,14 @@ async def branch_agent_session(
 
 @router.get("/sessions/{session_id}/branches", response_model=list[VectorAgentSessionSummary])
 async def list_agent_session_branches(
-    session_id: str, user: User, runtime: Runtime
+    session_id: str,
+    user: User,
+    runtime: Runtime,
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> list[VectorAgentSessionSummary]:
     """List all child conversation branches forked from an owned parent session."""
-    return await runtime.agent.list_branches(user, session_id)
+    return await runtime.agent.list_branches(user, session_id, limit=limit, offset=offset)
 
 
 @router.delete("/sessions/{session_id}")
