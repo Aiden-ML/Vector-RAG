@@ -234,8 +234,7 @@ export const GATE_FOOTER = [
   'not close the gate.',
 ].join(' ');
 
-/** change-quality.yml's trusted job that bundles every report, and its upload steps.
- * `workflow.test.mts` asserts the workflow uses these exact names. */
+/** Names used to find quality reports and their upload steps. */
 export const REPORT_JOB = 'Quality report';
 export const REPORT_ARTIFACT = 'quality-report';
 export const REPORT_UPLOAD_STEP = 'Upload quality report';

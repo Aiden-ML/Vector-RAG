@@ -15,7 +15,7 @@
 | 检索 | [检索模块](../src/vector_rag/rag/) | 召回、版本核验和排序 |
 | 对话 | [Agent 模块](../src/vector_rag/agent/) | 组装对话上下文、调用工具和保存结果 |
 | 评测 | [评测模块](../src/vector_rag/eval_center/) | 固定数据集版本、排队执行和记录评分 |
-| 评测服务 | [源码构建](../vendor/evaluation/Dockerfile) · [Vector 助手扩展](../vendor/evaluation/src/phoenix/server/vector_assistant.py) | 启动内部看板和评测 API，将助手调用接入同一份账户模型配置 |
+| 评测服务 | [源码构建](../phoenix-evaluation/Dockerfile) · [Vector 助手扩展](../phoenix-evaluation/src/phoenix/server/vector_assistant.py) | 启动内部看板和评测 API，将助手调用接入同一份账户模型配置 |
 
 ## 启动
 
@@ -34,7 +34,7 @@
 
 评测看板提供在线评测器和数据集离线评测器。评测服务在启动时迁移评测库。升级现有 Compose 部署前先备份 `phoenixdata`，并在副本上验证迁移。回退到旧镜像时使用升级前的备份。
 
-评测助手沿用评测服务的会话和工具，每轮使用该账号在助手输入框中选择的 Vector 模型，默认跟随主对话的默认模型。两处都从「设置 → 模型」读取同一份目录。Compose 从 `backend/vendor/evaluation` 构建评测服务。宿主机部署按环境指南从同一份源码安装，设置 `PHOENIX_HOST_ROOT_PATH=/phoenix` 后运行 `python -m phoenix.server.main serve`。模型路由默认连接宿主机上的 Vector API，也可用 `VECTOR_ASSISTANT_MODEL_URL` 指定部署内地址。只有 Vector 后端读取模型服务密钥，既有助手会话的消息继续保存在评测服务。
+评测助手沿用评测服务的会话和工具，每轮使用该账号在助手输入框中选择的 Vector 模型，默认跟随主对话的默认模型。两处都从「设置 → 模型」读取同一份目录。Compose 从 `backend/phoenix-evaluation` 构建评测服务。宿主机部署按环境指南从同一份源码安装，设置 `PHOENIX_HOST_ROOT_PATH=/phoenix` 后运行 `python -m phoenix.server.main serve`。模型路由默认连接宿主机上的 Vector API，也可用 `VECTOR_ASSISTANT_MODEL_URL` 指定部署内地址。只有 Vector 后端读取模型服务密钥，既有助手会话的消息继续保存在评测服务。
 
 外接业务数据库在探测、查询或同步时建立连接，操作结束即释放。Vector Agent 只打开该轮选中或显式启用的 MCP 会话，结束后关闭。需要服务进程常驻的 MCP 部署为独立的 HTTP 服务，由服务宿主保持运行，Vector 负责按需连接。此类部署级 MCP 可在 `librechat.yaml` 的对应服务上设置 `startup: false`，以跳过启动时的探测。
 

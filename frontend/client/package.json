@@ -12,22 +12,20 @@
     "dev": "cross-env NODE_ENV=development vite",
     "preview-prod": "cross-env NODE_ENV=development vite preview",
     "test": "cross-env NODE_ENV=development jest --watch",
-    "test:ci": "cross-env NODE_ENV=development COVERAGE=true jest --ci --logHeapUsage",
-    "b:test": "NODE_ENV=test bunx jest --watch",
-    "b:build": "NODE_ENV=production bun --bun vite build",
-    "b:dev": "NODE_ENV=development bunx vite"
+    "test:ci": "cross-env NODE_ENV=development COVERAGE=true jest --ci --logHeapUsage"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LibreChat-AI/LibreChat.git"
+    "url": "git+https://github.com/Aiden-ML/Vector-RAG.git",
+    "directory": "frontend/client"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "@ariakit/react": "^0.4.29",
     "@ariakit/react-components": "^0.1.2",

@@ -284,7 +284,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       risk: [],
       mutation: [section],
     });
-    // workflow.test.mts reads this; skipped on a partial (budget-incomplete) run.
+    // An incomplete run does not produce a mutation summary.
     if (status === 'complete') {
       writeFileSync(
         `${output}/summary.md`,
