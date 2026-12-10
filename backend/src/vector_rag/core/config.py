@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     agent_compress_tool_results: bool = False
     rerank_base_url: str | None = None
     rerank_api_key: SecretStr | None = None
-    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_model: str = "Qwen/Qwen3-Reranker-0.6B"
     rerank_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
     originals_path: Path = Path("./data/originals")
     skills_path: Path | None = None
