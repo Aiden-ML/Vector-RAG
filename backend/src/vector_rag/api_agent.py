@@ -92,6 +92,8 @@ async def agent_chat_stream(body: VectorAgentChatRequest, user: User, runtime: R
     """Stream Vector Agent tool steps, plan steps, answer deltas, and verified citations over SSE."""
     if not runtime.agent.llm_enabled:
         raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+    # Pre-validate explicit /skill and /mcp invocations before committing HTTP 200 SSE headers
+    runtime.agent._resolve_turn_invocations(body)
     return StreamingResponse(
         runtime.agent.stream_chat(user, body),
         media_type="text/event-stream",
