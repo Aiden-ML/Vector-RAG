@@ -106,7 +106,19 @@ def apply_permission_policy(tools: list[Any], permission_mode: VectorPermissionM
             )
             wrapped.append(item)
         else:
-            # Toolkit / MCPTools instances are preserved as-is
+            # Toolkit / MCPTools instances: propagate native requires_confirmation to every exposed Function
+            for attr in ("functions", "async_functions"):
+                fn_map = getattr(item, attr, None)
+                if isinstance(fn_map, dict):
+                    for fn_obj in fn_map.values():
+                        if isinstance(fn_obj, Function):
+                            needs_confirm = requires_tool_confirmation(fn_obj.name, permission_mode)
+                            fn_obj.requires_confirmation = needs_confirm
+                            fn_obj.approval_type = (
+                                ApprovalType.required.value
+                                if needs_confirm
+                                else ApprovalType.audit.value
+                            )
             wrapped.append(item)
     return wrapped
 
