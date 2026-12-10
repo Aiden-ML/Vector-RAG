@@ -2,11 +2,12 @@
 
 import asyncio
 from time import perf_counter
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
-from pydantic import Field
-from sqlalchemy import func, select
+from pydantic import Field, SecretStr
+from sqlalchemy import func, inspect, select, text
 
 from .api_catalog import Paging
 from .api_support import Input, Runtime, User, fields
@@ -14,13 +15,22 @@ from .catalog import get_source
 from .core.db import lock
 from .core.errors import VectorError
 from .db_sync import configured_table, owned_connection
-from .external_db import ConnectionInput, TableAccess, inspect_schema, parse_dsn, validate_tables
+from .external_db import (
+    SYSTEM_SCHEMAS,
+    ConnectionInput,
+    TableAccess,
+    inspect_schema,
+    parse_dsn,
+    read_engine,
+    validate_tables,
+)
 from .models import DBConnection, ProcessingJob, SQLAudit
 from .queue import cancel_jobs
 from .sql_gateway import blocked_sql, check_select, run_read_query
 
 router = APIRouter(prefix="/v1/data/db-connections")
-PUBLIC = "id name dialect tables health checked_at created_at revision"
+PUBLIC = "id name dialect tables governance health checked_at created_at revision"
+MaskRule = Literal["none", "phone", "email", "id_card", "name", "bank_card", "mask_all"]
 
 
 class SQLRequest(Input):
@@ -32,6 +42,127 @@ class SyncRequest(Input):
     schema_name: str
     table_name: str
     reconcile_deleted: bool = False
+
+
+class ProbePreviewRequest(Input):
+    dsn: SecretStr
+    tables: list[TableAccess] = Field(default_factory=list, max_length=100)
+
+
+class ColumnGovernance(Input):
+    alias: str | None = Field(default=None, max_length=200)
+    comment: str | None = Field(default=None, max_length=500)
+    mask: MaskRule = "none"
+
+
+class TableGovernance(Input):
+    alias: str | None = Field(default=None, max_length=200)
+    comment: str | None = Field(default=None, max_length=500)
+    columns: dict[str, ColumnGovernance] = Field(default_factory=dict)
+
+
+class GovernanceUpdate(Input):
+    tables: dict[str, TableGovernance] = Field(default_factory=dict)
+
+
+def _apply_mask_value(value: Any, rule: str) -> Any:
+    if value is None or rule in ("", "none"):
+        return value
+    s = str(value)
+    if not s:
+        return value
+    if rule == "mask_all":
+        return "******"
+    if rule == "phone":
+        return f"{s[:3]}****{s[-4:]}" if len(s) >= 7 else "***"
+    if rule == "email":
+        if "@" in s:
+            local, domain = s.split("@", 1)
+            prefix = local[:2] if len(local) > 2 else local[:1]
+            return f"{prefix}***@{domain}"
+        return "***"
+    if rule == "id_card":
+        return f"{s[:4]}**********{s[-4:]}" if len(s) >= 8 else "****"
+    if rule == "bank_card":
+        return f"**** **** **** {s[-4:]}" if len(s) >= 4 else "****"
+    if rule == "name":
+        return f"{s[0]}{'*' * max(1, len(s) - 1)}"
+    return value
+
+
+def _mask_query_result(result: dict[str, Any], governance: dict[str, Any] | None) -> dict[str, Any]:
+    if not governance or not isinstance(governance, dict):
+        return result
+    tables_cfg = governance.get("tables")
+    if not isinstance(tables_cfg, dict) or not tables_cfg:
+        return result
+    col_rules: dict[str, str] = {}
+    for table_cfg in tables_cfg.values():
+        if not isinstance(table_cfg, dict):
+            continue
+        cols = table_cfg.get("columns")
+        if not isinstance(cols, dict):
+            continue
+        for col_name, col_cfg in cols.items():
+            if isinstance(col_cfg, dict):
+                rule = col_cfg.get("mask", "none")
+                if rule and rule != "none":
+                    col_rules[col_name.lower()] = rule
+    if not col_rules:
+        return result
+    columns: list[str] = result.get("columns") or []
+    rule_by_idx = {
+        idx: col_rules[col.lower()]
+        for idx, col in enumerate(columns)
+        if col.lower() in col_rules
+    }
+    if not rule_by_idx:
+        return result
+    masked_rows = [
+        [
+            _apply_mask_value(cell, rule_by_idx[idx]) if idx in rule_by_idx else cell
+            for idx, cell in enumerate(row)
+        ]
+        for row in (result.get("rows") or [])
+    ]
+    return {**result, "rows": masked_rows}
+
+
+def _probe_preview_sync(settings, dsn: SecretStr, tables: list[TableAccess]) -> dict[str, Any]:
+    started = perf_counter()
+    url, dialect = parse_dsn(dsn)
+    if tables:
+        validate_tables(url, dialect, tables)
+    engine, dialect = read_engine(settings, dsn)
+    discovered: list[dict[str, str]] = []
+    try:
+        with engine.connect() as connection, connection.begin():
+            connection.execute(text("SELECT 1"))
+            inspector = inspect(connection)
+            if dialect == "postgres":
+                schemas = [
+                    s
+                    for s in inspector.get_schema_names()
+                    if s.lower() not in SYSTEM_SCHEMAS and not s.lower().startswith("pg_")
+                ]
+            else:
+                schemas = [url.database] if url.database else []
+            for schema_name in schemas[:20]:
+                for table_name in inspector.get_table_names(schema=schema_name)[:100]:
+                    discovered.append({"schema_name": schema_name, "table_name": table_name})
+                    if len(discovered) >= 200:
+                        break
+                if len(discovered) >= 200:
+                    break
+    finally:
+        engine.dispose()
+    return {
+        "ok": True,
+        "dialect": dialect,
+        "latency_ms": int((perf_counter() - started) * 1000),
+        "tables": discovered,
+        "message": f"Connected to {dialect} ({len(discovered)} tables discovered)",
+    }
 
 
 def _set_connection(runtime: Runtime, connection: DBConnection, body: ConnectionInput) -> None:
@@ -58,6 +189,31 @@ def _set_connection(runtime: Runtime, connection: DBConnection, body: Connection
     connection.schema_cache = None
     connection.checked_at = None
     connection.health = "unchecked"
+
+
+@router.post("/probe-preview")
+async def probe_preview(body: ProbePreviewRequest, user: User, runtime: Runtime):
+    _ = user
+    try:
+        return await asyncio.to_thread(
+            _probe_preview_sync, runtime.settings, body.dsn, body.tables
+        )
+    except VectorError as error:
+        return {
+            "ok": False,
+            "dialect": None,
+            "latency_ms": 0,
+            "tables": [],
+            "message": str(error),
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "dialect": None,
+            "latency_ms": 0,
+            "tables": [],
+            "message": "External database could not be reached",
+        }
 
 
 @router.post("", status_code=201)
@@ -98,6 +254,21 @@ async def replace_connection(conn_id: UUID, body: ConnectionInput, user: User, r
         await cancel_jobs(
             session, user, ProcessingJob.connection_id == conn_id, ProcessingJob.kind == "sync"
         )
+        return fields(item, PUBLIC)
+
+
+@router.patch("/{conn_id}/governance")
+async def update_governance(
+    conn_id: UUID, body: GovernanceUpdate, user: User, runtime: Runtime
+):
+    async with runtime.sessions.begin() as session:
+        await lock(session, "connection", user, conn_id)
+        item = await owned_connection(session, user, conn_id, write=True)
+        existing = dict(item.governance or {})
+        existing_tables = dict(existing.get("tables") or {})
+        for table_key, table_gov in body.tables.items():
+            existing_tables[table_key] = table_gov.model_dump(exclude_none=True)
+        item.governance = {"tables": existing_tables}
         return fields(item, PUBLIC)
 
 
@@ -262,4 +433,5 @@ async def query(conn_id: UUID, body: SQLRequest, user: User, runtime: Runtime):
         )
     if issue:
         raise issue from None
-    return {**result, "row_count": row_count, "duration_ms": duration}
+    masked = _mask_query_result(result, snapshot.governance)
+    return {**masked, "row_count": row_count, "duration_ms": duration}

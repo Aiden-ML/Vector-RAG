@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.datastructures import Headers, MutableHeaders
@@ -96,7 +98,25 @@ def create_app(platform: Platform | None = None) -> FastAPI:
     app = FastAPI(title="Vector Platform", lifespan=lifespan)
     if platform is not None:
         app.state.platform = platform
+    raw_cors = (
+        platform.settings.cors_allowed_origins
+        if platform is not None
+        else os.environ.get(
+            "VRAG_CORS_ALLOWED_ORIGINS",
+            "http://localhost:3090,http://127.0.0.1:3090,http://localhost:3000,http://127.0.0.1:3000",
+        )
+    )
+    cors_origins = [origin.strip() for origin in raw_cors.split(",") if origin.strip()]
     app.add_middleware(RequestEnvelope)
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=["X-Request-ID"],
+        )
 
     @app.exception_handler(VectorError)
     async def business_error(request: Request, exc: VectorError):
@@ -147,16 +167,22 @@ def create_app(platform: Platform | None = None) -> FastAPI:
 
     app.include_router(catalog_router)
     from .api_agent import router as agent_router
+    from .api_auth import router as auth_router
     from .api_database import router as database_router
     from .api_eval import router as eval_router
+    from .api_models import router as models_router
+    from .api_permissions import router as permissions_router
     from .api_rag import router as rag_router
     from .dashboard import router as dashboard_router
     from .evaluation import router as evaluation_router
     from .metrics import router as metrics_router
 
     app.include_router(agent_router)
+    app.include_router(auth_router)
     app.include_router(database_router)
     app.include_router(eval_router)
+    app.include_router(models_router)
+    app.include_router(permissions_router)
     app.include_router(rag_router)
     app.include_router(dashboard_router)
     app.include_router(evaluation_router)

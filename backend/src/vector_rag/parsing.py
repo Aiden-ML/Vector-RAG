@@ -247,7 +247,15 @@ def _pdf(content: bytes, path: str, max_pages: int, max_chars: int, hits: Counte
     return blocks
 
 
-def _split_children(block: Block, extension: str, splitter: RecursiveSplitter) -> list[Block]:
+def _split_children(
+    block: Block,
+    extension: str,
+    splitter: RecursiveSplitter,
+    *,
+    chunk_size: int = 1400,
+    min_chunk_size: int = 240,
+    chunk_overlap: int = 100,
+) -> list[Block]:
     children = []
     start = 0
     lines = block.text.split("\n")
@@ -257,9 +265,9 @@ def _split_children(block: Block, extension: str, splitter: RecursiveSplitter) -
             segment = _range(lines, block.locator, start, left)
             for chunk in splitter.split(
                 segment.text,
-                1400,
-                min_chunk_size=240,
-                chunk_overlap=100,
+                chunk_size,
+                min_chunk_size=min_chunk_size,
+                chunk_overlap=chunk_overlap,
                 language=extension if extension in CODE_LANGUAGES else None,
             ):
                 location = replace(
@@ -297,7 +305,16 @@ def _database_rows(text: str, path: str, hits: Counter) -> list[Block]:
     return blocks
 
 
-def parse_original(content: bytes, path: str, max_chars: int, max_pages: int) -> Parsed:
+def parse_original(
+    content: bytes,
+    path: str,
+    max_chars: int,
+    max_pages: int,
+    *,
+    chunk_size: int = 1400,
+    min_chunk_size: int = 240,
+    chunk_overlap: int = 100,
+) -> Parsed:
     """Return clean parent and child blocks, or a gate rejection with rule counts."""
     report = {"redactions": {}, "input_bytes": len(content), "filtered_blocks": 0}
     if not content:
@@ -347,7 +364,14 @@ def parse_original(content: bytes, path: str, max_chars: int, max_pages: int) ->
         clean = redact("\n".join(line.rstrip() for line in raw.text.split("\n")), hits)
         parent = replace(raw, text=clean)
         try:
-            children = _split_children(parent, extension, splitter)
+            children = _split_children(
+                parent,
+                extension,
+                splitter,
+                chunk_size=chunk_size,
+                min_chunk_size=min_chunk_size,
+                chunk_overlap=chunk_overlap,
+            )
         except QualityError as error:
             raise QualityError(error.code, {**report, "redactions": dict(hits)}) from None
         if children:

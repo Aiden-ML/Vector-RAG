@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "production"
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    cors_allowed_origins: str = (
+        "http://localhost:3090,http://127.0.0.1:3090,http://localhost:3000,http://127.0.0.1:3000"
+    )
     allow_debug_header: bool = False
     database_url: SecretStr
     qdrant_url: str
