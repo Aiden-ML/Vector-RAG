@@ -5,7 +5,8 @@
   "description": "Chat state, transport and message components for LibreChat",
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/chat"
   },
   "sideEffects": [
     "**/*.css"
@@ -54,12 +55,10 @@
   ],
   "scripts": {
     "clean": "rimraf dist",
-    "b:clean": "bun run rimraf dist",
     "build": "npm run clean && tsdown",
     "build:locales": "node ../../scripts/i18n-chat.mts",
     "build:css": "node ../../scripts/css-chat.mts",
     "prepack": "npm run build && npm run build:locales && npm run build:css",
-    "b:build": "bun run b:clean && bun run tsdown",
     "build:watch": "tsdown --watch",
     "typecheck": "node ../../scripts/typecheck.mts && node ../../scripts/typecheck.mts -p test/tsconfig.json",
     "test": "jest",

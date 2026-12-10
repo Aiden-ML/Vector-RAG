@@ -1,22 +1,19 @@
 #!/usr/bin/env node
 /**
- * Local equivalent of the "Static checks" CI job
- * (.github/workflows/static-checks.yml), scoped to the files in a diff.
+ * Runs the local static checks selected by the files in a diff.
  *
- * The job has two layers and this mirrors both. Per-file checks (ESLint,
+ * Per-file checks (ESLint,
  * Prettier, import order) run against the changed JS/TS files under `api/`,
  * `client/` and `packages/`. Tree-wide gates (config migration tests, unused
- * i18n keys, unused npm packages) run only when the diff touches the paths
- * that gate them in CI. Circular-dependency detection and the TypeScript
- * project checks come from the Backend Unit Tests workflow rather than the
- * Static Checks job, but they gate on a commit's paths the same way.
+ * i18n keys, unused npm packages, circular dependencies and TypeScript
+ * projects) run when the diff touches their inputs.
  *
- * Like the CI job, every selected check runs even after one fails, and the
+ * Every selected check runs even after one fails, and the
  * failures are summarized at the end.
  *
  * The per-file checks see the exact staged content of a commit, because the
  * pre-commit hook runs them through lint-staged. The tree-wide gates read the
- * working tree only when it matches the index. CI runs the deferred gates.
+ * working tree only when it matches the index.
  *
  * Runs on Node 24+ via native type-stripping (`.mts` keeps ESM semantics under
  * the CommonJS repo root):
@@ -66,11 +63,8 @@ import { importedPackages } from './imports.mts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * Path filters, mirroring the `dorny/paths-filter` block in
- * .github/workflows/static-checks.yml. A group is active when some changed
- * file matches one of its patterns and no exclusion (`!`) pattern.
- * Keep the two in sync — the workflow additionally defines a `runner` group
- * for its own smoke test of this script, which has no local counterpart.
+ * A check group is active when a changed file matches one of its patterns
+ * and no exclusion (`!`) pattern.
  */
 const FILTERS = {
   eslint: [
@@ -79,10 +73,9 @@ const FILTERS = {
     'packages/**',
     'eslint.config.mjs',
     'eslint-suppressions.json',
-    '.github/workflows/static-checks.yml',
     '!**.md',
   ],
-  eslint_config: ['eslint.config.mjs', 'scripts/eslint/**', '.github/workflows/static-checks.yml'],
+  eslint_config: ['eslint.config.mjs', 'scripts/eslint/**'],
   // The design-rule backlog is data the lint reads, so a diff that only edits it
   // reaches no lintable file and would otherwise be checked by nothing.
   // Deleting or renaming a recorded file has to reach this group too: the entry
@@ -113,7 +106,6 @@ const FILTERS = {
      *  is measured against, so a change to it has to run against the record. */
     'scripts/static-checks.mts',
     'scripts/diagnostics*.mts',
-    '.github/workflows/static-checks.yml',
     '!**.md',
   ],
   // Stylesheets are outside the design lint, which reads JSX.
@@ -131,16 +123,8 @@ const FILTERS = {
     'scripts/css-colors.test.mts',
     'scripts/css-colors.mts',
     'scripts/static-checks.mts',
-    '.github/workflows/static-checks.yml',
   ],
-  config: [
-    'api/**',
-    'config/**',
-    'packages/**',
-    '.github/workflows/static-checks.yml',
-    '.github/actions/mongodb-binary/**',
-    '!**.md',
-  ],
+  config: ['api/**', 'config/**', 'packages/**', '!**.md'],
   i18n: [
     'scripts/i18n*.mts',
     'scripts/static-checks.mts',
@@ -150,7 +134,6 @@ const FILTERS = {
     'packages/chat/src/**',
     'packages/data-provider/src/**',
     'packages/data-schemas/src/**',
-    '.github/workflows/static-checks.yml',
     '!**.md',
   ],
   /** Any added or renamed path can collide with a tracked one on a file system that ignores case.
@@ -194,7 +177,6 @@ const FILTERS = {
     'package.json',
     'package-lock.json',
     'scripts/imports*.mts',
-    '.github/workflows/static-checks.yml',
     '!**.md',
   ],
 } as const;
@@ -901,7 +883,6 @@ async function validateSuppressions(context: CheckContext): Promise<CheckOutcome
   const built = buildClientPackage();
   if (built) return built;
 
-  problems.push(...workflowSelectsWhatItFilters());
   problems.push(...(await inlineDirectives(context)));
   for (const target of targets) {
     problems.push(...(await suppressionProblems(target, known)));
@@ -916,76 +897,6 @@ async function validateSuppressions(context: CheckContext): Promise<CheckOutcome
       'Re-record a moved file with: npm run lint:design:suppress',
     ],
   };
-}
-
-/**
- * The Static Checks lane names its files twice: once in `on.pull_request.paths`,
- * which decides whether the workflow runs at all, and once in the job's own
- * `suppressions` filter, which decides whether this check runs inside it. A
- * pattern in the second that no pattern in the first matches is a file this
- * gate claims to cover and CI never sees — a nested baseline outside the source
- * trees the trigger enumerates was exactly that.
- *
- * Asked here rather than in a spec because the file that breaks it is
- * `.github/workflows/static-checks.yml`, and this group is what a change to it
- * runs. A test in the mock Playwright lane cannot make that claim: that lane's
- * own trigger excludes `.github/workflows/**` apart from its own file, so a
- * workflow-only diff would never execute the assertion guarding it.
- */
-function workflowSelectsWhatItFilters(): string[] {
-  const path = '.github/workflows/static-checks.yml';
-  let workflow: string;
-  try {
-    workflow = readFileSync(resolve(ROOT, path), 'utf8');
-  } catch {
-    return [`${path} could not be read; the lane it defines is what this check runs in`];
-  }
-  const { trigger, lane } = workflowFilters(workflow);
-  if (trigger.length === 0 || lane.length === 0) {
-    return [`${path}: the trigger or the suppressions filter could not be read`];
-  }
-  /** CI checks out LF, so a parser that only reads LF passes there and fails
-   *  every commit on a Windows checkout with `core.autocrlf`, where the file
-   *  arrives as CRLF. Reading the CRLF rendering here lets CI see that too. */
-  const crlf = workflowFilters(workflow.replace(/\r?\n/g, '\r\n'));
-  if (crlf.trigger.join('\n') !== trigger.join('\n') || crlf.lane.join('\n') !== lane.join('\n')) {
-    return [`${path}: its filters read differently with CRLF line endings`];
-  }
-  /** GitHub's filter syntax, in the shapes both lists use: an exact path, a
-   *  subtree, and a basename at any depth. */
-  const starts = (file: string, pattern: string): boolean => {
-    if (pattern.endsWith('/**')) return file.startsWith(`${pattern.slice(0, -3)}/`);
-    if (pattern.startsWith('**/')) {
-      const name = pattern.slice(3);
-      return file === name || file.endsWith(`/${name}`);
-    }
-    return file === pattern;
-  };
-  return lane
-    .map((pattern) => pattern.replace('**/', 'e2e/fixtures/').replace('/**', '/Probe.tsx'))
-    .filter((file) => !trigger.some((pattern) => starts(file, pattern)))
-    .map(
-      (file) =>
-        `${path}: the suppressions filter selects ${file}, which no \`on.pull_request.paths\` pattern starts the workflow for`,
-    );
-}
-
-/** The `on.pull_request.paths` and `suppressions` pattern lists, exclusions
- *  dropped. Line endings are normalized first: every pattern below is anchored
- *  per line, and a `\r` left before the end of a line matches none of them. */
-function workflowFilters(text: string): { trigger: string[]; lane: string[] } {
-  const workflow = text.replace(/\r\n?/g, '\n');
-  /** A block ends at its first sibling, which sits at the same indent: a
-   *  terminator that only fires on shallower lines runs on through the next
-   *  filter and reads its patterns as this one's. */
-  const list = (section: RegExp, indent: number): string[] =>
-    (workflow.split(section)[1] ?? '')
-      .split(new RegExp(`^ {0,${indent}}\\S`, 'm'))[0]
-      .split('\n')
-      .map((line) => new RegExp(`^ {${indent + 2}}- '([^']+)'$`).exec(line)?.[1])
-      .filter((pattern): pattern is string => Boolean(pattern) && !pattern.startsWith('!'));
-
-  return { trigger: list(/^ {4}paths:$/m, 4), lane: list(/^ {12}suppressions:$/m, 12) };
 }
 
 /**

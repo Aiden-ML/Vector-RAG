@@ -17,7 +17,7 @@
 #   docker.io/clickhouse/clickhouse-server:26.3.62.3 (26.3 LTS)
 #
 # Host ports are chosen to avoid every port used by docker-compose.yml,
-# deploy-compose.yml, rag.yml, utils/docker/test-compose.yml,
+# rag.yml, utils/docker/test-compose.yml,
 # docker-compose.override.yml(.example), and
 # packages/data-schemas/misc/ferretdb/docker-compose.ferretdb.yml - see the
 # port map in search/README.md. All are overridable via search/.env.
