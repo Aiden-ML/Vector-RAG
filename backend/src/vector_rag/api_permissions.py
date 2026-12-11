@@ -108,6 +108,6 @@ async def delete_permission(asset_type: AssetType, asset_id: str, user: User, ru
             )
         )
         if item is None:
-            raise not_found("permission")
+            raise not_found()
         await session.delete(item)
         return {"asset_type": asset_type, "asset_id": clean_id, "status": "deleted"}

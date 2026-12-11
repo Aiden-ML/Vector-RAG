@@ -2545,6 +2545,22 @@ class VectorAgentService:
         except Exception:
             pass
 
+    @staticmethod
+    def _strip_internal_context(content: str) -> str:
+        for marker in (
+            "\n\n[Vector Pre-Retrieved Enterprise Evidence]",
+            "\n\n[Vector Available External Databases]",
+            "[Vector Pre-Retrieved Enterprise Evidence]",
+            "[Vector Available External Databases]",
+            "[PREFETCHED_RAG_EVIDENCES]",
+        ):
+            idx = content.find(marker)
+            if idx != -1:
+                stripped = content[:idx].strip()
+                if stripped:
+                    return stripped
+        return content
+
     def _session_to_detail(self, item: object) -> VectorAgentSessionDetail:
         summary = self._session_to_summary(item)
         runs = getattr(item, "runs", None) or []
@@ -2586,7 +2602,7 @@ class VectorAgentService:
                     display_user = (
                         clean_user
                         if isinstance(clean_user, str) and clean_user.strip()
-                        else content
+                        else self._strip_internal_context(content)
                     )
                     messages.append(
                         VectorAgentSessionMessage(

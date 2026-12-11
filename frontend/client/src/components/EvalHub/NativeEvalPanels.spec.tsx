@@ -81,7 +81,7 @@ describe('NativeEvalPanels', () => {
   it('creates an eval run and compares two runs', async () => {
     jest.spyOn(vectorApi, 'listEvalRuns').mockResolvedValue([
       {
-        id: 'run-b',
+        eval_id: 'run-b',
         name: 'Run B',
         target: 'rag',
         doc_id: null,
@@ -98,7 +98,7 @@ describe('NativeEvalPanels', () => {
         finished_at: new Date().toISOString(),
       },
       {
-        id: 'run-a',
+        eval_id: 'run-a',
         name: 'Run A',
         target: 'rag',
         doc_id: null,

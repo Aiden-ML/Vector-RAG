@@ -720,7 +720,8 @@ export interface TelemetrySummary {
 }
 
 export interface EvalRunSummary {
-  id: string;
+  eval_id: string;
+  id?: string;
   name: string;
   target: 'rag' | 'agent' | 'version_gate';
   doc_id: string | null;
@@ -959,6 +960,11 @@ export const vectorApi = {
     requestJson<VectorDBConnection>(`/v1/data/db-connections/${connId}/governance`, {
       method: 'PATCH',
       body: JSON.stringify(governance),
+    }),
+  updateDbTables: (connId: string, tables: TableAccessSpec[]) =>
+    requestJson<VectorDBConnection>(`/v1/data/db-connections/${connId}/tables`, {
+      method: 'PATCH',
+      body: JSON.stringify({ tables }),
     }),
   deleteDbConnection: (connId: string) =>
     requestJson<{ id: string; status: string }>(`/v1/data/db-connections/${connId}`, {

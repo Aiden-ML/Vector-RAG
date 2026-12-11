@@ -471,27 +471,31 @@ export function NativeEvalRunsPanel() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border-light">
-              {runs.map((r) => (
-                <tr
-                  key={r.id}
-                  onClick={() => inspectRun(r.id)}
-                  className={`cursor-pointer hover:bg-surface-hover ${
-                    selected?.id === r.id ? 'bg-surface-hover' : ''
-                  }`}
-                >
-                  <td className="px-3 py-2 font-medium">{r.name}</td>
-                  <td className="px-3 py-2 font-mono">{r.target}</td>
-                  <td className="px-3 py-2">{r.status}</td>
-                  <td className="px-3 py-2">
-                    {r.passed_count} / {r.sample_count}
-                  </td>
-                  <td className="px-3 py-2">
-                    {typeof r.metrics?.overall_score === 'number'
-                      ? r.metrics.overall_score.toFixed(3)
-                      : '-'}
-                  </td>
-                </tr>
-              ))}
+              {runs.map((r) => {
+                const rid = r.eval_id || r.id || '';
+                const selId = selected ? selected.eval_id || selected.id : '';
+                return (
+                  <tr
+                    key={rid}
+                    onClick={() => inspectRun(rid)}
+                    className={`cursor-pointer hover:bg-surface-hover ${
+                      selId === rid ? 'bg-surface-hover' : ''
+                    }`}
+                  >
+                    <td className="px-3 py-2 font-medium">{r.name}</td>
+                    <td className="px-3 py-2 font-mono">{r.target}</td>
+                    <td className="px-3 py-2">{r.status}</td>
+                    <td className="px-3 py-2">
+                      {r.passed_count} / {r.sample_count}
+                    </td>
+                    <td className="px-3 py-2">
+                      {typeof r.metrics?.overall_score === 'number'
+                        ? r.metrics.overall_score.toFixed(3)
+                        : '-'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -500,7 +504,9 @@ export function NativeEvalRunsPanel() {
           <div className="rounded-xl border border-border-light bg-surface-secondary p-4 text-xs">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-semibold">{selected.name} · 指标与样本诊断</span>
-              <span className="font-mono text-text-secondary">{selected.id}</span>
+              <span className="font-mono text-text-secondary">
+                {selected.eval_id || selected.id}
+              </span>
             </div>
             <div className="mb-3 flex flex-wrap gap-2">
               {Object.entries(selected.metrics || {}).map(([k, v]) => (
@@ -537,8 +543,8 @@ export function NativeEvalComparePanel() {
     vectorApi.listEvalRuns(50).then((list) => {
       setRuns(list);
       if (list.length >= 2) {
-        setRunA(list[1].id);
-        setRunB(list[0].id);
+        setRunA(list[1].eval_id || list[1].id || '');
+        setRunB(list[0].eval_id || list[0].id || '');
       }
     });
   }, []);
@@ -566,11 +572,14 @@ export function NativeEvalComparePanel() {
           className="rounded-lg border border-border-medium bg-surface-primary px-3 py-1.5"
         >
           <option value="">选择基线 Run A</option>
-          {runs.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} ({r.status})
-            </option>
-          ))}
+          {runs.map((r) => {
+            const rid = r.eval_id || r.id || '';
+            return (
+              <option key={rid} value={rid}>
+                {r.name} ({r.status})
+              </option>
+            );
+          })}
         </select>
         <span>VS</span>
         <select
@@ -579,11 +588,14 @@ export function NativeEvalComparePanel() {
           className="rounded-lg border border-border-medium bg-surface-primary px-3 py-1.5"
         >
           <option value="">选择候选 Run B</option>
-          {runs.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} ({r.status})
-            </option>
-          ))}
+          {runs.map((r) => {
+            const rid = r.eval_id || r.id || '';
+            return (
+              <option key={rid} value={rid}>
+                {r.name} ({r.status})
+              </option>
+            );
+          })}
         </select>
         <button
           type="button"

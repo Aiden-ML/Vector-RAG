@@ -65,6 +65,10 @@ class GovernanceUpdate(Input):
     tables: dict[str, TableGovernance] = Field(default_factory=dict)
 
 
+class TablesUpdate(Input):
+    tables: list[TableAccess] = Field(min_length=1, max_length=100)
+
+
 def _apply_mask_value(value: Any, rule: str) -> Any:
     if value is None or rule in ("", "none"):
         return value
@@ -250,6 +254,19 @@ async def replace_connection(conn_id: UUID, body: ConnectionInput, user: User, r
         await cancel_jobs(
             session, user, ProcessingJob.connection_id == conn_id, ProcessingJob.kind == "sync"
         )
+        return fields(item, PUBLIC)
+
+
+@router.patch("/{conn_id}/tables")
+async def update_tables(conn_id: UUID, body: TablesUpdate, user: User, runtime: Runtime):
+    async with runtime.sessions.begin() as session:
+        await lock(session, "connection", user, conn_id)
+        item = await owned_connection(session, user, conn_id, write=True)
+        dsn = runtime.cipher.decrypt(item.encrypted_dsn)
+        url, dialect = parse_dsn(dsn)
+        validate_tables(url, dialect, body.tables)
+        item.tables = [table.model_dump() for table in body.tables]
+        item.revision += 1
         return fields(item, PUBLIC)
 
 
