@@ -1,7 +1,7 @@
 import { memo, useCallback, Suspense } from 'react';
 import { useAtomValue } from 'jotai';
 import { SquarePen } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Skeleton, Sidebar, Button, TooltipAnchor, pxToRem } from '@librechat/client';
 import type { CSSProperties, MouseEvent } from 'react';
 import type { NavLink } from '~/common';
@@ -69,11 +69,18 @@ const NewChatButton = memo(function NewChatButton({
           className={showLabels ? 'w-full shrink-0' : 'h-9 w-9 shrink-0'}
         >
           <a
-            href="/c/new"
+            href="/chat"
             data-testid="new-chat-button"
             aria-label={localize('com_ui_new_chat')}
             aria-keyshortcuts={ariaKey}
-            onClick={onNewChat}
+            onClick={(e) => {
+              onNewChat(e);
+              if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                e.preventDefault();
+                window.history.pushState({}, '', '/chat');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
           >
             <SidebarIcon icon={SquarePen} className="h-5 w-5 shrink-0" />
             <span data-sidebar-navigation-label="" aria-hidden={!showLabels}>
@@ -180,10 +187,17 @@ function ExpandedPanel({
   const { active, setActive } = useActivePanel();
   const effectiveActive = resolveActivePanel(active, links);
   const isInsightsRoute = location.pathname.startsWith('/insights');
+  const isAgentRoute = location.pathname.startsWith('/agent');
   const isAssetsRoute = location.pathname.startsWith('/assets');
   const isEvalsRoute = location.pathname.startsWith('/evals');
 
   const selectedPanel = workspace ? workspacePanel(location.pathname) : effectiveActive;
+  const topPlatformLinks = links.filter(
+    (link) => link.id === 'data-assets' || link.id === 'eval-dashboard',
+  );
+  const panelLinks = links.filter(
+    (link) => link.id !== 'data-assets' && link.id !== 'eval-dashboard',
+  );
   const toggleLabel = expanded ? 'com_nav_close_sidebar' : 'com_nav_open_sidebar';
   const toggleClick = expanded ? onCollapse : onExpand;
   const toggleSidebarHint = useShortcutHint('toggleSidebar', localize(toggleLabel));
@@ -237,20 +251,42 @@ function ExpandedPanel({
         showLabels={showLabels}
       />
       <AutomationsNavButton layout={showLabels ? 'labels' : 'icon'} />
+      {topPlatformLinks.map((link) => (
+        <NavIconButton
+          key={link.id}
+          link={link}
+          isActive={
+            link.id === 'data-assets'
+              ? isAssetsRoute
+              : link.id === 'eval-dashboard'
+                ? isEvalsRoute
+                : false
+          }
+          expanded={expanded ?? true}
+          setActive={setActive}
+          onExpand={onExpand}
+          onCollapse={onCollapse}
+          onNavigate={onNavigate}
+          onLeaveInsights={isInsightsRoute ? onLeaveInsights : undefined}
+          showLabels={showLabels}
+        />
+      ))}
       <div className="border-border-inset mx-2 border-b" />
       <div className="flex min-h-0 flex-col gap-1 overflow-x-hidden overflow-y-auto">
-        {links.map((link) => (
+        {panelLinks.map((link) => (
           <NavIconButton
             key={link.id}
             link={link}
             isActive={
               link.id === 'insights'
                 ? isInsightsRoute
-                : link.id === 'data-assets'
-                  ? isAssetsRoute
-                  : link.id === 'eval-dashboard'
-                    ? isEvalsRoute
-                    : !isInsightsRoute && !isAssetsRoute && !isEvalsRoute && link.id === selectedPanel
+                : link.id === 'vector-agent'
+                  ? isAgentRoute
+                  : !isInsightsRoute &&
+                    !isAgentRoute &&
+                    !isAssetsRoute &&
+                    !isEvalsRoute &&
+                    link.id === selectedPanel
             }
             expanded={expanded ?? true}
             setActive={setActive}
