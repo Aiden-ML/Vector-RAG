@@ -1,8 +1,7 @@
-# Unit and contract tests
+# 单元与契约测试
 
-English · [简体中文](README.zh-CN.md)
-
-Run the API contract smoke tests from `backend/`:
+**简体中文** · [English](README.en.md)
+在 `backend/` 运行 API 契约和冒烟测试：
 
 ```sh
 uv sync --locked
@@ -10,7 +9,7 @@ uv run pytest -q tests/test_contracts.py tests/test_http_smoke_no_db.py
 uv run pytest -q tests/test_demo_model_gateway.py
 ```
 
-Run frontend and API unit suites from `frontend/` after installing dependencies and building shared packages:
+在 `frontend/` 安装依赖，构建共享包并运行前端与 API 单元测试：
 
 ```sh
 npm ci
@@ -19,4 +18,4 @@ npm run test:client
 npm run test:packages:api
 ```
 
-Component tests live beside the frontend modules. Backend tests live in [backend/tests](../../backend/tests).
+组件测试随前端模块存放，后端用例位于 [backend/tests](../../backend/tests)。

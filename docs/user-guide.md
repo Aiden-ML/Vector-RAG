@@ -1,27 +1,26 @@
-# Using Vector RAG
+# 使用 Vector RAG
 
-English · [简体中文](user-guide.zh-CN.md)
+**简体中文** · [English](user-guide.en.md)
+刚克隆项目时，可以先[用一笔订单走完主链路](../README.md#用一笔订单走完主链路)。接入自己的数据或排查一条回答时，再从下面的步骤开始。
 
-If you have just cloned the project, start with [the order walkthrough](../README.md#english). Use this guide when you want to connect your own data or understand a result.
+## 配置账号和模型
 
-## Set up the account and model
+服务开启注册后，可以创建本地账号。登录后打开**设置 → 模型**，添加服务商、端点、凭据和模型 ID。测试连接后设为默认，也可以在对话框里单独选。评测助手使用同一份模型目录，可以单独切换模型，当前主对话的模型选择不会跟着变。
 
-Register a local account if registration is enabled. In **Settings → Models**, add the provider, endpoint, credential, and model ID. Test the connection, then set a default or select a model in the composer. The evaluation assistant uses the same account model catalog. You can pick a different model there without changing the model for the current chat.
+打开**设置 → 账户 → 安全**，可以设置验证器，或选择三道密保题并保存答案。忘记密码时使用已配置的方式验证身份。走密保流程时，回答三道题中的两道。身份验证通过后才会进入新密码页。
 
-In **Settings → Account → Security**, set up an authenticator or choose three recovery questions and save your answers. If you forget your password, use the method you configured. When using recovery questions, answer two of your three saved questions. Vector opens the new-password page after verifying your identity.
+## 把需要的数据交给 Agent
 
-## Give the Agent access to the right source
+问题的依据在制度、指南或其他文档里时，从**资产管理**创建知识库并上传文件。等版本发布后，在对话里挂载知识库。点开引用，连同前后文一起核对，看原文能否支撑回答。如果新上传的文档迟迟搜不到，回到资产管理检查版本状态和处理任务。
 
-Create a **knowledge base** when the answer depends on a policy, guide, or other document. Upload the file in **Data Assets** and wait for publication. Attach the knowledge base in chat so the Agent can search it. Open the citation and read the surrounding text to confirm that the cited passage supports the answer. If a new upload is missing from search, check its version status and processing job.
+需要查当前业务记录时，添加**数据库连接**。用只读账号测试连接，再选择要开放的表。在线 SQL 直接读取源表。同步则把所选行导入成可检索资产，下次同步后才会反映源表变化。想知道订单现在是什么状态，看 SQL 查询结果。想知道这笔订单适用什么规则，看文档引用。
 
-Add a **database connection** when the question depends on live records. Use a read-only account, test the connection, then select the tables you want to expose. An online SQL query reads the source table. A sync turns selected rows into searchable assets, which refresh when the sync runs. Check the SQL result for the record's current state and use retrieved documents to verify the applicable rule.
+要让 Agent 按固定流程处理任务，可以选择 **Skill**。要调用其他服务提供的工具，可以选择 **MCP 服务**。例如，演示中的 SAP 工具可以按订单号查询订单。当前权限模式要求审批时，先读清工具和操作再决定是否放行。[完整演示](../examples/README.md)提供了可直接试用的样例。
 
-Select a **Skill** when the Agent should follow a defined procedure. Select an **MCP server** when you need a tool from another service. For example, the demo SAP tool can look up an order by ID. Review which tool and operation the Agent requests if your permission mode asks for approval. The [guided demo](../examples/README.md) shows how to try these paths with disposable data.
+## 排查一次回答，再做回归
 
-## Investigate an answer and rerun it
+在**评测看板**的轨迹列表里找到对应的一轮。先看检索步骤，确认模型拿到了哪些依据。再看工具步骤，判断查库或外部调用有没有成功。最后看生成步骤，定位模型花了多长时间。选择模型后，也可以请评测助手检查当前评测项目。
 
-Open **Evaluation Hub** and locate the turn in Traces. Use the retrieval spans to check what evidence reached the model. Look at tool spans to see whether a query or external call succeeded. Use the generation span to see where the model spent its time. The evaluation assistant can help you inspect the current evaluation project after you select a model.
+要确认改动是否有效，把问题和参考答案保存到评测看板的数据集，再按[回归评测步骤](../examples/README.md#通过-vector-执行回归评测)让 Agent 用同一版本的样本重跑。逐题对比输出和引用评分。单条轨迹用来解释一次运行，固定的数据集用来重复验证改动。
 
-When you want to check whether a fix holds, save the question and expected answer in a dataset in Evaluation Hub. Follow the [Vector regression walkthrough](../examples/README.md#run-a-regression-through-vector) to run the same dataset version through the Agent. Compare per-example outputs and citation scores. A trace explains a particular turn, while a versioned dataset lets you repeat the check after a change.
-
-An administrator with permission to manage the external connection can save and verify a connection in the dashboard. Use the region that issued the project keys. After the operator enables the [metrics relay](environment.md#enable-external-metrics-export), new runs can send timing, status, and counts to a configured external destination. Open Evaluation Hub for the full trace, including the question and answer.
+有外部连接管理权限的管理员可以在看板保存并验证连接，区域应与项目密钥一致。运维人员启用 [指标中继](environment.md#启用外部指标导出)后，新运行可将耗时、状态和计数发送到外部监控服务。包含问题和回答的完整轨迹在评测看板查看。

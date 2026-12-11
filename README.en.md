@@ -29,7 +29,7 @@ python examples/configure.py
 docker compose --profile demo --profile app up --build -d
 ```
 
-The setup script creates local settings for the demo. If those files already exist, use a fresh checkout or follow the [installation guide](docs/environment.md) for your existing deployment.
+The setup script creates local settings for the demo. If those files already exist, use a fresh checkout or follow the [installation guide](docs/environment.en.md) for your existing deployment.
 
 Open [Vector RAG on port 3080](http://127.0.0.1:3080), then register and sign in. Use the settings below to add the demo model from **Settings → Models**. Test the connection and set the model as the default.
 
@@ -45,10 +45,10 @@ The demo runs on synthetic data and a scripted model, so you can exercise the ap
 ## Walk through one order
 
 1. **Start with the policy.** Open **Data Assets**, create a knowledge base, and upload the [sample approval policy](examples/fixtures/order-policy.md). Wait for the document to publish. Attach the knowledge base and ask “What does the approval policy say about SO-1042?” Open the citation to check the policy.
-2. **Check the order itself.** Follow the [sample database setup](examples/README.md#connect-the-example-database), then ask “Look up SO-1042 in the database and find the approval policy.” The sample order is for USD 1,200 and is awaiting approval. The written policy requires finance approval for orders above USD 1,000. Check the query result and the policy citation separately.
-3. **Trace the answer.** Open **Evaluation Hub** and find the corresponding trace. Use the individual spans to see what Vector retrieved, which tools ran, and where the turn spent its time. To run a full regression, add the question and expected answer to a dataset in Evaluation Hub and follow the [regression walkthrough](examples/README.md#run-a-regression-through-vector).
+2. **Check the order itself.** Follow the [sample database setup](examples/README.en.md#connect-the-example-database), then ask “Look up SO-1042 in the database and find the approval policy.” The sample order is for USD 1,200 and is awaiting approval. The written policy requires finance approval for orders above USD 1,000. Check the query result and the policy citation separately.
+3. **Trace the answer.** Open **Evaluation Hub** and find the corresponding trace. Use the individual spans to see what Vector retrieved, which tools ran, and where the turn spent its time. To run a full regression, add the question and expected answer to a dataset in Evaluation Hub and follow the [regression walkthrough](examples/README.en.md#run-a-regression-through-vector).
 
-The [full demo](examples/README.md) also covers account recovery, the read-only SAP MCP fixture, and the evaluation assistant.
+The [full demo](examples/README.en.md) also covers account recovery, the read-only SAP MCP fixture, and the evaluation assistant.
 
 ## How a request moves through Vector RAG
 
@@ -79,15 +79,15 @@ flowchart LR
 
 | Goal | Start here |
 | --- | --- |
-| Set up a real deployment or run from source | [Installation and environment](docs/environment.md) |
-| Configure a model, attach data, or inspect a run | [User guide](docs/user-guide.md) |
+| Set up a real deployment or run from source | [Installation and environment](docs/environment.en.md) |
+| Configure a model, attach data, or inspect a run | [User guide](docs/user-guide.en.md) |
 | Follow the implementation and API routes | [Architecture](backend/docs/ARCHITECTURE.en.md) |
-| Check health, back up data, or publish a release | [Maintenance and release](docs/maintenance.md) |
-| Run unit, integration, system, or delivery checks | [Test catalog](tests/README.md) |
-| See what shipped and what still needs external credentials | [Release notes](docs/release-notes.md) |
+| Check health, back up data, or publish a release | [Maintenance and release](docs/maintenance.en.md) |
+| Run unit, integration, system, or delivery checks | [Test catalog](tests/README.en.md) |
+| See what shipped and what still needs external credentials | [Release notes](docs/release-notes.en.md) |
 
 The [frontend](frontend/) contains the web app and gateway. The [backend](backend/) contains the Vector API, worker, data processing, retrieval, Agent, and evaluation. The [examples](examples/) directory contains the demo setup and sample data. The [tests](tests/) directory explains how to run the checks.
 
-[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Support](SUPPORT.md) · [Changelog](CHANGELOG.md)
+[Contributing](CONTRIBUTING.en.md) · [Code of conduct](CODE_OF_CONDUCT.en.md) · [Security](SECURITY.en.md) · [Support](SUPPORT.en.md) · [Changelog](CHANGELOG.en.md)
 
-Vector RAG code uses the [MIT License](LICENSE). See the [third-party notices](docs/third-party.md) for component and font licenses.
+Vector RAG code uses the [MIT License](LICENSE). See the [third-party notices](docs/third-party.en.md) for component and font licenses.
