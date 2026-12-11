@@ -11,6 +11,7 @@ from time import perf_counter, time
 from uuid import UUID, uuid4
 
 import agno
+import httpx
 from agno.agent import Agent
 from agno.approval.types import ApprovalType
 from agno.db.base import SessionType
@@ -30,6 +31,7 @@ from ..models import AssetPermission, DBConnection, Source, UserModel
 from ..platform import Platform
 from ..rag.citations import VectorCitationVerifier
 from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorTokenUsage
+from .anthropic_transport import AnthropicMessagesTransport
 from .contracts import (
     VectorAgentBranchRequest,
     VectorAgentCapabilitiesResponse,
@@ -79,7 +81,7 @@ AGENT_ID = "vector-assistant"
 SQL_CITATION_PATTERN = re.compile(r"\[sql:\s*(Q\d+)\]", re.IGNORECASE)
 PLAN_LINE_PATTERN = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
 GOAL_COMPLETE_MARKER = "[GOAL_COMPLETE]"
-_active_user_model: ContextVar[tuple[str, str, str] | None] = ContextVar(
+_active_user_model: ContextVar[tuple[str, str, str, str] | None] = ContextVar(
     "_active_user_model", default=None
 )
 
@@ -341,8 +343,8 @@ class VectorAgentService:
             deadline=perf_counter() + settings.agent_turn_timeout_seconds,
         )
 
-    async def resolve_user_model(self, user_id: str) -> tuple[str, str, str] | None:
-        """Resolve an owner's active default UserModel (model_id, base_url, api_key) if set."""
+    async def resolve_user_model(self, user_id: str) -> tuple[str, str, str, str] | None:
+        """Resolve an owner's active default UserModel (protocol, model_id, base_url, api_key)."""
         async with self._platform.sessions() as session:
             row = await session.scalar(
                 select(UserModel)
@@ -357,13 +359,13 @@ class VectorAgentService:
                 if row.encrypted_api_key
                 else "ollama"
             )
-            return (row.model_id, row.base_url.rstrip("/"), raw_key or "ollama")
+            return (row.protocol, row.model_id, row.base_url.rstrip("/"), raw_key or "ollama")
 
     async def capabilities_for_user(self, user_id: str) -> VectorAgentCapabilitiesResponse:
         caps = self.capabilities()
         override = await self.resolve_user_model(user_id)
         if override is not None:
-            model_id, _, _ = override
+            _, model_id, _, _ = override
             return caps.model_copy(update={"llm_enabled": True, "llm_model": model_id})
         return caps
 
@@ -371,29 +373,41 @@ class VectorAgentService:
         settings = self._platform.settings
         override = _active_user_model.get()
         if override is not None:
-            model_id, base_url, api_key = override
+            protocol, model_id, base_url, api_key = override
         else:
             if not settings.llm_base_url or not settings.llm_api_key:
                 raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+            protocol = "openai"
             model_id = settings.llm_model
             base_url = settings.llm_base_url.rstrip("/")
             api_key = settings.llm_api_key.get_secret_value()
+
+        http_client = self._platform.http
+        if protocol == "anthropic":
+            http_client = httpx.AsyncClient(
+                transport=AnthropicMessagesTransport(
+                    base_url=base_url,
+                    api_key=api_key,
+                    inner_client=self._platform.http,
+                ),
+                timeout=settings.llm_timeout_seconds,
+            )
         async_client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
-            http_client=self._platform.http,
+            http_client=http_client,
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )
         model = _VectorOpenAILike(
             id=model_id,
             name="VectorLLM",
-            provider="VectorOpenAILike",
+            provider="VectorAnthropic" if protocol == "anthropic" else "VectorOpenAILike",
             api_key=api_key,
             base_url=base_url,
             max_tokens=settings.llm_max_tokens,
             timeout=settings.llm_timeout_seconds,
-            http_client=self._platform.http,
+            http_client=http_client,
             async_client=async_client,
         )
         model.turn_budget = turn_budget
@@ -1569,6 +1583,14 @@ class VectorAgentService:
                     "agent_execution_failed", "Vector Agent could not complete the request", 503
                 ) from None
 
+            if getattr(output, "status", None) == RunStatus.error:
+                err_detail = getattr(output, "content", None)
+                raise VectorError(
+                    "llm_provider_error",
+                    str(err_detail or "Upstream model provider rejected the request"),
+                    502,
+                )
+
             if getattr(output, "is_paused", False):
                 paused_run_id = getattr(output, "run_id", None)
                 pending = self._extract_pending_approvals(output)
@@ -1616,10 +1638,20 @@ class VectorAgentService:
                 answer_text, ledger, strict_citations=request.strict_citations
             )
             mem_job_id = await self._maybe_enqueue_memory(user_id, session_id, request, answer_text)
+            final_run_id = getattr(output, "run_id", None)
+            await self._save_run_display(
+                user_id=user_id,
+                session_id=session_id,
+                run_id=final_run_id,
+                user_message=request.message.strip(),
+                answer=answer_text,
+                evidences=ledger.evidences,
+                citations=citations,
+            )
             return VectorAgentChatResponse(
                 status=status,
                 session_id=session_id,
-                run_id=getattr(output, "run_id", None),
+                run_id=final_run_id,
                 mode=request.mode,
                 permission_mode=request.permission_mode,
                 invocations=resolved_invocations,
@@ -1938,6 +1970,15 @@ class VectorAgentService:
                 mem_job_id = await self._maybe_enqueue_memory(
                     user_id, session_id, request, full_answer
                 )
+                await self._save_run_display(
+                    user_id=user_id,
+                    session_id=session_id,
+                    run_id=run_id,
+                    user_message=request.message.strip(),
+                    answer=full_answer,
+                    evidences=ledger.evidences,
+                    citations=citations,
+                )
                 final_response = VectorAgentChatResponse(
                     status=status,
                     session_id=session_id,
@@ -2158,6 +2199,14 @@ class VectorAgentService:
                     ) from None
 
                 out_run_id = getattr(output, "run_id", run_id)
+                if getattr(output, "status", None) == RunStatus.error:
+                    err_detail = getattr(output, "content", None)
+                    raise VectorError(
+                        "llm_provider_error",
+                        str(err_detail or "Upstream model provider rejected the request"),
+                        502,
+                    )
+
                 if getattr(output, "is_paused", False):
                     pending = self._extract_pending_approvals(output)
                     await self._save_run_context(
@@ -2458,26 +2507,157 @@ class VectorAgentService:
             run_count=len(runs),
         )
 
+    async def _save_run_display(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        run_id: str | None,
+        user_message: str,
+        answer: str,
+        evidences: list[VectorEvidence],
+        citations: list,
+    ) -> None:
+        if not run_id:
+            return
+        try:
+            session = await self.db.get_session(
+                session_id=session_id,
+                session_type=SessionType.AGENT,
+                user_id=user_id,
+                deserialize=True,
+            )
+            if session is None:
+                return
+            sdata = dict(getattr(session, "session_data", None) or {})
+            run_display = dict(sdata.get("run_display") or {})
+            run_display[run_id] = {
+                "user_message": user_message,
+                "answer": answer,
+                "evidences": [e.model_dump(mode="json") for e in evidences],
+                "citations": [
+                    c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in citations
+                ],
+            }
+            sdata["run_display"] = run_display
+            session.session_data = sdata
+            await self.db.upsert_session(session)
+        except Exception:
+            pass
+
     def _session_to_detail(self, item: object) -> VectorAgentSessionDetail:
         summary = self._session_to_summary(item)
         runs = getattr(item, "runs", None) or []
+        sdata = getattr(item, "session_data", None) or {}
+        run_display = sdata.get("run_display") if isinstance(sdata, dict) else {}
+        if not isinstance(run_display, dict):
+            run_display = {}
+        run_contexts = sdata.get("run_contexts") if isinstance(sdata, dict) else {}
+        if not isinstance(run_contexts, dict):
+            run_contexts = {}
+
         messages: list[VectorAgentSessionMessage] = []
+        pending_run_id: str | None = None
+        pending_approvals: list[VectorPendingApproval] = []
+
         for idx, run in enumerate(runs):
             rid = getattr(run, "run_id", None)
+            disp = run_display.get(rid) if rid else None
+            if not isinstance(disp, dict):
+                disp = {}
+            rctx = run_contexts.get(rid) if rid else None
+            if not isinstance(rctx, dict):
+                rctx = {}
+
+            run_evidences = [
+                VectorEvidence.model_validate(e)
+                for e in (disp.get("evidences") or [])
+                if isinstance(e, dict)
+            ]
+            run_citations = [c for c in (disp.get("citations") or []) if isinstance(c, dict)]
+            clean_user = disp.get("user_message") or rctx.get("cleaned_message")
+
+            emitted_user = False
+            emitted_assistant = False
             for msg in getattr(run, "messages", None) or []:
                 role = getattr(msg, "role", None)
                 content = getattr(msg, "content", None)
-                if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+                if role == "user" and isinstance(content, str) and content.strip():
+                    display_user = (
+                        clean_user
+                        if isinstance(clean_user, str) and clean_user.strip()
+                        else content
+                    )
                     messages.append(
                         VectorAgentSessionMessage(
-                            role=role,
-                            content=content,
+                            role="user",
+                            content=display_user,
                             run_id=rid,
                             run_index=idx,
                             created_at=getattr(msg, "created_at", None),
                         )
                     )
-        return VectorAgentSessionDetail(**summary.model_dump(), messages=messages)
+                    emitted_user = True
+                elif role == "assistant" and isinstance(content, str) and content.strip():
+                    messages.append(
+                        VectorAgentSessionMessage(
+                            role="assistant",
+                            content=content,
+                            run_id=rid,
+                            run_index=idx,
+                            created_at=getattr(msg, "created_at", None),
+                            evidences=run_evidences,
+                            citations=run_citations,
+                        )
+                    )
+                    emitted_assistant = True
+
+            if not emitted_user and isinstance(clean_user, str) and clean_user.strip():
+                messages.append(
+                    VectorAgentSessionMessage(
+                        role="user",
+                        content=clean_user,
+                        run_id=rid,
+                        run_index=idx,
+                    )
+                )
+
+            if getattr(run, "is_paused", False):
+                approvals = self._extract_pending_approvals(run)
+                pending_run_id = rid
+                pending_approvals = approvals
+                names = ", ".join(p.tool_name for p in approvals) or "requested tool"
+                messages.append(
+                    VectorAgentSessionMessage(
+                        role="assistant",
+                        content=f"Awaiting user approval before executing: {names}.",
+                        run_id=rid,
+                        run_index=idx,
+                        status="awaiting_approval",
+                        pending_approvals=approvals,
+                        evidences=run_evidences,
+                    )
+                )
+            elif not emitted_assistant:
+                fallback_answer = disp.get("answer") or getattr(run, "content", None)
+                if isinstance(fallback_answer, str) and fallback_answer.strip():
+                    messages.append(
+                        VectorAgentSessionMessage(
+                            role="assistant",
+                            content=fallback_answer,
+                            run_id=rid,
+                            run_index=idx,
+                            evidences=run_evidences,
+                            citations=run_citations,
+                        )
+                    )
+
+        return VectorAgentSessionDetail(
+            **summary.model_dump(),
+            messages=messages,
+            pending_run_id=pending_run_id,
+            pending_approvals=pending_approvals,
+        )
 
     async def list_sessions(
         self, user_id: str, *, limit: int = 50, page: int = 1

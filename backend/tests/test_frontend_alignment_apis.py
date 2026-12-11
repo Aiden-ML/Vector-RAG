@@ -81,9 +81,12 @@ def test_password_hashing_and_verification():
 
 def test_active_user_model_contextvar_override_and_reset():
     assert _active_user_model.get() is None
-    tok = _active_user_model.set(("deepseek-reasoner", "https://api.deepseek.com/v1", "sk-live"))
+    tok = _active_user_model.set(
+        ("openai", "deepseek-reasoner", "https://api.deepseek.com/v1", "sk-live")
+    )
     try:
         assert _active_user_model.get() == (
+            "openai",
             "deepseek-reasoner",
             "https://api.deepseek.com/v1",
             "sk-live",
@@ -91,3 +94,125 @@ def test_active_user_model_contextvar_override_and_reset():
     finally:
         _active_user_model.reset(tok)
     assert _active_user_model.get() is None
+
+
+def test_anthropic_transport_converts_native_messages_and_errors():
+    import asyncio
+    import json
+
+    import httpx
+
+    from vector_rag.agent.anthropic_transport import AnthropicMessagesTransport
+
+    captured = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers.get("x-api-key")
+        captured["version"] = request.headers.get("anthropic-version")
+        body = json.loads(request.content.decode("utf-8"))
+        captured["body"] = body
+        if body.get("model") == "fail-model":
+            return httpx.Response(401, json={"error": {"message": "invalid api key"}})
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "model": body["model"],
+                "content": [{"type": "text", "text": "Hello from native Anthropic"}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        )
+
+    async def run():
+        inner = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        transport = AnthropicMessagesTransport(
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant-test",
+            inner_client=inner,
+        )
+        async with httpx.AsyncClient(transport=transport) as client:
+            ok_resp = await client.post(
+                "https://api.anthropic.com/v1/chat/completions",
+                json={
+                    "model": "claude-3-5-sonnet",
+                    "messages": [
+                        {"role": "system", "content": "Be concise"},
+                        {"role": "user", "content": "Hi"},
+                    ],
+                },
+            )
+            assert ok_resp.status_code == 200
+            assert captured["url"] == "https://api.anthropic.com/v1/messages"
+            assert captured["api_key"] == "sk-ant-test"
+            assert captured["version"] == "2023-06-01"
+            assert (
+                ok_resp.json()["choices"][0]["message"]["content"] == "Hello from native Anthropic"
+            )
+
+            err_resp = await client.post(
+                "https://api.anthropic.com/v1/chat/completions",
+                json={"model": "fail-model", "messages": [{"role": "user", "content": "Hi"}]},
+            )
+            assert err_resp.status_code == 401
+        await inner.aclose()
+
+    asyncio.run(run())
+
+
+def test_session_to_detail_preserves_paused_approvals_and_clean_rag_history():
+    from types import SimpleNamespace
+
+    from vector_rag.agent.service import VectorAgentService
+
+    svc = object.__new__(VectorAgentService)
+    paused_req = SimpleNamespace(
+        tool_execution=SimpleNamespace(
+            tool_call_id="tc-1",
+            tool_name="vector_query_database",
+            tool_args={"sql": "SELECT 1"},
+        ),
+        confirmation_note=None,
+    )
+    rag_run = SimpleNamespace(
+        run_id="run-rag",
+        messages=[
+            SimpleNamespace(
+                role="user", content="[PREFETCHED_RAG_EVIDENCES] huge block...", created_at=1
+            ),
+        ],
+        content="Grounded answer [ref:E1]",
+        is_paused=False,
+    )
+    paused_run = SimpleNamespace(
+        run_id="run-pause",
+        messages=[SimpleNamespace(role="user", content="Run query", created_at=2)],
+        is_paused=True,
+        requirements=[paused_req],
+    )
+    session_obj = SimpleNamespace(
+        session_id="sess-1",
+        created_at=1,
+        updated_at=2,
+        session_data={
+            "session_name": "Test",
+            "run_display": {
+                "run-rag": {
+                    "user_message": "What is Vector?",
+                    "answer": "Grounded answer [ref:E1]",
+                    "evidences": [],
+                    "citations": [{"ref_id": "E1"}],
+                }
+            },
+        },
+        runs=[rag_run, paused_run],
+    )
+    detail = svc._session_to_detail(session_obj)
+    assert detail.messages[0].role == "user"
+    assert detail.messages[0].content == "What is Vector?"
+    assert detail.messages[1].role == "assistant"
+    assert detail.messages[1].content == "Grounded answer [ref:E1]"
+    assert detail.messages[1].citations == [{"ref_id": "E1"}]
+    assert detail.pending_run_id == "run-pause"
+    assert len(detail.pending_approvals) == 1
+    assert detail.pending_approvals[0].tool_name == "vector_query_database"

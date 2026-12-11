@@ -225,12 +225,18 @@ class VectorAgentSessionMessage(BaseModel):
     run_id: str | None = None
     run_index: int | None = None
     created_at: int | None = None
+    status: str | None = None
+    pending_approvals: list[VectorPendingApproval] = Field(default_factory=list)
+    evidences: list[VectorEvidence] = Field(default_factory=list)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class VectorAgentSessionDetail(VectorAgentSessionSummary):
-    """Session summary plus persisted turn messages."""
+    """Session summary plus persisted turn messages and active approval state."""
 
     messages: list[VectorAgentSessionMessage] = Field(default_factory=list)
+    pending_run_id: str | None = None
+    pending_approvals: list[VectorPendingApproval] = Field(default_factory=list)
 
 
 class VectorAgentBranchRequest(Input):

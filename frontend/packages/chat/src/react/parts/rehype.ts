@@ -1,3 +1,4 @@
+/// <reference path="../../modules.d.ts" />
 import { useEffect, useState } from 'react';
 import type rehypeHighlight from 'rehype-highlight';
 import type rehypeKatex from 'rehype-katex';

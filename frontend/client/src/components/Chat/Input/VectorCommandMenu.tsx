@@ -41,27 +41,27 @@ function useVectorResources(enabled: boolean) {
     async () => {
       const inv = await vectorApi.getAgentInvocations();
       return {
-        subagents: (inv.mentions?.subagent || []).map((item) => ({
+        subagents: (inv.mentions?.subagents || inv.mentions?.subagent || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        knowledgeBases: (inv.mentions?.knowledge_base || []).map((item) => ({
+        knowledgeBases: (inv.mentions?.knowledge_bases || inv.mentions?.knowledge_base || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        databases: (inv.mentions?.database || []).map((item) => ({
+        databases: (inv.mentions?.databases || inv.mentions?.database || []).map((item) => ({
           id: item.id,
           name: item.label,
           description: item.description || '',
         })),
-        mcpServers: (inv.commands?.mcp || []).map((item) => ({
+        mcpServers: (inv.commands?.mcp_servers || inv.commands?.mcp || []).map((item) => ({
           name: item.id,
           title: item.label,
           description: item.description || '',
         })),
-        skills: (inv.commands?.skill || []).map((item) => ({
+        skills: (inv.commands?.skills || inv.commands?.skill || []).map((item) => ({
           _id: item.id,
           name: item.id,
           displayTitle: item.label,
