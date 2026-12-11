@@ -341,3 +341,109 @@ def test_anthropic_transport_tools_and_stream_overloaded_error():
         await inner.aclose()
 
     asyncio.run(run())
+
+
+def test_anthropic_transport_streams_incrementally_and_surfaces_midstream_error():
+    import asyncio
+    import json
+    import time
+
+    import httpx
+    import pytest
+
+    from vector_rag.agent.anthropic_transport import AnthropicMessagesTransport
+
+    class DelayedTextStream(httpx.AsyncByteStream):
+        def __init__(self, fail_midstream: bool = False):
+            self.fail_midstream = fail_midstream
+
+        async def __aiter__(self):
+            yield (
+                "event: message_start\n"
+                'data: {"type":"message_start","message":{"id":"msg_live_1"}}\n\n'
+            ).encode("utf-8")
+            yield (
+                "event: content_block_delta\n"
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"First chunk"}}\n\n'
+            ).encode("utf-8")
+            await asyncio.sleep(0.35)
+            if self.fail_midstream:
+                yield (
+                    "event: error\n"
+                    'data: {"type":"error","error":{"type":"overloaded_error","message":"Midstream overload"}}\n\n'
+                ).encode("utf-8")
+            else:
+                yield (
+                    "event: message_delta\n"
+                    'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n'
+                ).encode("utf-8")
+                yield ('event: message_stop\ndata: {"type":"message_stop"}\n\n').encode("utf-8")
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fail_mid = "fail" in str(body.get("messages", []))
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=DelayedTextStream(fail_midstream=fail_mid),
+        )
+
+    async def run():
+        inner = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        transport = AnthropicMessagesTransport(
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant-test",
+            inner_client=inner,
+        )
+        async with httpx.AsyncClient(transport=transport) as client:
+            start = time.monotonic()
+            first_text_elapsed: float | None = None
+            done_elapsed: float | None = None
+            async with client.stream(
+                "POST",
+                "https://api.anthropic.com/v1/chat/completions",
+                json={
+                    "model": "claude-3-5-sonnet",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "stream test"}],
+                },
+            ) as resp:
+                assert resp.status_code == 200
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    payload = line[6:].strip()
+                    if payload == "[DONE]":
+                        done_elapsed = time.monotonic() - start
+                        break
+                    obj = json.loads(payload)
+                    delta = obj["choices"][0]["delta"]
+                    if delta.get("content") == "First chunk" and first_text_elapsed is None:
+                        first_text_elapsed = time.monotonic() - start
+
+            assert first_text_elapsed is not None
+            assert done_elapsed is not None
+            assert first_text_elapsed < 0.2, (
+                f"First chunk buffered too long: {first_text_elapsed:.3f}s"
+            )
+            assert done_elapsed - first_text_elapsed >= 0.25
+
+            # Mid-stream error after first chunk must abort stream rather than emit [DONE]
+            with pytest.raises(httpx.RemoteProtocolError, match="overloaded_error"):
+                async with client.stream(
+                    "POST",
+                    "https://api.anthropic.com/v1/chat/completions",
+                    json={
+                        "model": "claude-3-5-sonnet",
+                        "stream": True,
+                        "messages": [{"role": "user", "content": "fail midstream"}],
+                    },
+                ) as err_resp:
+                    assert err_resp.status_code == 200
+                    lines = []
+                    async for line in err_resp.aiter_lines():
+                        lines.append(line)
+                    assert "data: [DONE]" not in lines
+        await inner.aclose()
+
+    asyncio.run(run())
