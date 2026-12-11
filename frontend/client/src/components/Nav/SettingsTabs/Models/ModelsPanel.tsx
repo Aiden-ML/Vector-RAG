@@ -5,7 +5,6 @@ import { vectorApi, type ModelProtocol } from '~/services/vectorApi';
 import {
   fetchServerModels,
   getProviderById,
-  probeProviderModels,
   type CustomModelItem,
 } from './providers';
 import { ProviderIcon } from './ProviderIcon';
@@ -118,20 +117,37 @@ export default function ModelsPanel() {
 
   const handleTestConnection = async (item: CustomModelItem) => {
     setTestingId(item.id);
-    const res = await probeProviderModels({
-      providerId: item.providerId,
-      baseUrl: item.baseUrl,
-      apiKey: item.apiKey,
-    });
-    setTestingId(null);
-    if (res.ok) {
+    try {
+      const data = await vectorApi.probeSavedModel(item.id);
+      if (data.ok) {
+        showToast({
+          message: `${item.modelName} 连接正常${data.latency_ms ? ` (${data.latency_ms}ms)` : ''}`,
+          status: 'success',
+        });
+      } else {
+        showToast({
+          message: `${item.modelName} 连接失败：${data.error || '请检查配置'}`,
+          status: 'error',
+        });
+      }
+    } catch (err) {
       showToast({
-        message: `${item.modelName} 连接正常${res.latencyMs ? ` (${res.latencyMs}ms)` : ''}`,
-        status: 'success',
+        message: `${item.modelName} 连接失败：${err instanceof Error ? err.message : '请检查配置'}`,
+        status: 'error',
       });
-    } else {
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleSetDefault = async (item: CustomModelItem) => {
+    try {
+      await vectorApi.updateUserModel(item.id, { is_default: true });
+      await reloadModels();
+      showToast({ message: `已将 ${item.modelName} 设为当前默认对话模型`, status: 'success' });
+    } catch (err) {
       showToast({
-        message: `${item.modelName} 连接失败：${res.error || '请检查配置'}`,
+        message: `设置默认模型失败：${err instanceof Error ? err.message : String(err)}`,
         status: 'error',
       });
     }
@@ -187,6 +203,19 @@ export default function ModelsPanel() {
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {item.isDefault ? (
+                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+                        当前默认
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleSetDefault(item)}
+                        className="rounded-md border border-border-medium px-2 py-0.5 text-[11px] text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                      >
+                        应用到对话
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleOpenEdit(item)}

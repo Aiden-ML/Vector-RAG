@@ -1,5 +1,6 @@
 """Owner-scoped peripheral asset permission matrix endpoints."""
 
+from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import unquote
 
@@ -71,6 +72,7 @@ async def upsert_permission(
                 AssetPermission.asset_id == clean_id,
             )
         )
+        now = datetime.now(timezone.utc)
         if item is None:
             item = AssetPermission(
                 user_id=user,
@@ -80,6 +82,7 @@ async def upsert_permission(
                 allowed_projects=body.allowed_projects,
                 allowed_subagents=body.allowed_subagents,
                 allowed_roles=body.allowed_roles,
+                updated_at=now,
             )
             session.add(item)
         else:
@@ -87,14 +90,14 @@ async def upsert_permission(
             item.allowed_projects = body.allowed_projects
             item.allowed_subagents = body.allowed_subagents
             item.allowed_roles = body.allowed_roles
+            item.updated_at = now
         await session.flush()
+        await session.refresh(item)
         return _serialize(item)
 
 
 @router.delete("/{asset_type}/{asset_id:path}")
-async def delete_permission(
-    asset_type: AssetType, asset_id: str, user: User, runtime: Runtime
-):
+async def delete_permission(asset_type: AssetType, asset_id: str, user: User, runtime: Runtime):
     clean_id = unquote(asset_id).strip()
     async with runtime.sessions.begin() as session:
         item = await session.scalar(

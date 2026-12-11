@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NotebookPen } from 'lucide-react';
 import {
   Button,
@@ -7,8 +7,10 @@ import {
   OGDialogHeader,
   OGDialogTitle,
 } from '@librechat/client';
-import PromptsPanel from '~/components/SidePanel/Prompts/Panel';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
 import { useLocalize } from '~/hooks';
+
+const PromptsPanel = lazyWithRecovery(() => import('~/components/SidePanel/Prompts/Panel'));
 
 export default function BehaviorPromptsEntry() {
   const localize = useLocalize();
@@ -47,7 +49,9 @@ export default function BehaviorPromptsEntry() {
               <OGDialogTitle>{localize('com_ui_prompts')}</OGDialogTitle>
             </OGDialogHeader>
             <div className="flex h-[65vh] min-h-[24rem] flex-col overflow-y-auto px-1">
-              <PromptsPanel />
+              <Suspense fallback={null}>
+                <PromptsPanel />
+              </Suspense>
             </div>
           </OGDialogContent>
         </OGDialog>

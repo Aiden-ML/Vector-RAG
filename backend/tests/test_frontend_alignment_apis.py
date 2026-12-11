@@ -1,5 +1,6 @@
 """Unit tests for Stage 1 peripheral frontend-alignment backend extensions."""
 
+from vector_rag.agent.service import _active_user_model
 from vector_rag.api_auth import hash_password, verify_password
 from vector_rag.api_catalog import SourceConfig, SourceInput, SourceUpdate
 from vector_rag.api_database import _apply_mask_value, _mask_query_result
@@ -9,7 +10,9 @@ from vector_rag.parsing import parse_original
 
 
 def test_source_config_and_custom_chunk_size():
-    cfg = SourceConfig(description="Tech docs", domain="engineering", chunk_size=512, chunk_overlap=64)
+    cfg = SourceConfig(
+        description="Tech docs", domain="engineering", chunk_size=512, chunk_overlap=64
+    )
     src = SourceInput(name="Docs", kind="file", config=cfg)
     assert src.config is not None
     assert src.config.chunk_size == 512
@@ -74,3 +77,17 @@ def test_password_hashing_and_verification():
     assert hashed.startswith("pbkdf2_sha256$")
     assert verify_password("SecurePass123!", hashed) is True
     assert verify_password("WrongPass", hashed) is False
+
+
+def test_active_user_model_contextvar_override_and_reset():
+    assert _active_user_model.get() is None
+    tok = _active_user_model.set(("deepseek-reasoner", "https://api.deepseek.com/v1", "sk-live"))
+    try:
+        assert _active_user_model.get() == (
+            "deepseek-reasoner",
+            "https://api.deepseek.com/v1",
+            "sk-live",
+        )
+    finally:
+        _active_user_model.reset(tok)
+    assert _active_user_model.get() is None

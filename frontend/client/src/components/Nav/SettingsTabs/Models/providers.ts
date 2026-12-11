@@ -28,6 +28,7 @@ export interface CustomModelItem {
   capabilities: CustomModelCapabilities;
   inputContext?: string;
   outputMaxTokens?: string;
+  isDefault?: boolean;
   createdAt: number;
 }
 
@@ -214,6 +215,7 @@ export async function fetchServerModels(): Promise<CustomModelItem[]> {
       },
       inputContext: typeof extra.inputContext === 'string' ? extra.inputContext : undefined,
       outputMaxTokens: typeof extra.outputMaxTokens === 'string' ? extra.outputMaxTokens : undefined,
+      isDefault: Boolean(row.is_default),
       createdAt: new Date(row.created_at).getTime(),
     };
   });

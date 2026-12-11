@@ -87,6 +87,7 @@ def test_openapi_schema_has_complete_79_plus_routes():
         "/v1/data/permissions",
         "/v1/models",
         "/v1/models/probe",
+        "/v1/models/{model_id}/probe",
         "/v1/rag/search",
         "/v1/rag/answer",
         "/v1/rag/answer/stream",

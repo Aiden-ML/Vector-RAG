@@ -142,9 +142,7 @@ async def update_model(model_id: UUID, body: UserModelUpdate, user: User, runtim
             item.base_url = _validate_url(body.base_url)
         if body.api_key is not None:
             raw_key = body.api_key.get_secret_value().strip()
-            item.encrypted_api_key = (
-                runtime.cipher.encrypt(SecretStr(raw_key)) if raw_key else b""
-            )
+            item.encrypted_api_key = runtime.cipher.encrypt(SecretStr(raw_key)) if raw_key else b""
             item.api_key_hint = _key_hint(raw_key)
         if body.is_default is not None:
             item.is_default = body.is_default
@@ -166,20 +164,17 @@ async def delete_model(model_id: UUID, user: User, runtime: Runtime):
         return {"id": model_id, "status": "deleted"}
 
 
-@router.post("/probe")
-async def probe_model_endpoint(body: ModelProbeRequest, user: User):
-    _ = user
-    base = _validate_url(body.base_url)
-    api_key = body.api_key.get_secret_value().strip() if body.api_key else ""
+async def _probe_upstream(protocol: str, base_url: str, api_key: str) -> dict[str, Any]:
+    base = _validate_url(base_url)
     headers: dict[str, str] = {"Accept": "application/json"}
 
-    if body.protocol == "ollama":
+    if protocol == "ollama":
         target = f"{base}/api/tags"
-    elif body.protocol == "google":
+    elif protocol == "google":
         target = f"{base}/v1beta/models" if "/v1" not in base else f"{base}/models"
         if api_key:
             headers["x-goog-api-key"] = api_key
-    elif body.protocol == "anthropic":
+    elif protocol == "anthropic":
         target = f"{base}/v1/models" if not base.endswith("/v1") else f"{base}/models"
         if api_key:
             headers["x-api-key"] = api_key
@@ -203,18 +198,16 @@ async def probe_model_endpoint(body: ModelProbeRequest, user: User):
             }
         data = resp.json()
         models: list[str] = []
-        if body.protocol == "ollama" and isinstance(data.get("models"), list):
+        if protocol == "ollama" and isinstance(data.get("models"), list):
             models = [str(m.get("name") or m.get("model")) for m in data["models"] if m]
-        elif body.protocol == "google" and isinstance(data.get("models"), list):
+        elif protocol == "google" and isinstance(data.get("models"), list):
             models = [
                 str(m.get("name", "")).removeprefix("models/")
                 for m in data["models"]
                 if isinstance(m, dict) and m.get("name")
             ]
         elif isinstance(data.get("data"), list):
-            models = [
-                str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id")
-            ]
+            models = [str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id")]
         elif isinstance(data.get("models"), list):
             models = [
                 str(m.get("id") or m.get("name"))
@@ -233,3 +226,28 @@ async def probe_model_endpoint(body: ModelProbeRequest, user: User):
             "latency_ms": int((perf_counter() - started) * 1000),
             "error": type(exc).__name__,
         }
+
+
+@router.post("/probe")
+async def probe_model_endpoint(body: ModelProbeRequest, user: User):
+    _ = user
+    api_key = body.api_key.get_secret_value().strip() if body.api_key else ""
+    return await _probe_upstream(body.protocol, body.base_url, api_key)
+
+
+@router.post("/{model_id}/probe")
+async def probe_saved_model(model_id: UUID, user: User, runtime: Runtime):
+    async with runtime.sessions() as session:
+        item = await session.scalar(
+            select(UserModel).where(UserModel.user_id == user, UserModel.id == model_id)
+        )
+        if item is None:
+            raise not_found("model")
+        raw_key = (
+            runtime.cipher.decrypt(item.encrypted_api_key).get_secret_value().strip()
+            if item.encrypted_api_key
+            else ""
+        )
+        protocol = item.protocol
+        base_url = item.base_url
+    return await _probe_upstream(protocol, base_url, raw_key)

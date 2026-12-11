@@ -112,9 +112,7 @@ def _mask_query_result(result: dict[str, Any], governance: dict[str, Any] | None
         return result
     columns: list[str] = result.get("columns") or []
     rule_by_idx = {
-        idx: col_rules[col.lower()]
-        for idx, col in enumerate(columns)
-        if col.lower() in col_rules
+        idx: col_rules[col.lower()] for idx, col in enumerate(columns) if col.lower() in col_rules
     }
     if not rule_by_idx:
         return result
@@ -195,9 +193,7 @@ def _set_connection(runtime: Runtime, connection: DBConnection, body: Connection
 async def probe_preview(body: ProbePreviewRequest, user: User, runtime: Runtime):
     _ = user
     try:
-        return await asyncio.to_thread(
-            _probe_preview_sync, runtime.settings, body.dsn, body.tables
-        )
+        return await asyncio.to_thread(_probe_preview_sync, runtime.settings, body.dsn, body.tables)
     except VectorError as error:
         return {
             "ok": False,
@@ -258,9 +254,7 @@ async def replace_connection(conn_id: UUID, body: ConnectionInput, user: User, r
 
 
 @router.patch("/{conn_id}/governance")
-async def update_governance(
-    conn_id: UUID, body: GovernanceUpdate, user: User, runtime: Runtime
-):
+async def update_governance(conn_id: UUID, body: GovernanceUpdate, user: User, runtime: Runtime):
     async with runtime.sessions.begin() as session:
         await lock(session, "connection", user, conn_id)
         item = await owned_connection(session, user, conn_id, write=True)

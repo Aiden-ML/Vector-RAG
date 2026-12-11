@@ -88,6 +88,7 @@ export default function VectorAgentWorkbench() {
   const [selectedDbIds, setSelectedDbIds] = useState<string[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [invocations, setInvocations] = useState<AgentInvocationsResponse | null>(null);
+  const [activeModelName, setActiveModelName] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -119,6 +120,10 @@ export default function VectorAgentWorkbench() {
       setTreeNodes(tree.roots || []);
       setTasks(taskList);
       setMemories(memList);
+      vectorApi
+        .getAgentCapabilities()
+        .then((caps) => setActiveModelName(caps.llm_model))
+        .catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载 Agent 工作台失败');
     }
@@ -588,6 +593,14 @@ export default function VectorAgentWorkbench() {
             </label>
           )}
           <div className="ml-auto flex items-center gap-2">
+            {activeModelName && (
+              <span
+                data-testid="agent-active-model"
+                className="rounded bg-surface-tertiary px-2 py-1 font-mono text-[11px] text-emerald-400"
+              >
+                模型: {activeModelName}
+              </span>
+            )}
             <button
               type="button"
               onClick={loadBootstrap}

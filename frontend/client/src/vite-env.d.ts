@@ -10,3 +10,7 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+declare module 'katex/dist/katex.min.css';
+declare module 'katex/contrib/copy-tex';
+declare module 'katex/dist/contrib/copy-tex.js';

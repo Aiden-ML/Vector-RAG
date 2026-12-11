@@ -310,12 +310,12 @@ export default defineConfig(({ command }) => ({
             },
             {
               name: 'math-katex',
-              test: /node_modules[\\/](katex|rehype-katex)[\\/]/,
+              test: /node_modules[\\/](katex|rehype-katex)[\\/](?!node_modules[\\/])/,
               priority: 1,
             },
             {
               name: 'markdown_highlight',
-              test: /node_modules[\\/](highlight\.js|lowlight|rehype-highlight)[\\/]/,
+              test: /node_modules[\\/](highlight\.js|lowlight|rehype-highlight)[\\/](?!node_modules[\\/])/,
               priority: 1,
             },
             {
@@ -326,7 +326,7 @@ export default defineConfig(({ command }) => ({
             {
               name(id: string) {
                 const fullId = id.replace(/\\/g, '/');
-                const dependencyStart = fullId.indexOf('/node_modules/');
+                const dependencyStart = fullId.lastIndexOf('/node_modules/');
                 /** Rules match package names, never the checkout: a repository under a path that
                  *  contains `fetch`, `ky` or `zod` would otherwise send every dependency to that
                  *  rule's chunk. The first `node_modules` stays, so nested dependencies still
@@ -419,6 +419,16 @@ export default defineConfig(({ command }) => ({
                     return 'codemirror-core';
                   }
 
+                  if (
+                    normalizedId.includes('/rehype-katex/') ||
+                    normalizedId.includes('/katex/') ||
+                    normalizedId.includes('/rehype-highlight/') ||
+                    normalizedId.includes('/highlight.js/') ||
+                    normalizedId.includes('/lowlight/') ||
+                    normalizedId.includes('/mermaid/')
+                  ) {
+                    return null;
+                  }
                   if (
                     normalizedId.includes('react-markdown') ||
                     normalizedId.includes('remark-') ||
@@ -665,23 +675,29 @@ export function lazyChunkGuard(): Plugin {
       /* Everything an entry loads before any `import()`: its static import closure. */
       const boot = new Set<string>();
       const pending = [...chunks.values()].filter((chunk) => chunk.isEntry).map((c) => c.fileName);
+      const parentOf = new Map<string, string>();
       while (pending.length > 0) {
         const fileName = pending.pop() as string;
         if (boot.has(fileName)) {
           continue;
         }
         boot.add(fileName);
-        pending.push(...(chunks.get(fileName)?.imports ?? []));
+        for (const imp of chunks.get(fileName)?.imports ?? []) {
+          if (!parentOf.has(imp)) parentOf.set(imp, fileName);
+          pending.push(imp);
+        }
       }
       const leaks: string[] = [];
       for (const fileName of boot) {
         for (const id of chunks.get(fileName)?.moduleIds ?? []) {
-          const path = id.replace(/\\/g, '/');
-          const match = path.match(LAZY_ONLY_PACKAGES);
+          const normalized = id.replace(/\\/g, '/');
+          const lastNm = normalized.lastIndexOf('/node_modules/');
+          const pkgPath = lastNm >= 0 ? normalized.slice(lastNm) : normalized;
+          const match = pkgPath.match(LAZY_ONLY_PACKAGES);
           if (match) {
             leaks.push(`${match[0].slice(14, -1)} in ${fileName}`);
           }
-          const module = path.match(LAZY_ONLY_MODULES);
+          const module = normalized.match(LAZY_ONLY_MODULES);
           if (module) {
             leaks.push(`${module[0].slice(1)} in ${fileName}`);
           }

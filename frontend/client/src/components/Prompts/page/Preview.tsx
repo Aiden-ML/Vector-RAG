@@ -15,10 +15,10 @@ import { useLocalize } from '~/hooks';
 /** The prompt as it reads once rendered, with each variable picked out. */
 export default function Preview({ content }: { content: string }) {
   const localize = useLocalize();
-  const rehypePlugins: PluggableList = toRehypePlugins(
+  const rehypePlugins = toRehypePlugins(
     useRehypeModules(content, true),
     DETECT_HIGHLIGHT,
-  );
+  ) as unknown as PluggableList;
   if (content.trim() === '') {
     return <p className="text-text-secondary text-sm">{localize('com_ui_prompt_text_empty')}</p>;
   }
