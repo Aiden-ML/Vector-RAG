@@ -1,14 +1,13 @@
-# Test catalog
+# 测试目录
 
-English · [简体中文](README.zh-CN.md)
+**简体中文** · [English](README.en.md)
+从各文档指定的目录运行命令。测试目录链接至各构建工具实际发现用例的位置。
 
-Run commands from the directory specified below. The test catalog links to the suites where their build tools discover them.
-
-| Level | Entry | Evidence |
+| 层级 | 入口 | 覆盖 |
 | --- | --- | --- |
-| Unit and contract | [Unit tests](unit/README.md) | Types, auth and UI behavior, and HTTP contracts |
-| Integration | [Integration tests](integration/README.md) | Real PostgreSQL, Qdrant, worker, retrieval, and evaluation |
-| System | [System tests](system/README.md) | Application workflows and browser interaction |
-| Delivery | [Delivery checks](delivery/README.md) | Build, Compose, demo walkthrough, and release record |
+| 单元与契约 | [单元测试](unit/README.md) | 类型、认证、前端交互与 HTTP 契约 |
+| 集成 | [集成测试](integration/README.md) | PostgreSQL、Qdrant、Worker、检索和评测 |
+| 系统 | [系统测试](system/README.md) | 应用流程和浏览器交互 |
+| 交付 | [交付检查](delivery/README.md) | 构建、Compose、演示操作和发布记录 |
 
-Use an isolated database for integration and system tests. Use the generated demo data to validate the delivery without real organization data.
+集成和系统测试使用独立数据库。交付验收使用生成的演示数据。

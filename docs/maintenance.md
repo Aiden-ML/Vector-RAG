@@ -1,8 +1,7 @@
-# Maintenance and release
+# 维护与发布
 
-English · [简体中文](maintenance.zh-CN.md)
-
-## Check services
+**简体中文** · [English](maintenance.en.md)
+## 检查服务
 
 ```sh
 docker compose --profile app ps
@@ -11,24 +10,18 @@ curl --fail http://127.0.0.1:3080/health
 curl --fail http://127.0.0.1:8000/health/ready
 ```
 
-Keep the gateway, Vector API, worker, storage services, and the evaluation service running
-with the application. If the API is still starting, check database migration,
-the worker, and Qdrant. If the evaluation workspace is unavailable, check
-the evaluation service health and the gateway's `PHOENIX_URL`.
+应用运行期间，网关、Vector API、Worker、存储和评测服务应一同运行。API 一直处于启动状态时，检查数据库迁移、Worker 和 Qdrant。评测工作台打开失败时，检查评测服务健康状态和网关的 `PHOENIX_URL`。
 
-Vector opens connections to external databases for a probe, query, or sync
-and closes them when the operation ends. An Agent turn opens the requested
-MCP sessions and closes them when the turn ends. The remote operators
-control the database and MCP server processes.
+Vector 在探测、查询或同步时连接外部数据库，操作结束后关闭连接。Agent 只为当前轮次打开请求的 MCP 会话，并在结束时关闭。外部数据库和 MCP 进程由对应服务的运维人员管理。
 
-## Protect data
+## 保护数据
 
-Back up MongoDB, PostgreSQL, Qdrant, original documents, and the evaluation service data. Store the signing and encryption keys independently from backups. Restore to an isolated deployment and confirm that a test account can open data and render a trace. Keep Compose volumes when you stop or update the service.
+备份 MongoDB、PostgreSQL、Qdrant、文档原件和评测服务数据。签名和加密密钥应与备份分别保管。在隔离环境试恢复，使用测试账户确认可读取数据并渲染轨迹。停止或更新服务时保留 Compose 数据卷。
 
-## Release
+## 发布
 
-1. Freeze the candidate and review tracked changes for credentials and generated data.
-2. Run the [delivery checks](../tests/README.md) and the [guided demo](../examples/README.md).
-3. Check the published source and third-party notices.
-4. Record the commit and any unverified integration in the release notes.
-5. Publish a GitHub pre-release after the candidate reaches `main`.
+1. 冻结候选版本，检查跟踪文件中的凭据和生成数据。
+2. 运行[交付检查](../tests/README.md)和[操作演示](../examples/README.md)。
+3. 核对发布源码和第三方许可声明。
+4. 在发布说明中记录提交号和未验证的外部集成。
+5. 候选合入 `main` 后发布 GitHub 预发布版本。

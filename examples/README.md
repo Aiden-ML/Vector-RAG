@@ -1,43 +1,42 @@
-# Guided Vector RAG demo
+# Vector RAG 操作演示
 
-English · [简体中文](README.zh-CN.md)
+**简体中文** · [English](README.en.md)
+按照[快速开始](../README.md#启动本地演示)启动服务。使用新注册的本地账户及本目录中的演示资源。数据库和 SAP 示例使用虚构数据。
 
-Start the demo with the [root quick start](../README.md#english). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
-
-| Step | Action | Expected result |
+| 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 1. Account | At `http://127.0.0.1:3080`, register and sign in with a local demo account. In Account → Security, set up an authenticator or three recovery questions. Use Forgot password with the demo account. | Workspace opens. Recovery verifies identity before it shows the new-password page. |
-| 2. Chat | Add an OpenAI-compatible model in Settings → Models. Use base URL `http://demo-model:18990/v1` and fixture key `vector-demo-model`. Test the connection, select `vector-demo-chat`, and set it as the default. Ask a short question. | The connection test lists the demo model, and the composer streams a response from it. A real provider can replace the fixture for a model-quality demonstration. |
-| 3. Knowledge base | Create a knowledge base, upload [order-policy.md](fixtures/order-policy.md), and wait for indexing. Attach the knowledge base and ask “What approval is required for SO-1042?” | Retrieval finds the USD 1,000 rule and the answer can cite the source. Inspect the retrieved document and citation. |
-| 4. Database | Add the PostgreSQL example connection and select `public.orders`. Probe schema, start a sync, and query `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`. | The source exposes one matching order, with status `awaiting_approval` and amount USD 1,200. |
-| 5. Agent and skill | Open the Vector Agent workspace and bind the demo knowledge base and database. Select the built-in `sql-analytics` Skill. Ask “Look up SO-1042 in the database and find the approval policy.” | Inspect the selected assets, tool steps, and citations. Use [order-review](skills/order-review/SKILL.md) as a template for an additional Skill. |
-| 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
-| 7. Evaluation dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
-| 8. Evaluation assistant | Select the evaluation project and the same model from the shared model picker. For the fixture, ask “List evaluation tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the evaluation service tool catalog. Native web access requires the selected model transport to provide a web capability. |
-| 9. External connection | Sign in with an account permitted to manage the external connection. Set the region and project credentials in the evaluation dashboard, save, run the connection test, and start a new chat. | With the [metrics relay](../docs/environment.md#enable-external-metrics-export) enabled, check the new run's timing and counts in the external monitoring service. Check its full trace in the evaluation service. |
+| 1. 账户 | 打开 `http://127.0.0.1:3080` 注册并登录。在账户安全中设置验证器或三道密保题，再用演示账户走一遍忘记密码流程。 | 成功进入工作台。恢复时先验证身份，再出现新密码页。 |
+| 2. 对话 | 在设置 → 模型添加 OpenAI 兼容服务。地址填 `http://demo-model:18990/v1`，演示密钥填 `vector-demo-model`。测试连接并选择 `vector-demo-chat` 作为默认模型，再提一个简短问题。 | 连接测试列出模型，对话框收到流式回复。可替换为真实服务来演示回答质量。 |
+| 3. 知识库 | 创建知识库，上传 [order-policy.md](fixtures/order-policy.md)，等索引发布。挂载知识库并询问 “What approval is required for SO-1042?”。 | 检索到 1,000 美元的规则，可查看原文和引用。 |
+| 4. 数据库 | 添加 PostgreSQL 样例连接，选择 `public.orders`。探测表结构，启动同步，执行 `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`。 | 返回一条订单，状态为 `awaiting_approval`，金额 1,200 美元。 |
+| 5. Agent 与 Skill | 在 Vector Agent 绑定样例知识库和数据库，选内置 `sql-analytics` Skill。询问 “Look up SO-1042 in the database and find the approval policy.”。 | 查看所选资产、工具步骤和引用。额外 Skill 可参考 [order-review](skills/order-review/SKILL.md)。 |
+| 6. SAP MCP | 新建一轮 Agent 对话并输入 `/mcp:sap-demo Look up SO-1042`。单独验证协议时使用下方脚本。 | `get_sales_order` 返回模拟状态和金额，示例仅可读取虚构数据。 |
+| 7. 评测看板 | 运行对话和检索后打开评测看板的追踪页，查看一条轨迹的 Span。在数据集和实验录入 SO-1042 的问题及参考答案，在评测器页选合适的评测器并运行实验。 | 能在轨迹中查看应用活动。评分需要可用评测器，模型评委还需要有效的模型凭据。 |
+| 8. 评测助手 | 选择评测项目和统一列表中的模型。用演示模型发送 “List evaluation tools”，检查工具事件。使用自有模型时可针对当前项目使用轨迹分析建议。 | 演示模型调用评测服务工具目录。联网能力取决于所选模型的传输层。 |
+| 9. 外部连接 | 用有权限管理外部监控服务配置的账户登录，在看板配置区域和项目凭据，保存并测试，然后开启新对话。 | 启用 [指标中继](../docs/environment.md#启用外部指标导出)后，外部监控服务可查看耗时和计数，完整轨迹在评测看板查看。 |
 
-## Connect the example database
+## 连接样例数据库
 
-The Compose database is `demo-orders:5432/vector_orders`. Use the read-only user `vector_example_read` and example password from [orders.sql](fixtures/orders.sql). The fixture publishes its TLS certificate to `backend/external-db-certs/demo-orders.crt` at startup. The generated demo environment sets `PGSSLROOTCERT` to the path inside the API and worker containers. If you created the demo environment before TLS was added, set `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` in `backend/.env` and recreate `demo-orders`.
+容器内地址为 `demo-orders:5432/vector_orders`，使用 [orders.sql](fixtures/orders.sql) 中的只读账户 `vector_example_read` 和样例密码。容器启动时将 TLS 证书写入 `backend/external-db-certs/demo-orders.crt`。生成的演示配置为 API 和 Worker 设置容器内的 `PGSSLROOTCERT`。早期演示配置可在 `backend/.env` 补设 `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` 并重建 `demo-orders`。
 
-Allow the Compose network CIDR in `VRAG_EXTERNAL_DB_CIDRS` in `backend/.env`. Recreate the API and worker before probing. Find the CIDR with:
+在 `backend/.env` 的 `VRAG_EXTERNAL_DB_CIDRS` 中允许该 Compose 网络的 CIDR。用下方命令查询网络范围，填写配置后重建 API 和 Worker。
 
 ```sh
 docker network inspect vector-rag_default --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
 docker compose --profile demo --profile app up -d --force-recreate api worker
 ```
 
-Use `updated_at` for the sync cursor. For an API running outside Compose, connect to `127.0.0.1:55433` and set `PGSSLROOTCERT` to the absolute path of the generated certificate in the host environment.
+用 `updated_at` 作为同步游标。如果 API 在宿主机运行，连接 `127.0.0.1:55433`，并将 `PGSSLROOTCERT` 设为宿主机上生成证书的绝对路径。
 
-Run the automated database check from `backend/` after you configure the network and start the demo:
+配置网络并启动服务后，在 `backend/` 运行：
 
 ```sh
 uv run python ../examples/check_orders.py
 ```
 
-The check creates a temporary demo account, verifies order SO-1042, and waits for the sync job. It archives the source and removes the database connection after the check. Add `--url` for a different gateway port. Add `--host 127.0.0.1:55433` when the API runs on the host.
+脚本创建临时演示账户，查询 SO-1042 并等待同步完成，最后归档数据源并移除数据库连接。不同网关端口可传 `--url`，宿主机 API 可传 `--host 127.0.0.1:55433`。
 
-## Check the SAP fixture directly
+## 直接验证 SAP 示例
 
 ```sh
 cd backend
@@ -45,31 +44,23 @@ uv sync --locked
 uv run python ../examples/check_sap_mcp.py
 ```
 
-The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, set a temporary `VECTOR_DEMO_SAP_TOKEN` in a separate terminal and run `uv run python ../examples/sap_mcp.py` from `backend/`. Set the same token in the check terminal. It verifies HTTP 401 without the token and a successful MCP tool call with it. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
+脚本打开真实 MCP 会话并调用只读模拟工具。要演示认证，在另一个终端设置临时的 `VECTOR_DEMO_SAP_TOKEN`，从 `backend/` 运行 `uv run python ../examples/sap_mcp.py`。检查脚本所在的终端也设置相同令牌。脚本验证无令牌时返回 HTTP 401，合法令牌可以调用。容器版 Agent 演示使用容器网络里的示例端点。生产接入需要经过授权的 SAP 集成和凭据。
 
-## Try the Agent web tool
+## 试用 Agent 网页阅读
 
-In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/help/example-domains`. Inspect the `vector_fetch_webpage` step. The step reports the HTTP status and text length when DNS resolves the reference page to an allowed public address.
+向 Agent 发送 “Read https://www.iana.org/help/example-domains”。DNS 将域名解析到允许访问的公网地址时，可在 `vector_fetch_webpage` 步骤查看 HTTP 状态和正文长度。
 
-## Run the automated backend walkthrough
+## 运行后端自动化演示
 
-The [backend demo](../backend/demo/README.en.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, Agent turns, evaluation, and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
+[后端演示](../backend/demo/README.md)可独立运行。它使用本地 PostgreSQL、Qdrant 和确定性模型，覆盖导入、同步、检索、Agent、评测及轨迹收集，并生成 Git 忽略的报告。
 
-## Run a regression through Vector
+## 通过 Vector 执行回归评测
 
-Create a dataset in Evaluation Hub with `input.question` and
-`output.expected_answer` in each example. In the Vector API and worker
-settings, set `VRAG_PHOENIX_API_URL`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and
-`VRAG_PHOENIX_EVAL_OWNER`. Set the owner to the Vector user ID of the test
-account with a configured model. Restart the API and worker.
+在评测看板创建数据集，每条样本包含 `input.question` 和 `output.expected_answer`。在 Vector API 和 Worker 配置 `VRAG_PHOENIX_API_URL`、`VRAG_PHOENIX_EVAL_DATASET_ID` 和 `VRAG_PHOENIX_EVAL_OWNER`。所有者应是已配置模型的测试账号的 Vector 用户 ID。修改后重启 API 和 Worker。
 
-Use the test account's Vector bearer token in the `Authorization` header
-for these requests.
+以下请求使用测试账号的 Vector Bearer 令牌：
 
-1. Read `GET /v1/eval/phoenix/dataset` and copy its `version_id`.
-2. Send `POST /v1/eval/runs` with
-   `{"engine":"phoenix","dataset_version_id":"<version_id>"}`.
-3. Read `GET /v1/eval/runs/<eval_id>` until the run finishes.
-4. Open the dataset's experiments in Evaluation Hub. Use
-   `phoenix.experiment_id` from the Vector run to identify the experiment.
-   Inspect the task output and its `passed` and `citation_accuracy` scores.
+1. 调用 `GET /v1/eval/phoenix/dataset`，复制 `version_id`。
+2. 请求 `POST /v1/eval/runs`，请求体为 `{"engine":"phoenix","dataset_version_id":"<version_id>"}`。
+3. 查询 `GET /v1/eval/runs/<eval_id>` 直到运行结束。
+4. 在评测看板打开对应数据集的实验。按 Vector 返回的 `phoenix.experiment_id` 找到实验，检查任务输出与 `passed` 和 `citation_accuracy` 评分。

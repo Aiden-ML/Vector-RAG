@@ -1,20 +1,17 @@
-# Delivery checks
+# 交付检查
 
-English · [简体中文](README.zh-CN.md)
+**简体中文** · [English](README.en.md)
+1. 在新克隆的目录中按[环境指南](../../docs/environment.md)配置。
+2. 使用本地配置运行 `docker compose --profile demo --profile app config --quiet`。
+3. 在 `frontend/` 用 `npm run frontend` 构建网页端。
+4. 针对交付候选执行[系统测试](../system/README.md)。
+5. 记录提交号、每个演示场景的结果及因外部配置或凭据缺失而跳过的项目。
 
-1. Follow the [environment guide](../../docs/environment.md) in a new checkout.
-2. Run `docker compose --profile demo --profile app config --quiet` with local configuration.
-3. Build the web app with `npm run frontend` from `frontend/`.
-4. Run the [system checks](../system/README.md) on the release candidate.
-5. Record the commit and the result of each demo scenario. Record any skipped external service and the credential or configuration it requires.
+发布顺序和健康检查见[维护指南](../../docs/maintenance.md)。
 
-See [maintenance](../../docs/maintenance.md) for the release order and health checks.
+## 验证生产 Compose
 
-## Check production Compose
-
-Use a fresh checkout on an isolated Linux runner with Docker Compose,
-Python 3.12, and Node.js 24. Install the browser dependencies in
-`frontend/`. From the repository root, run the acceptance script.
+使用隔离的 Linux 环境，准备 Docker Compose、Python 3.12、Node.js 24 和一个干净的代码检出。安装浏览器依赖后，从根目录运行：
 
 ```sh
 cd frontend
@@ -24,23 +21,11 @@ cd ..
 bash tests/delivery/check-compose.sh
 ```
 
-The script generates demo settings and creates a temporary Compose project.
-It builds the production images and checks the gateway, the evaluation service, the sample
-order query and sync, the SAP fixture, and the browser walkthrough. It
-removes the temporary project's containers and volumes when it exits.
-Set `VECTOR_DELIVERY_CHECK_PUBLIC_WEB=1` to also verify a real Agent tool
-call to the public IANA reference page. This check requires public DNS
-resolution and HTTPS access from the API container.
+脚本生成演示配置和临时 Compose 项目，构建生产镜像，检查网关、评测服务、样例订单查询与同步、SAP 示例和浏览器流程。结束时自动移除验收用容器和卷。设 `VECTOR_DELIVERY_CHECK_PUBLIC_WEB=1` 可同时验证 Agent 读取 IANA 公网页面，API 容器需要可用的公网 DNS 与 HTTPS。
 
-## Browser check on a host installation
+## 宿主机浏览器验收
 
-Start an isolated gateway, Vector API, worker, and the evaluation service with the
-[source build instructions](../../docs/environment.md#run-a-source-build).
-Enable local registration. The check creates one account and one knowledge
-base in the test database.
-Install Chromium after `npm ci` in `frontend/`, then run the check from the
-repository root. Pass the gateway origin as an argument if its port differs
-from 3080.
+按[源码运行说明](../../docs/environment.md#从源码运行)启动隔离网关、Vector API、Worker 和评测服务，并启用本地注册。测试会在测试数据库中创建一个账户和一个知识库。在 `frontend/` 安装依赖后安装 Chromium，然后从根目录运行。网关端口不同可传入完整地址。
 
 ```sh
 cd frontend
@@ -49,23 +34,15 @@ cd ..
 node tests/delivery/check-web.cjs http://127.0.0.1:3080
 ```
 
-The check signs in through the browser and verifies the recovery entry,
-conversation sidebar, knowledge base creation, document publishing, and
-the evaluation service navigation.
+脚本通过浏览器登录，验证密码恢复入口、历史侧栏、知识库创建、文档发布和评测服务导航。
 
-To verify model selection, chat streaming, and history after reload, start
-the local demo model. From `backend/`, run
-`uv run python demo/demo_model_gateway.py --port 18990`.
-Pass the model URL as the second argument from the repository root.
+如需验证模型选择、流式对话和刷新后的历史，从 `backend/` 用 `uv run python demo/demo_model_gateway.py --port 18990` 启动演示模型，再把模型地址作为第二个参数。
 
 ```sh
 node tests/delivery/check-web.cjs http://127.0.0.1:3080 http://127.0.0.1:18990/v1
 ```
 
-If the [orders fixture](../../examples/README.md#connect-the-example-database)
-is available on loopback from the Vector API, pass its PostgreSQL port as
-the third argument. The check probes the fixture and saves its read-only
-connection in the test account.
+如果 Vector API 能从回环地址访问[订单样例数据库](../../examples/README.md#连接样例数据库)，可把 PostgreSQL 端口作为第三个参数。脚本会探测数据库，并在测试账户中保存只读连接。
 
 ```sh
 node tests/delivery/check-web.cjs http://127.0.0.1:3080 http://127.0.0.1:18990/v1 55433
