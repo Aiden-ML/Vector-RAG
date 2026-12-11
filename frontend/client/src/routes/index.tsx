@@ -8,6 +8,7 @@ import {
   TwoFactorSetupScreen,
   RequestPasswordReset,
 } from '~/components/Auth';
+import VectorAuthPage from '~/components/Auth/VectorAuthPage';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
 import { importWithRecovery } from '~/lib/assets/lazy';
@@ -155,10 +156,6 @@ export const router = createBrowserRouter(
       errorElement: <RouteErrorBoundary />,
       children: [
         {
-          path: 'register',
-          element: <Registration />,
-        },
-        {
           path: 'forgot-password',
           element: <RequestPasswordReset />,
         },
@@ -181,13 +178,25 @@ export const router = createBrowserRouter(
           errorElement: <RouteErrorBoundary />,
           children: [
             {
+              path: 'auth',
+              element: <VectorAuthPage initialMode="login" />,
+            },
+            {
+              path: 'auth/register',
+              element: <VectorAuthPage initialMode="register" />,
+            },
+            {
+              path: 'login',
+              element: <VectorAuthPage initialMode="login" />,
+            },
+            {
+              path: 'register',
+              element: <VectorAuthPage initialMode="register" />,
+            },
+            {
               path: '/',
               element: <LoginLayout />,
               children: [
-                {
-                  path: 'login',
-                  element: <Login />,
-                },
                 {
                   path: 'login/2fa',
                   element: <TwoFactorScreen />,
