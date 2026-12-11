@@ -144,27 +144,12 @@ suite, so the report carries a trace of each failed attempt and shows whether th
 repeats. A test that passes only on a retry still fails the run (`failOnFlakyTests`), and the
 job log and the job summary name it (`e2e/reporters/retried.mjs`). Local runs do not retry.
 
-CI splits the complete suite by recorded duration rather than test count: each shard lists the
-suite, and `.github/scripts/playwright-shards.mjs plan` hands out whole spec files longest-first
-to the least-loaded shard by recorded seconds. A spec with no recorded time is estimated from its
-test count, so new specs need nothing.
-
-The timings keep themselves current. On each push to `dev`, `.github/workflows/playwright-timings.yml`
-rebuilds them from the three most recent green runs on `dev` and publishes the result as an
-`e2e-shard-timings` artifact, kept for 90 days. The `Shard timings` job of a later run on any
-branch, stacked pull requests and the nightly included, downloads the newest one built on `dev`
-and hands the same copy to every shard, because shards that planned from different timings would
-run a spec twice or not at all. `e2e/timings.mock.json` is the fallback whenever no artifact can be
-read, so it only needs rebuilding if the published timings stop being refreshed. Rebuilding it is the command the workflow runs: each shard's report artifact
-carries a `results.json`, so download the `playwright-report-memory-*` artifacts of a few recent
-runs and rebuild the file from them. A spec measured by several runs is recorded at their mean,
-which keeps one slow runner from skewing it:
+The standalone shard planner balances spec files using recorded durations in
+`e2e/timings.mock.json`. It estimates new specs from their number of tests.
+Pass Playwright JSON reports to the recorder to rebuild those durations:
 
 ```sh
-for run in <run-id> <run-id> <run-id>; do
-  gh run download "$run" --pattern 'playwright-report-memory-*' --dir "/tmp/e2e-reports/$run"
-done
-node .github/scripts/playwright-shards.mjs record --out e2e/timings.mock.json /tmp/e2e-reports/*
+node .github/scripts/playwright-shards.mjs record --out e2e/timings.mock.json path/to/results.json
 ```
 
 ## Route handlers that fetch
