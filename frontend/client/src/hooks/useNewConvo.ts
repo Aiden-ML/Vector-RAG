@@ -133,7 +133,13 @@ function sharesUploads(from?: string | null, to?: string | null): boolean {
  * (its model, endpoint or agent) and nothing that would put another in its place, and nothing
  * it does moves the route or the page's focus.
  */
-const useNewConvo = (index = 0, { routed = true }: { routed?: boolean } = {}) => {
+const useNewConvo = (
+  index = 0,
+  {
+    routed = true,
+    navigateNewChat,
+  }: { routed?: boolean; navigateNewChat?: (search: string) => void } = {},
+) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { data: startupConfig } = useGetStartupConfig();
@@ -328,6 +334,14 @@ const useNewConvo = (index = 0, { routed = true }: { routed?: boolean } = {}) =>
           return searchParamsString ? `?${searchParamsString}` : '';
         };
 
+        if (conversation.conversationId === Constants.NEW_CONVO && navigateNewChat) {
+          if (!disableFocus) {
+            requestChatFocus();
+          }
+          navigateNewChat(getParams(conversation));
+          return;
+        }
+
         if (
           conversation.conversationId === Constants.NEW_CONVO &&
           !modelsData &&
@@ -357,6 +371,7 @@ const useNewConvo = (index = 0, { routed = true }: { routed?: boolean } = {}) =>
     [
       index,
       routed,
+      navigateNewChat,
       endpointsConfig,
       defaultPreset,
       startupConfig,

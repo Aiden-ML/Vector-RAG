@@ -1,43 +1,36 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import {
-  Activity,
-  FlaskConical,
-  GitCompare,
-  LayoutGrid,
-  Loader2,
-  PanelRight,
-  Scale,
-  ShieldCheck,
-} from 'lucide-react';
+import { SettingsTabValues } from 'librechat-data-provider';
+import { Activity, FlaskConical, LayoutGrid, Loader2, PanelRight, Scale } from 'lucide-react';
 import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import { ComposerModelPicker } from '~/components/Chat/Input/Composer/VectorPermissionsAndEffort';
 import { openSettingsAtom } from '~/components/Nav/Settings';
-import {
-  loadEvalAssistantSettings,
-  type EvalAssistantSettingsState,
-} from '~/components/Nav/SettingsTabs/EvalAssistant/EvalAssistantPanel';
+import useVectorModels from '~/components/Nav/SettingsTabs/Models/useVectorModels';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
+import { useGetStartupConfig } from '~/data-provider';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
 import { cn } from '~/utils';
-import {
-  NativeEvalComparePanel,
-  NativeEvalRunsPanel,
-  NativeTelemetryPanel,
-  NativeVersionGatePanel,
-  type NativeEvalTab,
-} from './NativeEvalPanels';
 import {
   applyPhoenixBrandingAndLocale,
   applyPhoenixTheme,
-  ensurePhoenixModelPortalHost,
+  ensurePhoenixAssistantModelHost,
   installPhoenixSettingsInterceptor,
+  isPhoenixAssistantEnabled,
+  isPhoenixAssistantSettingsChange,
   isPhoenixNativeAssistantOpen,
   localizeSubtree,
+  preparePhoenixAssistantRouting,
   syncAssistantHeroCopy,
   syncPhoenixInnerTopbarDocking,
   togglePhoenixNativeAssistant,
 } from './phoenixBridge';
+import {
+  EVAL_ASSISTANT_MODEL_STORAGE_KEY,
+  installPhoenixAssistantAuth,
+} from './phoenixAssistantAuth';
+
+const PhoenixRegression = lazyWithRecovery(() => import('./PhoenixRegression'));
 
 type EvalSectionId = 'dashboards' | 'tracing' | 'datasets' | 'evaluators';
 
@@ -108,77 +101,59 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
   const { i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase().startsWith('zh');
   const openSettings = useSetAtom(openSettingsAtom);
+  const { data: startupConfig } = useGetStartupConfig();
+  const { data: models } = useVectorModels();
+  const modelCatalogRef = useRef(models);
+  modelCatalogRef.current = models;
 
   const [isDark, setIsDark] = useState<boolean>(() => detectIsDark());
-  const [evalViewMode, setEvalViewMode] = useState<'native' | 'phoenix'>('phoenix');
-  const [nativeTab, setNativeTab] = useState<NativeEvalTab>('eval_runs');
   const [activeSection, setActiveSection] = useState<EvalSectionId>('dashboards');
   const [iframeSrc, setIframeSrc] = useState<string>('/phoenix/dashboards');
   const [frameReady, setFrameReady] = useState<boolean>(false);
-  const [phoenixReachable, setPhoenixReachable] = useState<'checking' | 'online' | 'sleeping'>(
+  const [phoenixReachable, setPhoenixReachable] = useState<'checking' | 'online' | 'unavailable'>(
     'checking',
   );
   const [phoenixError, setPhoenixError] = useState<string | null>(null);
   const [nativeAssistantOpen, setNativeAssistantOpen] = useState<boolean>(false);
   const [assistantModelHost, setAssistantModelHost] = useState<HTMLElement | null>(null);
-  const [assistantEnabled, setAssistantEnabled] = useState<boolean>(
-    () => loadEvalAssistantSettings().enabled,
-  );
+  const [assistantEnabled, setAssistantEnabled] = useState(isPhoenixAssistantEnabled);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const checkAndWakePhoenix = useCallback(async (triggerWake = false) => {
+  const checkPhoenix = useCallback(async (signal?: AbortSignal) => {
     setPhoenixReachable('checking');
     setPhoenixError(null);
     try {
-      if (triggerWake) {
-        const wakeRes = await fetch('/api/services/phoenix/wake', { method: 'POST' });
-        const wakeBody = (await wakeRes.json().catch(() => ({}))) as {
-          lastError?: string;
-          message?: string;
-          status?: string;
-        };
-        if (!wakeRes.ok || wakeBody.status !== 'awake') {
-          setPhoenixError(
-            wakeBody.lastError ||
-              wakeBody.message ||
-              `Phoenix 服务当前未启动或未配置自动唤醒命令（HTTP ${wakeRes.status}）`,
-          );
-          setPhoenixReachable('sleeping');
-          setFrameReady(false);
-          return;
-        }
-      }
-      const res = await fetch('/phoenix/dashboards', { method: 'HEAD' });
-      if (res.ok) {
+      const response = await fetch('/phoenix/healthz', { signal, cache: 'no-store' });
+      if (response.ok) {
+        preparePhoenixAssistantRouting();
         setPhoenixReachable('online');
         return;
       }
-      setPhoenixError(`Phoenix 仪表盘未就绪（HTTP ${res.status}）`);
-    } catch (err) {
-      setPhoenixError(err instanceof Error ? err.message : '无法连接 Phoenix 服务');
+      setPhoenixError(String(response.status));
+    } catch {
+      if (signal?.aborted) return;
     }
-    setPhoenixReachable('sleeping');
+    setPhoenixReachable('unavailable');
     setFrameReady(false);
   }, []);
 
   useEffect(() => {
-    if (visible) {
-      void checkAndWakePhoenix(true);
-    }
-  }, [visible, checkAndWakePhoenix]);
+    // Root keeps the dashboard mounted across route changes, including the ready iframe.
+    const controller = new AbortController();
+    void checkPhoenix(controller.signal);
+    return () => controller.abort();
+  }, [checkPhoenix]);
 
-  // Sync live when user toggles assistant enabled in main Settings -> Eval Assistant
   useEffect(() => {
-    const onSettingsUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent<EvalAssistantSettingsState>).detail;
-      if (detail && typeof detail.enabled === 'boolean') {
-        setAssistantEnabled(detail.enabled);
-      } else {
-        setAssistantEnabled(loadEvalAssistantSettings().enabled);
+    const onSettingsUpdate = (event: StorageEvent) => {
+      if (isPhoenixAssistantSettingsChange(event)) {
+        setAssistantEnabled(isPhoenixAssistantEnabled());
+        // Phoenix loads browser preferences when its frame starts. Keep the current route.
+        iframeRef.current?.contentWindow?.location.reload();
       }
     };
-    window.addEventListener('vector-eval-assistant-settings-updated', onSettingsUpdate);
-    return () =>
-      window.removeEventListener('vector-eval-assistant-settings-updated', onSettingsUpdate);
+    window.addEventListener('storage', onSettingsUpdate);
+    return () => window.removeEventListener('storage', onSettingsUpdate);
   }, []);
 
   const handleOpenEvalAssistantSettings = useCallback(() => {
@@ -195,7 +170,6 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
   });
   const [pillRect, setPillRect] = useState<{ left: number; width: number }>({ left: 0, width: 0 });
 
-  const iframeRef = useRef<HTMLIFrameElement>(null);
   const observerRef = useRef<MutationObserver | null>(null);
   const isMutatingRef = useRef(false);
   const isZhRef = useRef(isZh);
@@ -217,16 +191,12 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     measureSlidingPill();
   }, [visible, activeSection, isZh, measureSlidingPill]);
 
-  const syncAssistantModelHost = useCallback(() => {
+  const syncAssistant = useCallback(() => {
     const doc = iframeRef.current?.contentDocument;
     if (doc) {
       syncAssistantHeroCopy(doc, isZhRef.current);
     }
-    const host = ensurePhoenixModelPortalHost(iframeRef.current, '.chat__input');
-    setAssistantModelHost((prev) => {
-      if (prev && prev.isConnected && prev === host) return prev;
-      return host;
-    });
+    setAssistantModelHost(doc ? ensurePhoenixAssistantModelHost(doc) : null);
   }, []);
 
   useEffect(() => {
@@ -237,8 +207,8 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
 
   useEffect(() => {
     if (!visible || !frameReady) return;
-    syncAssistantModelHost();
-  }, [visible, frameReady, nativeAssistantOpen, syncAssistantModelHost]);
+    syncAssistant();
+  }, [visible, frameReady, nativeAssistantOpen, syncAssistant]);
 
   useEffect(() => {
     const sync = () => setIsDark(detectIsDark());
@@ -271,8 +241,16 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     const iframe = iframeRef.current;
     const doc = iframe?.contentDocument;
     const win = iframe?.contentWindow;
-    if (!doc || !win) return;
+    if (!iframe || !doc || !win) return;
 
+    installPhoenixAssistantAuth(iframe, () => {
+      try {
+        const selectedId = window.localStorage.getItem(EVAL_ASSISTANT_MODEL_STORAGE_KEY);
+        return modelCatalogRef.current?.find((model) => model.id === selectedId)?.id;
+      } catch {
+        return undefined;
+      }
+    });
     applyPhoenixTheme(doc, isDarkRef.current);
     installPhoenixSettingsInterceptor(doc, handleOpenEvalAssistantSettings);
     isMutatingRef.current = true;
@@ -292,7 +270,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
       setActiveSection(resolveSectionFromPath(path));
     }
     setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
-    syncAssistantModelHost();
+    syncAssistant();
     setFrameReady(true);
 
     if (!doc.body) return;
@@ -318,7 +296,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
 
       try {
         setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
-        syncAssistantModelHost();
+        syncAssistant();
         const nextPath = win.location.pathname;
         if (nextPath && nextPath.startsWith('/phoenix/settings')) {
           win.history.replaceState({}, '', '/phoenix/dashboards');
@@ -344,7 +322,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
 
     obs.observe(doc.body, { childList: true, subtree: true });
     observerRef.current = obs;
-  }, [handleOpenEvalAssistantSettings, syncAssistantModelHost]);
+  }, [handleOpenEvalAssistantSettings, syncAssistant]);
 
   useEffect(() => {
     return () => {
@@ -388,7 +366,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     window.setTimeout(() => {
       setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
       syncPhoenixInnerTopbarDocking(doc);
-      syncAssistantModelHost();
+      syncAssistant();
     }, 150);
   };
 
@@ -405,9 +383,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         data-testid="eval-hub-topbar"
         className="border-border-light bg-surface-canvas grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4"
       >
-        <div className="flex items-center">
-          {isSmallScreen && <OpenSidebar />}
-        </div>
+        <div className="flex items-center">{isSmallScreen && <OpenSidebar />}</div>
 
         {/* Center: overlapping segmented capsule with smooth sliding indicator */}
         <div
@@ -455,7 +431,16 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         </div>
 
         {/* Right: restrained trigger for native interactive AI Assistant */}
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {startupConfig?.langfuseConnectionAccess === true && (
+            <button
+              type="button"
+              className="border-border-light hover:bg-surface-hover rounded-xl border px-3 py-1.5 text-xs"
+              onClick={() => openSettings({ tab: SettingsTabValues.LANGFUSE })}
+            >
+              Langfuse
+            </button>
+          )}
           {assistantEnabled && (
             <button
               type="button"
@@ -463,7 +448,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
               aria-pressed={nativeAssistantOpen}
               onClick={handleToggleNativeAssistant}
               className={cn(
-                'inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors',
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium whitespace-nowrap transition-colors',
                 nativeAssistantOpen
                   ? 'border-border-medium bg-surface-hover text-[#6EEDDE]'
                   : 'border-border-light bg-surface-primary/80 text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -475,21 +460,35 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
           )}
         </div>
       </header>
+      {visible && activeSection === 'datasets' && (
+        <Suspense fallback={null}>
+          <PhoenixRegression />
+        </Suspense>
+      )}
 
-      {/* Keep-alive Evaluation Frontend (auto-wakes transparently on access, sleeps when idle) */}
+      {/* Keep the ready frame mounted when switching to other Vector pages. */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {phoenixReachable === 'sleeping' ? (
-          <div className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs">
-            <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
+        {phoenixReachable === 'unavailable' ? (
+          <div
+            role="alert"
+            className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs"
+          >
             <span>
-              {phoenixError ||
-                (isZh ? '评测服务正在后台自动唤醒中…' : 'Waking evaluation service automatically…')}
+              {isZh ? '评测服务暂不可用' : 'Evaluation service is unavailable'}
+              {phoenixError ? ` (HTTP ${phoenixError})` : ''}
             </span>
+            <button
+              type="button"
+              className="text-text-primary underline"
+              onClick={() => void checkPhoenix()}
+            >
+              {isZh ? '重试' : 'Retry'}
+            </button>
           </div>
         ) : phoenixReachable === 'checking' ? (
           <div className="bg-surface-canvas text-text-secondary flex flex-1 items-center justify-center gap-2 text-xs">
             <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-            <span>{isZh ? '正在自动唤醒评测引擎…' : 'Waking Evaluation Engine…'}</span>
+            <span>{isZh ? '正在连接评测服务…' : 'Connecting to evaluation service…'}</span>
           </div>
         ) : (
           <>
@@ -512,21 +511,17 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
             />
           </>
         )}
-
-        {/* Portal our main ComposerModelPicker directly into Phoenix's in-flow toolbar slot so
-            Phoenix's permission popover naturally renders on top of it with zero flicker */}
-        {frameReady && assistantModelHost?.isConnected && (
-          <ComposerModelPicker
-            compact
-            storageKey="vector_eval_assistant_active_model_v1"
-            fallbackStorageKey="vector_active_custom_model_v1"
-            testId="eval-assistant-model-trigger"
-            align="left"
-            portalHost={assistantModelHost}
-            portalIframe={iframeRef.current}
-          />
-        )}
       </div>
+      {visible && frameReady && assistantModelHost?.isConnected && (
+        <ComposerModelPicker
+          storageKey={EVAL_ASSISTANT_MODEL_STORAGE_KEY}
+          fallbackStorageKey={EVAL_ASSISTANT_MODEL_STORAGE_KEY}
+          testId="eval-assistant-model-trigger"
+          portalHost={assistantModelHost}
+          portalIframe={iframeRef.current}
+          allowDefault
+        />
+      )}
     </div>
   );
 }

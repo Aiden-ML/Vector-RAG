@@ -1,3 +1,5 @@
+import { vectorApi, type ModelProtocol, type VectorUserModel } from '~/services/vectorApi';
+
 export type ProviderProtocol = 'openai' | 'anthropic' | 'google' | 'ollama';
 
 export interface BuiltinProvider {
@@ -160,7 +162,6 @@ export const BUILTIN_PROVIDERS: BuiltinProvider[] = [
 ];
 
 export const CUSTOM_PROVIDER_ID = 'custom';
-export const STORAGE_KEY = 'vector_custom_models_v1';
 
 export const INPUT_CONTEXT_PRESETS = ['32K', '64K', '128K', '256K'];
 export const OUTPUT_TOKEN_PRESETS = ['8K', '16K', '32K', '64K'];
@@ -168,24 +169,6 @@ export const OUTPUT_TOKEN_PRESETS = ['8K', '16K', '32K', '64K'];
 export function getProviderById(providerId: string): BuiltinProvider | undefined {
   return BUILTIN_PROVIDERS.find((p) => p.id === providerId);
 }
-
-export function loadSavedModels(): CustomModelItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveModels(models: CustomModelItem[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(models));
-  window.dispatchEvent(new Event('vector-models-updated'));
-}
-
-import { vectorApi, type ModelProtocol, type VectorUserModel } from '~/services/vectorApi';
 
 export interface ProbeResult {
   ok: boolean;
@@ -196,14 +179,14 @@ export interface ProbeResult {
 
 export async function fetchServerModels(): Promise<CustomModelItem[]> {
   const rows: VectorUserModel[] = await vectorApi.listUserModels();
-  const mapped: CustomModelItem[] = rows.map((row) => {
+  return rows.map((row) => {
     const builtin = getProviderById(row.provider_id);
     const extra = (row.extra || {}) as Record<string, unknown>;
     const caps = (extra.capabilities || {}) as Partial<CustomModelCapabilities>;
     return {
       id: row.id,
       providerId: row.provider_id,
-      providerName: builtin?.displayName ?? (String(extra.providerName || row.provider_id)),
+      providerName: builtin?.displayName ?? String(extra.providerName || row.provider_id),
       baseUrl: row.base_url,
       apiKey: row.api_key_hint ?? '',
       modelName: row.model_id,
@@ -214,13 +197,12 @@ export async function fetchServerModels(): Promise<CustomModelItem[]> {
         customProtocol: Boolean(caps.customProtocol),
       },
       inputContext: typeof extra.inputContext === 'string' ? extra.inputContext : undefined,
-      outputMaxTokens: typeof extra.outputMaxTokens === 'string' ? extra.outputMaxTokens : undefined,
+      outputMaxTokens:
+        typeof extra.outputMaxTokens === 'string' ? extra.outputMaxTokens : undefined,
       isDefault: Boolean(row.is_default),
       createdAt: new Date(row.created_at).getTime(),
     };
   });
-  saveModels(mapped);
-  return mapped;
 }
 
 export async function probeProviderModels(params: {

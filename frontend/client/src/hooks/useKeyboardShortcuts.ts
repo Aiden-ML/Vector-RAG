@@ -563,6 +563,14 @@ export function useShortcutActions(): ShortcutAction[] {
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
+    // The desktop rail knows when the current page is temporarily hiding the panel.
+    if (
+      clickElement(
+        '[data-sidebar-labels] :is([data-testid="open-sidebar-button"], [data-testid="close-sidebar-button"])',
+      )
+    ) {
+      return true;
+    }
     toggleSidebar();
     return true;
   }, [toggleSidebar]);

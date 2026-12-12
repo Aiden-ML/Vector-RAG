@@ -4,7 +4,17 @@ const { URL } = require('url');
 const jwt = require('jsonwebtoken');
 const cookies = require('cookie');
 
-function mintVectorJwtFromLibreChatCookie(req) {
+const phoenixAssistantTurn = /^\/v1\/agent_sessions\/[^/]+\/(chat|compact)$/;
+
+function vectorJwtSettings() {
+  return {
+    secret: process.env.VRAG_JWT_SECRET || 'vector-rag-local-dev-jwt-secret-change-me-32b',
+    issuer: process.env.VRAG_JWT_ISSUER || 'vector',
+    audience: process.env.VRAG_JWT_AUDIENCE || 'vector-data',
+  };
+}
+
+function mintVectorJwtFromLibreChatCookie(req, extraClaims = {}) {
   try {
     const rawCookie = req.headers?.cookie;
     if (!rawCookie) return null;
@@ -18,11 +28,46 @@ function mintVectorJwtFromLibreChatCookie(req) {
     if (!rawId || typeof rawId !== 'string') return null;
     const cleanSub = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 127);
     if (!cleanSub) return null;
-    const vectorSecret =
-      process.env.VRAG_JWT_SECRET || 'vector-rag-local-dev-jwt-secret-change-me-32b';
-    const issuer = process.env.VRAG_JWT_ISSUER || 'vector';
-    const audience = process.env.VRAG_JWT_AUDIENCE || 'vector-data';
-    return jwt.sign({ sub: cleanSub }, vectorSecret, {
+    const { secret, issuer, audience } = vectorJwtSettings();
+    return jwt.sign({ sub: cleanSub, ...extraClaims }, secret, {
+      algorithm: 'HS256',
+      issuer,
+      audience,
+      expiresIn: 300,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function delegateAssistantActor(req) {
+  const purpose = 'phoenix-assistant';
+  const model = req.headers['x-vector-assistant-model'];
+  const selection = model === undefined ? {} : { model_configuration_id: model };
+  if (
+    model !== undefined &&
+    (typeof model !== 'string' ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(model))
+  ) {
+    return null;
+  }
+  const authorization = req.headers.authorization;
+  if (!authorization) {
+    return mintVectorJwtFromLibreChatCookie(req, { purpose, ...selection });
+  }
+  const bearer = /^Bearer (\S+)$/i.exec(authorization);
+  if (!bearer) return null;
+  try {
+    const { secret, issuer, audience } = vectorJwtSettings();
+    const claims = jwt.verify(bearer[1], secret, { algorithms: ['HS256'], issuer, audience });
+    if (
+      claims.purpose ||
+      typeof claims.exp !== 'number' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(claims.sub ?? '')
+    ) {
+      return null;
+    }
+    return jwt.sign({ sub: claims.sub, purpose, ...selection }, secret, {
       algorithm: 'HS256',
       issuer,
       audience,
@@ -58,6 +103,35 @@ function createVectorApiProxy(targetBaseUrl, options = {}) {
       }
     const headers = { ...req.headers, host: target.host };
     delete headers['accept-encoding'];
+    if (serviceName === 'phoenix') {
+      // The embedded service authenticates with its own cookies.
+      const phoenixCookies = (headers.cookie || '')
+        .split(';')
+        .map((part) => part.trim())
+        .filter((part) => part.startsWith('phoenix-'))
+        .join('; ');
+      if (phoenixCookies) {
+        headers.cookie = phoenixCookies;
+      } else {
+        delete headers.cookie;
+      }
+      delete headers.authorization;
+      // Never accept a delegated identity sent by the browser. Only signed-in
+      // Vector turns enter the internal model-routing mount on Phoenix.
+      delete headers['x-vector-assistant-token'];
+      delete headers['x-vector-assistant-model'];
+      if (req.method === 'POST' && phoenixAssistantTurn.test(upstreamPath.split('?')[0])) {
+        const actor = delegateAssistantActor(req);
+        if (!actor) {
+          res.statusCode = 401;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ detail: 'Vector authentication is required' }));
+          return;
+        }
+        headers['x-vector-assistant-token'] = actor;
+        upstreamPath = `/vector-assistant${upstreamPath}`;
+      }
+    }
     // Automatically bridge authenticated LibreChat session cookies to a valid Vector JWT
     // when the browser has not yet acquired a dedicated Vector token (e.g. cold wake / OAuth).
     if (

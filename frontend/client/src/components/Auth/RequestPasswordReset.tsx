@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useOutletContext } from 'react-router-dom';
+import { useLocation, useOutletContext } from 'react-router-dom';
 import { loginPage } from 'librechat-data-provider';
 import { Spinner, Button, Alert, Input } from '@librechat/client';
 import { useRequestPasswordResetMutation } from 'librechat-data-provider/react-query';
@@ -49,11 +49,14 @@ const ResetPasswordBodyText = ({ unavailable = false }: { unavailable?: boolean 
 
 function RequestPasswordReset() {
   const localize = useLocalize();
+  const { state } = useLocation();
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<TRequestPasswordReset>();
+  } = useForm<TRequestPasswordReset>({
+    defaultValues: { email: typeof state?.email === 'string' ? state.email : '' },
+  });
   const [bodyText, setBodyText] = useState<ReactNode | undefined>(undefined);
   const { startupConfig, setHeaderText } = useOutletContext<TLoginLayoutContext>();
 
@@ -77,7 +80,7 @@ function RequestPasswordReset() {
     return null;
   }
 
-  if (!startupConfig.emailEnabled) {
+  if (!startupConfig.emailEnabled || !startupConfig.passwordResetEnabled) {
     return (
       <BodyTextWrapper unavailable>
         <ResetPasswordBodyText unavailable />

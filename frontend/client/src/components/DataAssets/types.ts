@@ -110,7 +110,7 @@ export interface DataTableAsset {
   alias: string;
   domain: string;
   owner: string;
-  rowCount: number;
+  rowCount: number | null;
   updatedAt: string;
   freshnessDelayMin: number;
   qualityStatus: AssetHealth;

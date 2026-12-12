@@ -17,7 +17,14 @@ interface ActivePanelContextType {
 
 const ActivePanelContext = createContext<ActivePanelContextType | undefined>(undefined);
 
-export function ActivePanelProvider({ children }: { children: ReactNode }) {
+/** An optional selection lets a full-page destination keep its panel separate from chat. */
+export function ActivePanelProvider({
+  children,
+  selection,
+}: {
+  children: ReactNode;
+  selection?: ActivePanelContextType;
+}) {
   const [active, setActive] = useAtom(activePanelAtom);
 
   useEffect(() => {
@@ -32,7 +39,9 @@ export function ActivePanelProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ active, setActive }), [active, setActive]);
 
-  return <ActivePanelContext.Provider value={value}>{children}</ActivePanelContext.Provider>;
+  return (
+    <ActivePanelContext.Provider value={selection ?? value}>{children}</ActivePanelContext.Provider>
+  );
 }
 
 export function useActivePanel() {

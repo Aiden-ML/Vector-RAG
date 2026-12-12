@@ -35,6 +35,17 @@ export default function SettingsDialog({
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? SettingsTabValues.GENERAL);
   const [query, setQuery] = useState('');
   const [mobileDetail, setMobileDetail] = useState(initialTab != null || !isSmallScreen);
+  const [requestedTab, setRequestedTab] = useState(initialTab);
+
+  // Shortcuts can target another settings tab while the same dialog is open.
+  if (initialTab !== requestedTab) {
+    setRequestedTab(initialTab);
+    if (initialTab) {
+      setActiveTab(initialTab);
+      setMobileDetail(true);
+      setQuery('');
+    }
+  }
 
   const searching = query.trim().length > 0;
   const inDetail = isSmallScreen && mobileDetail && !searching;

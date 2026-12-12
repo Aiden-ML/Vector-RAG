@@ -17,9 +17,9 @@ const mockSetHeaderText = jest.fn();
 const mockMutate = jest.fn();
 const mockUseRequestPasswordReset = jest.mocked(useRequestPasswordResetMutation);
 
-function setup(emailEnabled: boolean | null = true, isLoading = false) {
+function setup(emailEnabled: boolean | null = true, isLoading = false, passwordResetEnabled = true) {
   jest.mocked(router.useOutletContext).mockReturnValue({
-    startupConfig: emailEnabled === null ? null : { emailEnabled },
+    startupConfig: emailEnabled === null ? null : { emailEnabled, passwordResetEnabled },
     setHeaderText: mockSetHeaderText,
   });
   mockUseRequestPasswordReset.mockReturnValue({
@@ -39,7 +39,11 @@ function setup(emailEnabled: boolean | null = true, isLoading = false) {
     mutate: mockMutate,
     mutateAsync: jest.fn(),
   });
-  return render(<RequestPasswordReset />);
+  return render(
+    <router.MemoryRouter>
+      <RequestPasswordReset />
+    </router.MemoryRouter>,
+  );
 }
 
 describe('RequestPasswordReset', () => {
@@ -63,6 +67,11 @@ describe('RequestPasswordReset', () => {
     setup(null);
     expect(screen.queryByRole('form')).not.toBeInTheDocument();
     expect(mockMutate).not.toHaveBeenCalled();
+  });
+
+  it('does not offer email recovery when password reset is disabled', () => {
+    setup(true, false, false);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it.each(['success', 'error'])(

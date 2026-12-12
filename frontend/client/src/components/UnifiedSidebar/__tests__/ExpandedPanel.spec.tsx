@@ -16,6 +16,7 @@ jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
   useNewConvo: () => ({ newConversation: mockNewConversation }),
   useShowMarketplace: () => false,
+  useHasAccess: () => false,
 }));
 
 /**
@@ -25,7 +26,10 @@ jest.mock('~/hooks', () => ({
  */
 jest.mock('~/hooks/Conversations/useNewChat', () => ({
   __esModule: true,
-  default: ({ onNewChat }: { onNewChat?: () => void } = {}) => ({
+  default: ({
+    onNewChat,
+    navigateNewChat,
+  }: { onNewChat?: () => void; navigateNewChat?: (search: string) => void } = {}) => ({
     newConversation: mockNewConversation,
     startNewChat: () => {
       mockNewConversation();
@@ -38,6 +42,7 @@ jest.mock('~/hooks/Conversations/useNewChat', () => ({
       event.preventDefault();
       mockClearMessagesCache();
       mockNewConversation();
+      navigateNewChat?.('');
       onNewChat?.();
     },
   }),
@@ -83,6 +88,7 @@ function renderPanel({
   onExpand = jest.fn(),
   onNavigate,
   initialPanel = DEFAULT_PANEL,
+  initialPath = '/chat',
   switchToHistory = true,
   showLabels = false,
   workspace = false,
@@ -93,6 +99,7 @@ function renderPanel({
   onExpand?: jest.Mock;
   onNavigate?: jest.Mock;
   initialPanel?: string;
+  initialPath?: string;
   switchToHistory?: boolean;
   showLabels?: boolean;
   workspace?: boolean;
@@ -100,7 +107,7 @@ function renderPanel({
   getDefaultStore().set(activePanelAtom, initialPanel);
 
   const result = render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath]}>
       <harness.Wrapper>
         <ActivePanelProvider>
           <ExpandedPanel
@@ -207,6 +214,26 @@ describe('ExpandedPanel', () => {
       expect(onCollapse).toHaveBeenCalledTimes(1);
     });
 
+    it('highlights the selected panel and collapses it on a feature page', () => {
+      const { onCollapse } = renderPanel({ initialPath: '/evals' });
+      const history = screen.getByRole('button', { name: 'com_ui_chat_history' });
+      const prompts = screen.getByRole('button', { name: 'com_ui_prompts' });
+      expect(history).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(prompts);
+      expect(history).toHaveAttribute('aria-pressed', 'false');
+      expect(prompts).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(prompts);
+      expect(onCollapse).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the panel highlight when the sidebar is closed', () => {
+      renderPanel({ expanded: false, initialPath: '/evals' });
+      expect(screen.getByRole('button', { name: 'com_ui_chat_history' })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+    });
+
     it('switches panel when clicking an inactive icon while expanded', () => {
       const { onCollapse } = renderPanel({ expanded: true });
       const inactiveButton = screen.getByRole('button', { name: 'com_ui_prompts' });
@@ -280,8 +307,17 @@ describe('ExpandedPanel', () => {
   });
 
   describe('NewChatButton panel switch', () => {
-    it('switches to chat history panel on new chat click when setting is enabled', () => {
+    it('keeps the previous panel selection when starting a new chat from the rail', () => {
       renderPanel({ expanded: true, initialPanel: 'prompts' });
+
+      fireEvent.click(screen.getByTestId('new-chat-button'));
+
+      expect(mockNewConversation).toHaveBeenCalledTimes(1);
+      expect(getDefaultStore().get(activePanelAtom)).toBe('prompts');
+    });
+
+    it('switches to chat history on new chat in workspace mode when enabled', () => {
+      renderPanel({ expanded: true, initialPanel: 'prompts', workspace: true });
 
       const newChatLink = screen.getByTestId('new-chat-button');
       fireEvent.click(newChatLink);

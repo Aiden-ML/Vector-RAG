@@ -1,8 +1,12 @@
 """HTTP-level carpet-bombing smoke tests for FastAPI app without requiring live PG/Qdrant."""
 
+import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 from cryptography.fernet import Fernet
 
@@ -69,6 +73,69 @@ async def test_protected_routes_fail_closed_with_401():
             body = resp.json()
             assert body["code"] == "unauthorized"
             assert "request_id" in body
+
+
+async def test_eval_assistant_routes_with_a_scoped_owner_and_the_saved_model():
+    platform = _make_stub_platform()
+    configuration_id = uuid4()
+    calls = []
+
+    async def resolve(user, *, configuration_id):
+        if user == "model-owner":
+            return (
+                "openai",
+                "saved-model",
+                "https://model.example.invalid/v1",
+                "test-provider-key",
+            )
+        return None
+
+    def upstream(request):
+        calls.append((request.headers["Authorization"], json.loads(request.content)["model"]))
+        return httpx.Response(
+            200, text="data: [DONE]\n\n", headers={"content-type": "text/event-stream"}
+        )
+
+    def auth(owner, purpose=None, model=None):
+        claims = {
+            "sub": owner,
+            "iss": platform.settings.jwt_issuer,
+            "aud": platform.settings.jwt_audience,
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=1),
+        }
+        if purpose:
+            claims["purpose"] = purpose
+        if model:
+            claims["model_configuration_id"] = str(model)
+        token = jwt.encode(
+            claims, platform.settings.jwt_secret.get_secret_value(), algorithm="HS256"
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    platform.agent = SimpleNamespace(resolve_user_model=resolve)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as model_http:
+        platform.http = model_http
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(platform)), base_url="http://testserver"
+        ) as client:
+            route = f"/v1/eval/assistant-model/{configuration_id}/chat/completions"
+            body = {"model": "supplied-by-client", "stream": True}
+            assert (
+                await client.post(route, headers=auth("model-owner"), json=body)
+            ).status_code == 403
+            assert (
+                await client.post(
+                    route, headers=auth("another-owner", "phoenix-assistant"), json=body
+                )
+            ).status_code == 409
+            other_selection = auth("model-owner", "phoenix-assistant", uuid4())
+            assert (await client.post(route, headers=other_selection, json=body)).status_code == 403
+            delegated = auth("model-owner", "phoenix-assistant", configuration_id)
+            assert (await client.get("/v1/models", headers=delegated)).status_code == 401
+            result = await client.post(route, headers=delegated, json=body)
+            assert result.status_code == 200
+            assert result.text == "data: [DONE]\n\n"
+            assert calls == [("Bearer test-provider-key", "saved-model")]
 
 
 def test_openapi_schema_has_complete_79_plus_routes():

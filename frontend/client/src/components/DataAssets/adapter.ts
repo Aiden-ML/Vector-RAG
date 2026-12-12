@@ -1,6 +1,7 @@
 import { request } from 'librechat-data-provider';
 import {
   vectorApi,
+  type TraceSummary,
   type VectorAssetPermission,
   type VectorDBConnection,
   type VectorDocument,
@@ -172,10 +173,10 @@ function mapDbConnection(
       alias: tGov.alias || t.table_name,
       domain: t.schema_name,
       owner: 'Vector',
-      rowCount: 0,
+      rowCount: null,
       updatedAt: conn.checked_at ? new Date(conn.checked_at).toLocaleString() : '刚刚',
       freshnessDelayMin: 0,
-      qualityStatus: conn.health === 'online' ? 'healthy' : 'warning',
+      qualityStatus: 'healthy',
       qualityAlerts: [],
       agentWhitelist:
         typeof tGov.agent_whitelist === 'boolean'
@@ -222,7 +223,7 @@ function mapJob(job: VectorJob): PipelineJobItem {
     job.status === 'succeeded' ? 'completed' : job.status === 'failed' ? 'failed' : 'running';
   return {
     id: job.id,
-    kind: job.kind === 'db_sync' ? 'sync' : job.kind === 'rebuild' ? 'reindex' : 'parse',
+    kind: job.kind === 'sync' ? 'sync' : job.kind === 'index' && (job.version ?? 1) > 1 ? 'reindex' : 'parse',
     title: `${job.kind} · ${job.table_name || job.doc_id || job.id.slice(0, 8)}`,
     targetName: job.table_name || job.doc_id || job.source_id || '-',
     assetKind: job.connection_id ? 'table' : 'kb',
@@ -242,7 +243,7 @@ export async function fetchRealDataHubState(): Promise<DataHubState> {
     vectorApi.listDashboardJobs({ limit: 50 }),
     vectorApi.listAssetPermissions(),
     vectorApi.getRagCapabilities().catch(() => null),
-    vectorApi.listTelemetryTraces({ limit: 100 }).catch(() => ({ items: [] })),
+    vectorApi.listTelemetryTraces({ limit: 100 }).catch((): TraceSummary[] => []),
     request.get('/api/mcp/servers').catch(() => null),
   ]);
 
@@ -254,12 +255,12 @@ export async function fetchRealDataHubState(): Promise<DataHubState> {
   const embeddingModel = caps?.embedding_model || 'BAAI/bge-m3';
   const vectorDim = caps?.dense_dimensions || 1024;
 
-  const traceItems = Array.isArray(tracesRes?.items) ? tracesRes.items : [];
   let ragCalls = 0;
   let sqlCalls = 0;
   let mcpCalls = 0;
-  const accessLogs: DataHubState['accessLogs'] = traceItems.map((t) => {
+  const accessLogs = tracesRes.flatMap<NonNullable<DataHubState['accessLogs']>[number]>((t) => {
     const kind = String(t.kind || '');
+    if (!/^(rag_|sql_query$|mcp)/.test(kind)) return [];
     const channel: 'RAG' | 'SQL' | 'MCP' =
       kind.includes('sql') || kind.includes('db')
         ? 'SQL'
@@ -269,18 +270,20 @@ export async function fetchRealDataHubState(): Promise<DataHubState> {
     if (channel === 'SQL') sqlCalls += 1;
     else if (channel === 'MCP') mcpCalls += 1;
     else ragCalls += 1;
-    const tid = (t as unknown as { trace_id?: string }).trace_id || t.id || '';
-    return {
-      id: tid || `trace-${Math.random().toString(36).slice(2, 8)}`,
-      timestamp: t.created_at ? new Date(t.created_at).toLocaleString() : '刚刚',
-      caller: t.user_id || 'Vector',
-      channel,
-      targetName: t.name || kind || 'Vector',
-      action: kind || 'query',
-      summary: `${t.status || 'ok'} · ${Math.round(t.duration_ms || 0)}ms`,
-      latencyMs: Math.round(t.duration_ms || 0),
-      status: t.status === 'error' || t.status === 'failed' ? 'error' : 'ok',
-    };
+    return [
+      {
+        id: t.trace_id ?? t.id ?? t.otel_trace_id,
+        timestamp: t.created_at ? new Date(t.created_at).toLocaleString() : '刚刚',
+        category: channel === 'SQL' ? 'db' : channel === 'MCP' ? 'mcp' : 'kb',
+        caller: 'Vector',
+        targetName: kind,
+        targetKind: channel === 'SQL' ? 'table' : channel === 'MCP' ? 'mcp' : 'kb',
+        targetId: '',
+        summary: `${t.status || 'ok'} · ${Math.round(t.latency_ms || 0)}ms`,
+        count: 1,
+        status: ['error', 'failed', 'blocked'].includes(t.status) ? 'error' : 'ok',
+      },
+    ];
   });
 
   const nonDbSources = sources.filter((s) => s.kind !== 'database');

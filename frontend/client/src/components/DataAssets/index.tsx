@@ -9,7 +9,6 @@ import type {
   KnowledgeBaseAsset,
   TimeRange,
 } from './types';
-import { INITIAL_DATA_HUB } from './data';
 import { fetchRealDataHubState } from './adapter';
 import { vectorApi } from '~/services/vectorApi';
 import DataCockpit from './DataCockpit';
@@ -141,37 +140,8 @@ export default function DataAssetsPage() {
   const handleReconnectDb = useCallback(
     async (sourceId: string) => {
       try {
-        const res = await vectorApi.probeDbConnection(sourceId);
-        if (res && res.ok !== false) {
-          await refreshFromBackend();
-          updateHub((prev) => ({
-            ...prev,
-            databases: prev.databases.map((src) =>
-              src.id === sourceId
-                ? {
-                    ...src,
-                    status: 'online',
-                    lastError: undefined,
-                    lastSyncAt: '刚刚',
-                    lastSyncDurationSec: Number(((res.latency_ms || 0) / 1000).toFixed(2)),
-                  }
-                : src,
-            ),
-          }));
-        } else {
-          updateHub((prev) => ({
-            ...prev,
-            databases: prev.databases.map((src) =>
-              src.id === sourceId
-                ? {
-                    ...src,
-                    status: 'disconnected',
-                    lastError: res?.message || '数据库重连失败',
-                  }
-                : src,
-            ),
-          }));
-        }
+        await vectorApi.probeDbConnection(sourceId);
+        await refreshFromBackend();
       } catch (err) {
         updateHub((prev) => ({
           ...prev,
@@ -241,10 +211,6 @@ export default function DataAssetsPage() {
                   description: after.description,
                   chunk_size: Math.max(256, after.chunkSize),
                   chunk_overlap: Math.max(0, after.chunkOverlap),
-                  chunk_strategy: after.chunkStrategy,
-                  enable_ocr: after.enableOcr,
-                  table_to_markdown: after.tableToMarkdown,
-                  default_retrieval: after.defaultRetrieval,
                 },
               })
               .catch(() => undefined);
@@ -494,160 +460,53 @@ export default function DataAssetsPage() {
     [updateHub],
   );
 
-  const handleCreateKb = (payload: CreateKbPayload) => {
-    if (backendConnectedRef.current) {
-      void vectorApi
-        .createSource({
-          name: payload.name,
-          kind: 'file',
-          config: {
-            domain: payload.domain,
-            description: payload.description,
-            chunk_size: payload.chunkSize,
-            chunk_overlap: payload.chunkOverlap,
-          },
-        })
-        .then(async (created) => {
-          await vectorApi
-            .upsertAssetPermission('source', created.id, {
-              enabled: true,
-              allowed_projects: payload.authorizedProjects,
-              allowed_subagents: ['Vector 主智能体'],
-            })
-            .catch(() => undefined);
-          await refreshFromBackend();
-          setSelectedKbId(created.id);
-          setView('kb');
-        })
-        .catch(() => undefined);
-      return;
+  const handleCreateKb = async (payload: CreateKbPayload) => {
+    try {
+      const created = await vectorApi.createSource({
+        name: payload.name,
+        kind: 'file',
+        config: {
+          domain: payload.domain,
+          description: payload.description,
+          chunk_size: payload.chunkSize,
+          chunk_overlap: payload.chunkOverlap,
+        },
+      });
+      await vectorApi.upsertAssetPermission('source', created.id, {
+        enabled: true,
+        allowed_projects: payload.authorizedProjects,
+        allowed_subagents: ['Vector 主智能体'],
+      }).catch(() => undefined);
+      await refreshFromBackend();
+      setSelectedKbId(created.id);
+      setView('kb');
+    } catch (error) {
+      setBackendError(
+        error instanceof Error ? `知识库创建失败：${error.message}` : '知识库创建失败',
+      );
     }
-    const newKb: KnowledgeBaseAsset = {
-      id: `kb-${Date.now()}`,
-      name: payload.name,
-      domain: payload.domain,
-      owner: 'Vector Admin',
-      description: payload.description,
-      embeddingModel: payload.embeddingModel,
-      vectorDim: payload.vectorDim,
-      defaultRetrieval: payload.defaultRetrieval,
-      chunkStrategy: payload.chunkStrategy,
-      chunkSize: payload.chunkSize,
-      chunkOverlap: payload.chunkOverlap,
-      enableOcr: payload.enableOcr,
-      tableToMarkdown: payload.tableToMarkdown,
-      enabled: true,
-      calls7d: 0,
-      callsDeltaPct: 0,
-      authorizedProjects: payload.authorizedProjects,
-      authorizedSubAgents: ['Vector 主智能体'],
-      upstreamSource: '手动上传',
-      downstreamConsumers: payload.authorizedProjects,
-      documents: [],
-    };
-    updateHub((prev) => ({ ...prev, knowledgeBases: [newKb, ...prev.knowledgeBases] }));
-    setSelectedKbId(newKb.id);
-    setView('kb');
   };
 
-  const handleCreateDb = (payload: CreateDbPayload) => {
-    if (backendConnectedRef.current && payload.dsn) {
-      const tables =
-        payload.discoveredTables && payload.discoveredTables.length > 0
-          ? payload.discoveredTables
-          : [];
-      void vectorApi
-        .createDbConnection({
-          name: payload.name,
-          dsn: payload.dsn,
-          tables,
-        })
-        .then(async (created) => {
-          await vectorApi
-            .upsertAssetPermission('db_connection', created.id, {
-              enabled: true,
-              allowed_projects: ['数据分析与 SQL 审计'],
-              allowed_subagents: ['数据查询 SubAgent'],
-            })
-            .catch(() => undefined);
-          await refreshFromBackend();
-          setSelectedTableId('');
-          setView('db');
-        })
-        .catch(() => undefined);
-      return;
+  const handleCreateDb = async (payload: CreateDbPayload) => {
+    if (!payload.dsn || !payload.discoveredTables?.length) return;
+    try {
+      const created = await vectorApi.createDbConnection({
+        name: payload.name,
+        dsn: payload.dsn,
+        tables: payload.discoveredTables,
+      });
+      await vectorApi.upsertAssetPermission('db_connection', created.id, {
+        enabled: true,
+        allowed_projects: ['数据分析与 SQL 审计'],
+        allowed_subagents: ['数据查询 SubAgent'],
+      }).catch(() => undefined);
+      await vectorApi.probeDbConnection(created.id).catch(() => undefined);
+      await refreshFromBackend();
+      setSelectedTableId('');
+      setView('db');
+    } catch {
+      setBackendError('数据源接入失败，请重新测试连接后再试。');
     }
-    const tblId = `tbl-${Date.now()}`;
-    const srcId = `src-${Date.now()}`;
-    const newSource: DatabaseSource = {
-      id: srcId,
-      name: payload.name,
-      engine: payload.engine,
-      host: payload.host,
-      readOnlyVerified: payload.readOnlyVerified,
-      status: 'online',
-      syncMode: payload.syncMode,
-      syncSchedule: payload.syncMode === 'realtime_ro' ? '实时只读' : '每 15 分钟',
-      lastSyncAt: '刚刚',
-      lastSyncDurationSec: 0.8,
-      tables: [
-        {
-          id: tblId,
-          sourceId: srcId,
-          name: 'analytics_overview',
-          alias: '指标总表',
-          domain: '业务分析',
-          owner: 'Vector Admin',
-          rowCount: 12400,
-          updatedAt: '刚刚',
-          freshnessDelayMin: 1,
-          qualityStatus: 'healthy',
-          qualityAlerts: [],
-          agentWhitelist: true,
-          calls7d: 0,
-          callsDeltaPct: 0,
-          authorizedProjects: ['数据分析与 SQL 审计'],
-          authorizedSubAgents: ['数据查询 SubAgent'],
-          upstreamSource: `${payload.engine} (${payload.name})`,
-          downstreamConsumers: ['数据分析与 SQL 审计'],
-          columns: [
-            {
-              name: 'id',
-              dataType: 'bigint',
-              isPrimaryKey: true,
-              alias: '主键',
-              comment: '',
-              nullRatePct: 0,
-              maskRule: 'none',
-            },
-            {
-              name: 'metric_name',
-              dataType: 'varchar(64)',
-              alias: '指标名',
-              comment: '',
-              nullRatePct: 0,
-              maskRule: 'none',
-            },
-            {
-              name: 'metric_value',
-              dataType: 'decimal(12,2)',
-              alias: '指标值',
-              comment: '',
-              nullRatePct: 0,
-              maskRule: 'none',
-            },
-          ],
-          sampleRows: [
-            { id: 1, metric_name: 'dau', metric_value: 18420 },
-            { id: 2, metric_name: 'rag_hit_rate', metric_value: 96.4 },
-          ],
-          sqlTemplates: [],
-        },
-      ],
-    };
-    updateHub((prev) => ({ ...prev, databases: [newSource, ...prev.databases] }));
-    setSelectedTableId('');
-    setView('db');
   };
 
   const drawerEntity = useMemo(() => {
@@ -681,7 +540,10 @@ export default function DataAssetsPage() {
               <button
                 type="button"
                 data-testid="assets-back-dashboard"
-                onClick={() => setView('dashboard')}
+                onClick={() => {
+                  setView('dashboard');
+                  void refreshFromBackend();
+                }}
                 className="text-text-secondary hover:bg-surface-hover hover:text-text-primary inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />

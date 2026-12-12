@@ -1,7 +1,14 @@
-import { render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { DRAWER_UNPAINTED, MOBILE_DRAWER_ID } from '../constants';
+import usePlatformNavigation from '~/hooks/Nav/usePlatformNavigation';
+import {
+  COLLAPSED_WIDTH,
+  DRAWER_UNPAINTED,
+  EXPANDED_MIN,
+  LABELED_WIDTH,
+  MOBILE_DRAWER_ID,
+} from '../constants';
 import UnifiedSidebar from '../UnifiedSidebar';
 
 /**
@@ -60,6 +67,11 @@ jest.mock('~/Providers', () => ({
 jest.mock('~/components/SidePanel/Nav', () => ({
   __esModule: true,
   default: () => <div data-testid="side-panel-nav" />,
+}));
+
+jest.mock('~/components/Nav/AutomationsNavButton', () => ({
+  __esModule: true,
+  default: () => null,
 }));
 
 jest.mock('../mobile', () => ({
@@ -139,7 +151,7 @@ describe('desktop navigation labels sizing', () => {
     expect(mockDesktopSidebar).toHaveBeenLastCalledWith(
       expect.objectContaining({
         width: 552,
-        minWidth: 534,
+        minWidth: EXPANDED_MIN + LABELED_WIDTH - COLLAPSED_WIDTH,
         showLabels: true,
       }),
     );
@@ -162,6 +174,122 @@ describe('desktop navigation labels sizing', () => {
         minWidth: 224,
         maxWidth: 224,
       }),
+    );
+  });
+
+  function PlatformControls() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    const { openPlatform } = usePlatformNavigation();
+    const actions: [string, () => void][] = [
+      ['Automations', () => openPlatform('/automations')],
+      ['Assets', () => openPlatform('/assets')],
+      ['Evals', () => openPlatform('/evals')],
+      ['New chat', () => navigate('/chat', { state: { hideSidebarForNewChat: true } })],
+      ['Back', () => navigate(-1)],
+    ];
+
+    return (
+      <>
+        <output>{location.pathname + location.search + location.hash}</output>
+        {actions.map(([label, action]) => (
+          <button key={label} onClick={action}>
+            {label}
+          </button>
+        ))}
+      </>
+    );
+  }
+
+  it.each([true, false])(
+    'restores an expanded=%s panel after leaving a platform page',
+    (expanded) => {
+      mockSidebarState.expanded = expanded;
+      const source = '/chat/example?projectId=example#message';
+      render(
+        <MemoryRouter initialEntries={[source]}>
+          <UnifiedSidebar switchToHistory />
+          <PlatformControls />
+        </MemoryRouter>,
+      );
+
+      for (const [label, path] of [
+        ['Automations', '/automations'],
+        ['Assets', '/assets'],
+        ['Evals', '/evals'],
+      ]) {
+        fireEvent.click(screen.getByRole('button', { name: label }));
+        expect(screen.getByRole('status')).toHaveTextContent(path);
+        expect(mockDesktopSidebar).toHaveBeenLastCalledWith(
+          expect.objectContaining({ expanded: false }),
+        );
+      }
+
+      fireEvent.click(screen.getByRole('button', { name: 'Evals' }));
+      expect(screen.getByRole('status')).toHaveTextContent(source);
+      expect(mockDesktopSidebar).toHaveBeenLastCalledWith(expect.objectContaining({ expanded }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Assets' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(screen.getByRole('status')).toHaveTextContent(source);
+      expect(mockDesktopSidebar).toHaveBeenLastCalledWith(expect.objectContaining({ expanded }));
+    },
+  );
+
+  it('returns to chat when closing a directly opened platform entry', () => {
+    render(
+      <MemoryRouter initialEntries={['/evals']}>
+        <UnifiedSidebar switchToHistory />
+        <PlatformControls />
+      </MemoryRouter>,
+    );
+    expect(mockDesktopSidebar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expanded: false }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Evals' }));
+    expect(screen.getByRole('status')).toHaveTextContent('/chat');
+  });
+
+  it('opens and closes a feature page panel without changing the chat preference', () => {
+    mockSidebarState.expanded = false;
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <UnifiedSidebar switchToHistory />
+        <PlatformControls />
+      </MemoryRouter>,
+    );
+    const desktopProps = () => mockDesktopSidebar.mock.lastCall?.[0];
+    fireEvent.click(screen.getByRole('button', { name: 'Evals' }));
+    expect(desktopProps()?.expanded).toBe(false);
+    act(() => desktopProps()?.onExpand());
+    expect(desktopProps()?.expanded).toBe(true);
+    expect(screen.getByRole('status')).toHaveTextContent('/evals');
+    act(() => desktopProps()?.onCollapse());
+    expect(desktopProps()?.expanded).toBe(false);
+    expect(screen.getByRole('status')).toHaveTextContent('/evals');
+    act(() => desktopProps()?.onExpand());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(desktopProps()?.expanded).toBe(false);
+    expect(screen.getByRole('status')).toHaveTextContent('/chat');
+  });
+
+  it('temporarily collapses for a new chat started from the rail', () => {
+    const source = '/chat/example';
+    render(
+      <MemoryRouter initialEntries={[source]}>
+        <UnifiedSidebar switchToHistory />
+        <PlatformControls />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.getByRole('status')).toHaveTextContent('/chat');
+    expect(mockDesktopSidebar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expanded: false }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('status')).toHaveTextContent(source);
+    expect(mockDesktopSidebar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expanded: true }),
     );
   });
 

@@ -25,8 +25,9 @@ import { MobileHeader, MobileBottomBar, MobileShortcutTargets } from './mobile';
 import AutomationsNavButton from '~/components/Nav/AutomationsNavButton';
 import { MyFilesModal } from '~/components/Chat/Input/Files/MyFilesModal';
 import useUnifiedSidebarLinks from '~/hooks/Nav/useUnifiedSidebarLinks';
+import { isPlatformPage } from '~/hooks/Nav/usePlatformNavigation';
 import { workspacePanel } from '~/components/Workspace/presentation';
-import { ChatFormProvider, ActivePanelProvider } from '~/Providers';
+import { ChatFormProvider, ActivePanelProvider, DEFAULT_PANEL } from '~/Providers';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import useSidebarState from '~/hooks/Nav/useSidebarState';
 import SidePanelNav from '~/components/SidePanel/Nav';
@@ -41,6 +42,12 @@ function getInitialWidth(): number {
   return Number.isFinite(parsed)
     ? Math.min(EXPANDED_MAX_PX, Math.max(parsed, EXPANDED_MIN))
     : EXPANDED_DEFAULT;
+}
+
+interface PlatformSidebar {
+  pathname: string;
+  active: string;
+  expanded: boolean;
 }
 
 /**
@@ -88,10 +95,45 @@ function UnifiedSidebar({
 
   const links = useUnifiedSidebarLinks();
   const isInsightsRoute = location.pathname.startsWith('/insights');
+  const isPlatformRoute = isPlatformPage(location.pathname);
+  const [platformSidebar, setPlatformSidebar] = useState<PlatformSidebar | null>(null);
+  const currentPlatformSidebar =
+    platformSidebar?.pathname === location.pathname ? platformSidebar : null;
+  const hidesSidebarForNewChat =
+    location.pathname === '/chat' && location.state?.hideSidebarForNewChat === true;
   const workspaceActiveId =
     presentation === 'workspace' ? workspacePanel(location.pathname) : undefined;
   const routeActiveId = isInsightsRoute ? 'insights' : workspaceActiveId;
-  const panelExpanded = expanded && !isInsightsRoute && presentation !== 'workspace';
+  // Feature pages start closed and own their sidebar until navigation leaves the page.
+  const panelExpanded =
+    presentation !== 'workspace' &&
+    (isPlatformRoute
+      ? currentPlatformSidebar?.expanded === true
+      : expanded && !isInsightsRoute && !hidesSidebarForNewChat);
+
+  useEffect(() => {
+    setPlatformSidebar((current) => (current?.pathname === location.pathname ? current : null));
+  }, [location.pathname]);
+
+  const updatePlatformSidebar = useCallback(
+    (update: Partial<Pick<PlatformSidebar, 'active' | 'expanded'>>) => {
+      const pathname = location.pathname;
+      setPlatformSidebar((current) => ({
+        ...(current?.pathname === pathname
+          ? current
+          : { pathname, active: DEFAULT_PANEL, expanded: false }),
+        ...update,
+      }));
+    },
+    [location.pathname],
+  );
+  const setPlatformActive = useCallback(
+    (active: string) => updatePlatformSidebar({ active }),
+    [updatePlatformSidebar],
+  );
+  const platformSelection = isPlatformRoute
+    ? { active: currentPlatformSidebar?.active ?? DEFAULT_PANEL, setActive: setPlatformActive }
+    : undefined;
   const railWidth = showLabels ? LABELED_WIDTH : COLLAPSED_WIDTH;
   /** Stored widths describe the compact layout, so switching labels preserves panel space. */
   const labelWidth = railWidth - COLLAPSED_WIDTH;
@@ -105,8 +147,7 @@ function UnifiedSidebar({
   }, []);
 
   /** Keep the handle's announced range in the same baseline units as stored widths. */
-  const resizeMax =
-    Math.min(EXPANDED_MAX_PX, (viewportWidth * 0.48) / remScale) + labelWidth;
+  const resizeMax = Math.min(EXPANDED_MAX_PX, (viewportWidth * 0.48) / remScale) + labelWidth;
   const resizeMin = Math.min(EXPANDED_MIN + labelWidth, resizeMax);
   const resizeNow = panelExpanded
     ? Math.min(Math.max(sidebarWidth + labelWidth, resizeMin), resizeMax)
@@ -128,11 +169,37 @@ function UnifiedSidebar({
   }, [navigate]);
 
   const handlePanelExpand = useCallback(() => {
+    if (isPlatformRoute) {
+      updatePlatformSidebar({ expanded: true });
+      return;
+    }
     if (isInsightsRoute) {
       handleLeaveInsights();
+    } else if (hidesSidebarForNewChat) {
+      navigate(location, {
+        replace: true,
+        state: { ...location.state, hideSidebarForNewChat: false },
+      });
     }
     handleExpand();
-  }, [handleExpand, handleLeaveInsights, isInsightsRoute]);
+  }, [
+    handleExpand,
+    handleLeaveInsights,
+    isInsightsRoute,
+    isPlatformRoute,
+    updatePlatformSidebar,
+    hidesSidebarForNewChat,
+    navigate,
+    location,
+  ]);
+
+  const handlePanelCollapse = useCallback(() => {
+    if (isPlatformRoute) {
+      updatePlatformSidebar({ expanded: false });
+    } else {
+      handleCollapse();
+    }
+  }, [handleCollapse, isPlatformRoute, updatePlatformSidebar]);
 
   const handleResizeStart = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
@@ -347,7 +414,7 @@ function UnifiedSidebar({
     </div>
   ) : (
     <SidebarChatProvider>
-      <ActivePanelProvider>
+      <ActivePanelProvider selection={platformSelection}>
         <aside
           data-icon-motion-scope="sidebar"
           /* Reduced motion drops the width animation; the class outranks the inline transition. */
@@ -372,7 +439,7 @@ function UnifiedSidebar({
             width={resizeNow}
             minWidth={panelExpanded ? resizeMin : railWidth}
             maxWidth={panelExpanded ? resizeMax : railWidth}
-            onCollapse={handleCollapse}
+            onCollapse={handlePanelCollapse}
             onExpand={handlePanelExpand}
             onLeaveInsights={handleLeaveInsights}
             switchToHistory={switchToHistory}

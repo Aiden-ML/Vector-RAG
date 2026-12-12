@@ -170,6 +170,7 @@ def create_app(platform: Platform | None = None) -> FastAPI:
     from .api_auth import router as auth_router
     from .api_database import router as database_router
     from .api_eval import router as eval_router
+    from .api_eval_assistant_model import router as eval_assistant_model_router
     from .api_models import router as models_router
     from .api_permissions import router as permissions_router
     from .api_rag import router as rag_router
@@ -181,6 +182,7 @@ def create_app(platform: Platform | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(database_router)
     app.include_router(eval_router)
+    app.include_router(eval_assistant_model_router)
     app.include_router(models_router)
     app.include_router(permissions_router)
     app.include_router(rag_router)

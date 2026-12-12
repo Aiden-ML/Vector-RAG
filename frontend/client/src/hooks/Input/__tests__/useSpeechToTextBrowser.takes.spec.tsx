@@ -120,8 +120,7 @@ describe('useSpeechToTextBrowser across takes', () => {
     expect(setText).toHaveBeenLastCalledWith('second take', 2);
   });
 
-  /* The previous take's auto-send cleared the library's transcript but not the
-     hook's own record of it, which then matched the repeat and swallowed it. */
+  /* Starting a second take clears deduplication even when the words are identical. */
   it('delivers a take that repeats the previous one word for word', async () => {
     const { setText, start, stop } = setup(3);
 
@@ -160,8 +159,6 @@ describe('useSpeechToTextBrowser across takes', () => {
     await stop();
   });
 
-  /* With Auto-transcribe off the library clears its transcript on start, but the
-     hook still needs to clear its last-seen text so an identical repeat lands. */
   it('delivers an identical repeat when Auto-transcribe is off', async () => {
     const { setText, start, stop } = setup(-1, false);
 
@@ -175,5 +172,24 @@ describe('useSpeechToTextBrowser across takes', () => {
     speak('yes');
     await stop();
     expect(setText).toHaveBeenLastCalledWith('yes', 2);
+  });
+
+  it('keeps accumulated subtitles and restarts the recognizer after a natural segment end', async () => {
+    const { result, setText, start, stop } = setup(-1, false);
+    const recognition = SpeechRecognition.getRecognition();
+    const nativeStart = jest.spyOn(recognition, 'start');
+    await start(1);
+    speak('first phrase');
+
+    await act(async () => recognition.onend?.());
+    expect(result.current.isListening).toBe(true);
+    expect(nativeStart).toHaveBeenCalledTimes(2);
+
+    hear('second phrase', false);
+    expect(setText).toHaveBeenLastCalledWith('first phrase second phrase', 1);
+    hear('second phrase', true);
+    await stop();
+    expect(result.current.isListening).toBe(false);
+    expect(nativeStart).toHaveBeenCalledTimes(2);
   });
 });

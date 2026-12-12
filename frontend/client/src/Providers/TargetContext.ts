@@ -5,7 +5,13 @@ export const TargetContext = createContext<
   Pick<
     ReturnType<typeof useTarget>,
     'ready' | 'pending' | 'failed' | 'denied' | 'missing' | 'retry'
-  >
+  > & {
+    sendVectorMessage?: (text: string) => false | void;
+    stopVectorMessage?: () => void;
+    isVectorRunning?: boolean;
+    needsDefaultVectorModel?: boolean;
+    vectorTargetError?: string;
+  }
 >({
   ready: false,
   pending: true,

@@ -658,7 +658,13 @@ const setAuthTokens = async (userId, res, _session = null, req = null, options =
       refreshTokenExpires = session.expiration.getTime();
       refreshToken = await generateRefreshToken(session);
     } else {
-      const result = await createSession(userId, { expiresIn, authMethod: options.authMethod });
+      const rememberMe =
+        typeof req?.body?.rememberMe === 'boolean' ? req.body.rememberMe : undefined;
+      const result = await createSession(userId, {
+        expiresIn,
+        authMethod: options.authMethod,
+        ...(rememberMe !== undefined ? { rememberMe } : {}),
+      });
       session = result.session;
       refreshToken = result.refreshToken;
       refreshTokenExpires = session.expiration.getTime();
@@ -671,6 +677,7 @@ const setAuthTokens = async (userId, res, _session = null, req = null, options =
     setLocalSessionCookies(res, {
       refreshToken,
       expires: new Date(refreshTokenExpires),
+      ...(session.rememberMe === false ? { rememberMe: false } : {}),
       userId: user?._id ?? userId,
       tenantId: user?.tenantId,
     });

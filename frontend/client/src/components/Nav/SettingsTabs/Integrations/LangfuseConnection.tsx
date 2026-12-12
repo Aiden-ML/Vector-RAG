@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { isAxiosError } from 'axios';
 import {
   Button,
   CircleHelpIcon,
@@ -287,10 +288,16 @@ export default function LangfuseConnection() {
         setIsEditingSecretKey(false);
         showToast({ message: localize('com_ui_langfuse_saved'), status: 'success' });
       },
-      onError: () => {
+      onError: (error) => {
+        const errorCode = isAxiosError<{ errorCode?: TLangfuseConnectionTestErrorCode }>(error)
+          ? error.response?.data?.errorCode
+          : undefined;
+        const message = localize(
+          errorCode ? getConnectionTestErrorLabelKey(errorCode) : 'com_ui_langfuse_save_error',
+        );
         setConnectionTestState('failed');
-        setConnectionTestMessage(localize('com_ui_langfuse_save_error'));
-        showToast({ message: localize('com_ui_langfuse_save_error'), status: 'error' });
+        setConnectionTestMessage(message);
+        showToast({ message, status: 'error' });
       },
     });
   };

@@ -509,7 +509,11 @@ const ChatForm = memo(function ChatForm({
     disabled: !!requiresKey,
     playground,
     // The composer IS the free-form answer box while a question pause is live.
-    placeholder: composerReserved ? answerPlaceholder : placeholder,
+    placeholder: composerReserved
+      ? answerPlaceholder
+      : target.needsDefaultVectorModel
+        ? localize('com_ui_vector_model_required_placeholder')
+        : placeholder,
     // Enter stays live during a run when it can steer/queue instead of send.
     allowSubmitWhileGenerating: steering.duringRunActive || answerMode.composerAnswers,
     onDuringRunModifier: steering.duringRunActive ? handleDuringRunModifier : undefined,
@@ -602,7 +606,10 @@ const ChatForm = memo(function ChatForm({
 
   /* The abort is generation-scoped and inert until the start POST installs the
      epoch; assistants abort through their own path and need no epoch. */
-  const canStop = stopsUnnamed || steering.canControlGeneration || isAssistantsEndpoint(endpoint);
+  const stopVectorMessage = target.stopVectorMessage;
+  const canStop = !!stopVectorMessage || stopsUnnamed || steering.canControlGeneration || isAssistantsEndpoint(endpoint);
+  const isVectorRunning = target.isVectorRunning === true;
+  const hasVectorTarget = target.sendVectorMessage != null;
 
   /* Memoized for `memo(Bar)`: an inline element is a new identity every render,
      and this component re-renders on every keystroke. `Actions` reads the draft
@@ -611,9 +618,9 @@ const ChatForm = memo(function ChatForm({
     () => (
       <Actions
         submitButtonRef={submitButtonRef}
-        isSubmitting={isSubmitting}
+        isSubmitting={isSubmitting || isVectorRunning}
         answersAsk={answerMode.composerAnswers}
-        hasEndpoint={!!endpoint}
+        hasEndpoint={!!endpoint || hasVectorTarget}
         steering={steering}
         isNewConversation={isNewConversation}
         getText={() => methods.getValues('text')}
@@ -625,15 +632,18 @@ const ChatForm = memo(function ChatForm({
           draftBlocked || filesBusy || !target.ready || routePending || !codeWorkspace.canSubmit
         }
         duringRunDisabled={filesBusy || isPreparingFromUrl}
-        showStopButton={showStopButton}
+        showStopButton={showStopButton || isVectorRunning}
         setShowStopButton={setShowStopButton}
-        stop={handleStopGenerating}
+        stop={stopVectorMessage ?? handleStopGenerating}
         canStop={canStop}
         isPreparingFromUrl={isPreparingFromUrl}
       />
     ),
     [
       isSubmitting,
+      isVectorRunning,
+      hasVectorTarget,
+      stopVectorMessage,
       answerMode.composerAnswers,
       endpoint,
       steering,
@@ -706,6 +716,7 @@ const ChatForm = memo(function ChatForm({
               answerMode,
               steering,
               submitMessage: (message) => {
+                if (hasVectorTarget && (files.size || isVectorRunning)) return false;
                 const result = submitMessage(message);
                 if (result !== false) {
                   clearAllDrafts(getPendingDraftId(index));
@@ -716,7 +727,7 @@ const ChatForm = memo(function ChatForm({
             },
             data,
           ),
-    [answerMode, steering, submitMessage, methods, index, target.ready, routePending, playground],
+    [answerMode, steering, submitMessage, methods, index, target.ready, hasVectorTarget, routePending, playground, files.size, isVectorRunning],
   );
 
   return (
@@ -907,7 +918,7 @@ const ChatForm = memo(function ChatForm({
       )}
       {target.failed && (
         <p role="alert" className="text-text-secondary px-5 pb-2 text-sm">
-          {localize(targetFailureKey(target))}{' '}
+          {target.vectorTargetError ?? localize(targetFailureKey(target))}{' '}
           <Button
             type="button"
             variant="hyperlink"
@@ -965,7 +976,7 @@ const ChatForm = memo(function ChatForm({
           files={files}
           setFiles={setFiles}
           setFilesLoading={setFilesLoading}
-          canAttach={attachTarget.canAttach}
+          canAttach={!hasVectorTarget && attachTarget.canAttach}
           anchorRef={composerBoxRef}
           showTools={showTools}
           isSubmitting={isSubmitting}

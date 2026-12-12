@@ -48,8 +48,20 @@ describe('VectorAgentWorkbench', () => {
     fireEvent.click(screen.getByText('用户记忆'));
     expect(await screen.findByText('偏好简洁中文回答')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('JWT 登录'));
+    fireEvent.click(screen.getByRole('button', { name: '账号切换' }));
     expect(await screen.findByText('Vector JWT 账号登录')).toBeInTheDocument();
+  });
+
+  it('shows how to recover from a rejected model credential', async () => {
+    jest.spyOn(vectorApi, 'agentChatStream').mockImplementation(async (_body, handlers) => {
+      handlers.onEvent('error', { code: 'llm_auth_failed', message: 'Upstream authentication error' });
+    });
+    render(<VectorAgentWorkbench />);
+    await screen.findByText('架构评审对话');
+    fireEvent.change(screen.getByPlaceholderText(/输入问题/), { target: { value: '检查模型' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText(/在设置 → 模型中更新 API Key/)).toBeInTheDocument();
+    expect(screen.queryByText('Upstream authentication error')).not.toBeInTheDocument();
   });
 
   it('renders HITL tool approval card and submits continueAgentRun', async () => {

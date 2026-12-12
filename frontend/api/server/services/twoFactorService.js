@@ -102,22 +102,24 @@ const constantTimeEqual = (expected, candidate) => {
 };
 
 /**
- * Verifies a TOTP token by checking a ±1 time step window.
+ * Finds the matching TOTP time step in the ±1 step window for replay protection.
  * @param {string} secret
  * @param {string} token
- * @returns {Promise<boolean>}
+ * @returns {Promise<number | null>}
  */
-const verifyTOTP = async (secret, token) => {
+const getVerifiedTOTPStep = async (secret, token) => {
   const timeStepMS = 30 * 1000;
   const currentTime = Date.now();
   for (let offset = -1; offset <= 1; offset++) {
     const expected = await generateTOTP(secret, currentTime + offset * timeStepMS);
     if (constantTimeEqual(expected, token)) {
-      return true;
+      return Math.floor((currentTime + offset * timeStepMS) / timeStepMS);
     }
   }
-  return false;
+  return null;
 };
+
+const verifyTOTP = async (secret, token) => (await getVerifiedTOTPStep(secret, token)) !== null;
 
 /**
  * Verifies a user's identity via TOTP token or backup code.
@@ -187,6 +189,7 @@ const generate2FATempToken = (userId, config, authMethod) => {
 };
 
 module.exports = {
+  getVerifiedTOTPStep,
   verifyOTPOrBackupCode,
   generate2FATempToken,
   generateBackupCodes,

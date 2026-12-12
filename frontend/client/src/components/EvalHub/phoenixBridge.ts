@@ -55,6 +55,10 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Built-in Evaluators': '内置评测器',
   'LLM Evaluators': '模型评测器',
   'Code Evaluators': '代码评测器',
+  'Evaluators score playground experiment task outputs using dataset examples as context':
+    '评测器使用评测集中的样本作为上下文，对实验输出评分。',
+  'Get started with your first evaluator by creating a dataset and adding evaluators to it.':
+    '先打开一个评测集，再进入该评测集的「评测器」选项卡添加模型或规则评测器。',
   Custom: '自定义',
   // Overview & metrics
   Traffic: '调用流量',
@@ -196,8 +200,40 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'No evaluators found': '暂无评测器',
   'No experiments': '暂无对比实验',
   'Use AI to assess correctness, relevance, and tone': '使用大模型评估回答准确性、相关性与表达质量',
-  'Deterministic checks like exact_match, contains, and regex': '基于确定性规则的精准匹配、包含校验与正则检查',
+  'Deterministic checks like exact_match, contains, and regex':
+    '基于确定性规则的精准匹配、包含校验与正则检查',
   'View Datasets': '查看评测集',
+  'Project evaluators': '项目评测器',
+  'Dataset evaluators': '评测集评测器',
+  'All evaluators': '全部评测器',
+  'Project evaluators across all projects': '所有项目的评测器',
+  'Project and dataset evaluators': '项目与评测集评测器',
+  'Search evaluators or projects': '搜索评测器或项目',
+  'Search evaluators, projects, or datasets': '搜索评测器、项目或评测集',
+  'Add evaluators to a project to score its spans, traces, and sessions as they arrive.':
+    '在项目中添加评测器，自动为新产生的调用节点、链路和会话评分。',
+  'Add evaluators to a project to score live traces, or to a dataset to score experiments.':
+    '在项目中添加评测器可对实时链路评分，在评测集中添加评测器可对实验评分。',
+  'Add evaluator': '添加评测器',
+  'Add Dataset Example': '添加样本',
+  'Add Example Manually': '手动添加样本',
+  'Add Example': '添加样本',
+  'Queue actions': '队列操作',
+  'Find critical issues': '填入关键问题排查请求',
+  'Filter to errors': '填入筛选错误链路的请求',
+  'Search this project': '填入项目搜索模板',
+  'In queue': '排队中',
+  'Added per hour': '每小时新增',
+  'Completed per hour': '每小时完成',
+  'Net per hour': '每小时净增',
+  'Oldest wait': '最长等待时间',
+  'Evaluation cost': '评测成本',
+  'Added vs completed': '新增与完成任务量',
+  'Queue size': '队列长度',
+  'Lag p95 by project': '各项目排队延迟 P95',
+  'No evaluations in this time range': '当前时段暂无评测',
+  'Nothing in queue in this time range': '当前时段暂无排队任务',
+  'No completed evaluations in this time range': '当前时段暂无已完成评测',
   Documentation: '使用文档',
   'New Chat': '新建对话',
   'New chat': '新建对话',
@@ -263,11 +299,12 @@ const EXACT_ZH_DICT: Record<string, string> = {
   Replace: '替换',
   Overview: '概览',
   Assistant: '评测助手',
-  'Where and how the assistant appears in this browser.': '控制评测助手在当前浏览器中的展示与默认行为。',
+  'Where and how the assistant appears in this browser.':
+    '控制评测助手在当前浏览器中的展示与默认行为。',
   'Use assistant': '启用评测助手',
   'Shows the assistant in this browser.': '在当前浏览器中显示评测助手。',
   'The default model for new chats. Providers and credentials are managed in AI Providers.':
-    '新建对话默认使用的模型，厂商与密钥可在系统「设置 → 模型」中统一管理。',
+    '在助手输入框下方选择已配置的模型，模型和密钥在「设置 → 模型」中统一管理。',
   'This model has not been verified with the assistant and may fail or behave poorly.':
     '该模型尚未经过评测助手专项验证，部分复杂工具调用可能不稳定。',
   'Floating assistant button': '悬浮助手按钮',
@@ -290,8 +327,10 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'No GitHub token': '未配置 GitHub 令牌',
   Access: '访问控制',
   'Assistant access': '评测助手开关',
-  'Who can use the assistant on this VectorRAG instance.': '控制哪些成员可在当前 VectorRAG 实例中使用评测助手。',
-  'Who can use the assistant on this Phoenix instance.': '控制哪些成员可在当前 VectorRAG 实例中使用评测助手。',
+  'Who can use the assistant on this VectorRAG instance.':
+    '控制哪些成员可在当前 VectorRAG 实例中使用评测助手。',
+  'Who can use the assistant on this Phoenix instance.':
+    '控制哪些成员可在当前 VectorRAG 实例中使用评测助手。',
   'Controls whether users can open the assistant. When off, the assistant is hidden for everyone and personal settings are unavailable.':
     '控制是否开放评测助手入口；关闭后所有成员均隐藏助手入口。',
   'Edit approvals': '变更审批策略',
@@ -307,11 +346,13 @@ const EXACT_ZH_DICT: Record<string, string> = {
     '直接应用变更无需逐次确认，所有改动仍会在对话中展示且支持回退。',
   'Bypass Approval': '自动放行',
   Capabilities: '扩展能力',
-  'What the assistant is allowed to do while working on your behalf.': '控制评测助手在协助分析时可调用的工具范围。',
+  'What the assistant is allowed to do while working on your behalf.':
+    '控制评测助手在协助分析时可调用的工具范围。',
   'Web search': '联网检索',
   Subagents: '子智能体委派',
   Connections: '外部连接',
-  'Credentials the assistant uses to act on external services as you.': '评测助手访问外部服务时使用的授权凭证。',
+  'Credentials the assistant uses to act on external services as you.':
+    '评测助手访问外部服务时使用的授权凭证。',
   'GitHub tools': 'GitHub 工具',
   'Lets the assistant search and file GitHub issues. Users authenticate with their own personal access token, with an optional shared workspace token as a fallback.':
     '允许助手检索与提交 GitHub Issue，支持个人令牌或工作区共享令牌。',
@@ -321,12 +362,16 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Traces stored inside this VectorRAG instance.': '保存在当前 VectorRAG 实例中的助手调用记录。',
   'Traces stored inside this Phoenix instance.': '保存在当前 VectorRAG 实例中的助手调用记录。',
   'Allow saving traces': '允许保存追踪记录',
-  'Allows users to store assistant session traces in this VectorRAG instance.': '允许成员将评测助手的会话链路保存到本实例中。',
-  'Allows users to store assistant session traces in this Phoenix instance.': '允许成员将评测助手的会话链路保存到本实例中。',
+  'Allows users to store assistant session traces in this VectorRAG instance.':
+    '允许成员将评测助手的会话链路保存到本实例中。',
+  'Allows users to store assistant session traces in this Phoenix instance.':
+    '允许成员将评测助手的会话链路保存到本实例中。',
   'Trace export': '远程追踪导出',
-  'Traces sent to the remote collector configured for this deployment.': '将追踪数据发送至已配置的远程采集器。',
+  'Traces sent to the remote collector configured for this deployment.':
+    '将追踪数据发送至已配置的远程采集器。',
   'Allow exporting traces': '允许远程导出追踪',
-  'Allows users to export assistant session traces to the configured remote collector.': '允许成员将评测助手会话追踪导出到远程采集器。',
+  'Allows users to export assistant session traces to the configured remote collector.':
+    '允许成员将评测助手会话追踪导出到远程采集器。',
   Attribution: '用户归属标记',
   'How recorded traces are tied back to you.': '控制追踪记录与当前账户的关联方式。',
   'Session traces are unredacted and include prompts, replies, tool calls, tool results, and any VectorRAG data the assistant read.':
@@ -334,8 +379,10 @@ const EXACT_ZH_DICT: Record<string, string> = {
   'Session traces are unredacted and include prompts, replies, tool calls, tool results, and any Phoenix data the assistant read.':
     '会话追踪包含完整提示词、回复、工具调用与读取的数据，请按合规要求开启。',
   Retention: '会话保留策略',
-  "Applies to every user's saved chats on this VectorRAG instance.": '对当前 VectorRAG 实例中所有成员的已保存会话生效。',
-  "Applies to every user's saved chats on this Phoenix instance.": '对当前 VectorRAG 实例中所有成员的已保存会话生效。',
+  "Applies to every user's saved chats on this VectorRAG instance.":
+    '对当前 VectorRAG 实例中所有成员的已保存会话生效。',
+  "Applies to every user's saved chats on this Phoenix instance.":
+    '对当前 VectorRAG 实例中所有成员的已保存会话生效。',
   'Delete idle chats': '自动清理闲置会话',
   "Deletes each user's saved chats after the specified number of days without activity.":
     '超过指定天数的不活跃会话将被自动清理。',
@@ -488,11 +535,6 @@ body,
 [data-testid="content"] h2:first-of-type {
   display: none !important;
 }
-/* Hide Phoenix's hardcoded Model trigger inside Settings -> General tab (replaced in-flow by our portaled ComposerModelPicker) */
-[data-testid="content"] button[aria-label^="Model:"]:not([data-vector-model-trigger="true"]),
-[data-testid="content"] button[aria-label="Select model"]:not([data-vector-model-trigger="true"]) {
-  display: none !important;
-}
 `
     : '';
 
@@ -529,7 +571,7 @@ body,
   pointer-events: none !important;
 }
 
-/* === 2. Replace Phoenix PXI brand glyph with Vector Logo & hide noisy credentials form === */
+/* === 2. Replace Phoenix PXI brand glyph with Vector Logo === */
 .pxi-animated-glyph {
   width: 22px !important;
   height: 22px !important;
@@ -544,12 +586,14 @@ body,
   display: none !important;
 }
 
-/* Hide redundant "Anthropic/OpenAI credentials are not configured" prompt card (handled by our main Models config) */
-section[aria-label$=" credentials"] {
+/* === 2a. Unify Right-Side Evaluation Assistant Panel with Main Vector UI === */
+.chat__input button[aria-label^="Model:"],
+.chat__input button[data-vector-orig-aria="Select model"],
+section[aria-label$=" credentials"],
+[data-testid="content"] [role="tabpanel"] button[aria-label^="Model:"] {
   display: none !important;
 }
 
-/* === 2a. Unify Right-Side Evaluation Assistant Panel with Main Vector UI === */
 [role="complementary"] {
   background-color: ${t.canvas} !important;
 }
@@ -642,12 +686,6 @@ section[aria-label$=" credentials"] {
   border-color: rgba(110, 237, 222, 0.45) !important;
 }
 
-.chat__input textarea {
-  font-size: 13px !important;
-  line-height: 1.55 !important;
-  color: ${t.textPrimary} !important;
-}
-
 /* Circular clean send button */
 .chat__input button[type="submit"],
 .chat__input button[aria-label*="Send"],
@@ -657,12 +695,6 @@ section[aria-label$=" credentials"] {
   height: 30px !important;
 }
 
-/* Hide Phoenix's hardcoded Model trigger button cleanly (replaced in-flow by our portaled ComposerModelPicker
-   directly inside the iframe toolbar so Phoenix's permission popover naturally stacks on top of it!). */
-.chat__input button[aria-label^="Model:"]:not([data-vector-model-trigger="true"]),
-.chat__input button[aria-label="Select model"]:not([data-vector-model-trigger="true"]) {
-  display: none !important;
-}
 
 /* Unified Dark Popover for Model Picker & Menus */
 .react-aria-Popover {
@@ -901,6 +933,12 @@ function translateTextValue(original: string, isZh: boolean): string {
   if (EXACT_ZH_DICT[collapsed]) {
     return EXACT_ZH_DICT[collapsed];
   }
+  const evaluatorTab = /^(Project evaluators|Dataset evaluators|All evaluators) (\([\d,]+\))$/.exec(
+    collapsed,
+  );
+  if (evaluatorTab) {
+    return `${EXACT_ZH_DICT[evaluatorTab[1]]} ${evaluatorTab[2]}`;
+  }
   if (/^Last (\d+) Days$/i.test(trimmed)) {
     return value.replace(trimmed, trimmed.replace(/^Last (\d+) Days$/i, '近 $1 天'));
   }
@@ -935,10 +973,16 @@ function translateTextValue(original: string, isZh: boolean): string {
     return value.replace(trimmed, '刚刚');
   }
   if (/^(?:about )?(\d+) minutes? ago$/i.test(trimmed)) {
-    return value.replace(trimmed, trimmed.replace(/^(?:about )?(\d+) minutes? ago$/i, '约 $1 分钟前'));
+    return value.replace(
+      trimmed,
+      trimmed.replace(/^(?:about )?(\d+) minutes? ago$/i, '约 $1 分钟前'),
+    );
   }
   if (/^(?:about )?(\d+) hours? ago$/i.test(trimmed)) {
-    return value.replace(trimmed, trimmed.replace(/^(?:about )?(\d+) hours? ago$/i, '约 $1 小时前'));
+    return value.replace(
+      trimmed,
+      trimmed.replace(/^(?:about )?(\d+) hours? ago$/i, '约 $1 小时前'),
+    );
   }
   if (/^(?:about )?(\d+) days? ago$/i.test(trimmed)) {
     return value.replace(trimmed, trimmed.replace(/^(?:about )?(\d+) days? ago$/i, '约 $1 天前'));
@@ -953,7 +997,7 @@ function translateTextValue(original: string, isZh: boolean): string {
     );
   }
   if (/^Add server-side credentials for\s+.+/i.test(trimmed)) {
-    return value.replace(trimmed, '请在主「设置 → 模型」中配置对应厂商密钥，或在下方切换已配置好的模型。');
+    return value.replace(trimmed, '请配置 Phoenix 的模型服务凭证，或切换到已配置的模型。');
   }
   if (/^Ask questions about[\s\S]+get help with[\s\S]+tracing/i.test(collapsed)) {
     return '做你所想　如你所愿';
@@ -962,10 +1006,13 @@ function translateTextValue(original: string, isZh: boolean): string {
     return 'VectorRAG 评测助手';
   }
   if (/^Your key is stored locally/i.test(trimmed)) {
-    return value.replace(trimmed, '密钥保存在本地浏览器中并覆盖服务端默认配置；建议在主「设置 → 模型」中统一管理。');
+    return value.replace(
+      trimmed,
+      '密钥保存在本地浏览器中并覆盖服务端默认配置；建议在主「设置 → 模型」中统一管理。',
+    );
   }
   if (/to use this model, or select a different model below/i.test(trimmed)) {
-    return value.replace(trimmed, '请在主「设置 → 模型」中配置对应厂商 API Key，或在下方切换已配置好的模型。');
+    return value.replace(trimmed, '请配置 Phoenix 的模型服务凭证，或切换到已配置的模型。');
   }
   if (/^Optional fallback for users without a personal token/i.test(collapsed)) {
     return '为未配置个人令牌的成员提供共享回退凭证（加密存储在服务端，永不回显）。';
@@ -1080,7 +1127,7 @@ export function localizeSubtree(root: Node, isZh: boolean) {
     if (!el.hasAttribute('data-vector-orig-placeholder')) {
       el.setAttribute('data-vector-orig-placeholder', orig);
     }
-    const nextPlaceholder = isZh ? PLACEHOLDER_ZH_DICT[orig] ?? orig : orig;
+    const nextPlaceholder = isZh ? (PLACEHOLDER_ZH_DICT[orig] ?? orig) : orig;
     if (el.placeholder !== nextPlaceholder) {
       el.placeholder = nextPlaceholder;
     }
@@ -1154,7 +1201,9 @@ export function installPhoenixSettingsInterceptor(
 
 export function syncPhoenixInnerTopbarDocking(doc: Document) {
   const viewport = doc.querySelector('[data-testid="application-viewport"]') as HTMLElement | null;
-  const topNav = doc.querySelector('[data-testid="application-top-navigation"]') as HTMLElement | null;
+  const topNav = doc.querySelector(
+    '[data-testid="application-top-navigation"]',
+  ) as HTMLElement | null;
   const controls = doc.querySelector(
     '[data-testid="application-top-navigation-page-controls"]',
   ) as HTMLElement | null;
@@ -1166,7 +1215,9 @@ export function syncPhoenixInnerTopbarDocking(doc: Document) {
   const searchProjectsInput = doc.querySelector(
     'input[aria-label="Search projects by name"]',
   ) as HTMLInputElement | null;
-  const actionsSlot = controls.querySelector('[data-testid="top-nav-actions"]') as HTMLElement | null;
+  const actionsSlot = controls.querySelector(
+    '[data-testid="top-nav-actions"]',
+  ) as HTMLElement | null;
   const hasActions = Boolean(
     (actionsSlot && actionsSlot.childElementCount > 0) ||
       controls.querySelector('[role="combobox"], input, [data-testid*="time"]'),
@@ -1197,7 +1248,9 @@ export function syncPhoenixInnerTopbarDocking(doc: Document) {
     if (dockW <= 0) return;
 
     if (topNav.getAttribute('data-vector-dock') === 'projects-toolbar') {
-      const rowEl = doc.querySelector('[data-vector-projects-toolbar-row="true"]') as HTMLElement | null;
+      const rowEl = doc.querySelector(
+        '[data-vector-projects-toolbar-row="true"]',
+      ) as HTMLElement | null;
       if (rowEl) {
         rowEl.style.setProperty('--vector-dock-width', `${dockW + 14}px`);
       }
@@ -1232,6 +1285,55 @@ export function syncPhoenixInnerTopbarDocking(doc: Document) {
   }
 }
 
+const PHOENIX_PREFERENCES_KEY = 'arize-phoenix-preferences';
+const PHOENIX_EMBEDDED_ASSISTANT_KEY = 'arize-phoenix-assistant:/phoenix';
+
+/** Set Phoenix's credential-free routing alias before the embedded app reads its preferences. */
+export function preparePhoenixAssistantRouting() {
+  try {
+    const store = JSON.parse(window.localStorage.getItem(PHOENIX_EMBEDDED_ASSISTANT_KEY) || '{}');
+    if (
+      store.state?.defaultModelConfig?.modelName === 'Vector' &&
+      store.state.defaultModelConfig.provider === 'OLLAMA' &&
+      !store.state.defaultModelConfig.customProviderId
+    ) {
+      return;
+    }
+    window.localStorage.setItem(
+      PHOENIX_EMBEDDED_ASSISTANT_KEY,
+      JSON.stringify({
+        ...store,
+        version: 0,
+        state: {
+          ...store.state,
+          defaultModelConfig: { provider: 'OLLAMA', modelName: 'Vector', invocationParameters: {} },
+        },
+      }),
+    );
+  } catch {
+    // The server still enforces Vector routing when browser storage is unavailable.
+  }
+}
+
+/** Read Phoenix's browser preference for the shared Vector toolbar button. */
+export function isPhoenixAssistantEnabled(): boolean {
+  try {
+    const preferences = JSON.parse(window.localStorage.getItem(PHOENIX_PREFERENCES_KEY) ?? '{}');
+    return preferences.state?.isAssistantAgentEnabled !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Only refresh the dashboard for preferences written by the separate assistant settings iframe. */
+export function isPhoenixAssistantSettingsChange(event: StorageEvent): boolean {
+  return (
+    event.url.startsWith(`${window.location.origin}/phoenix/settings/agents`) &&
+    (event.key === PHOENIX_PREFERENCES_KEY ||
+      event.key?.startsWith('arize-phoenix-assistant') === true)
+  );
+}
+
 export function isPhoenixNativeAssistantOpen(doc: Document): boolean {
   const pinnedOpen = doc.querySelector('[data-has-pinned-rail="true"]');
   if (pinnedOpen) return true;
@@ -1240,44 +1342,21 @@ export function isPhoenixNativeAssistantOpen(doc: Document): boolean {
   return false;
 }
 
-/**
- * Ensures an in-flow `<span data-vector-model-portal="true">` mount host exists directly next to
- * Phoenix's hidden model button inside the iframe's own DOM. Portaling our `ComposerModelPicker`
- * trigger here means:
- * 1. It lives in Phoenix's natural flex row right beside the "Search the web" globe icon.
- * 2. Phoenix's own permission popover ("手动确认 / 自动放行") naturally renders ON TOP of it
- *    in the same stacking context — zero hiding hacks, zero flicker!
- */
-export function ensurePhoenixModelPortalHost(
-  iframe: HTMLIFrameElement | null,
-  scopeSelector: string,
-): HTMLElement | null {
-  if (!iframe) return null;
-  try {
-    const doc = iframe.contentDocument;
-    if (!doc) return null;
-    const btn = doc.querySelector(
-      `${scopeSelector} button[aria-label^="Model:"]:not([data-vector-model-trigger="true"]), ${scopeSelector} button[aria-label="Select model"]:not([data-vector-model-trigger="true"])`,
-    ) as HTMLElement | null;
-    if (!btn || !btn.parentElement) return null;
+/** Mount Vector's shared model picker next to the native assistant toolbar controls. */
+export function ensurePhoenixAssistantModelHost(doc: Document): HTMLElement | null {
+  const modelTrigger = doc.querySelector(
+    '.chat__input button[aria-label^="Model:"], .chat__input button[data-vector-orig-aria="Select model"]',
+  );
+  const toolbar = modelTrigger?.parentElement;
+  if (!modelTrigger || !toolbar) return null;
+  const existing = toolbar.querySelector<HTMLElement>(':scope > [data-vector-model-portal="true"]');
+  if (existing) return existing;
 
-    const existing = btn.parentElement.querySelector(
-      ':scope > [data-vector-model-portal="true"]',
-    ) as HTMLElement | null;
-    if (existing && existing.isConnected) {
-      return existing;
-    }
-
-    const host = doc.createElement('span');
-    host.setAttribute('data-vector-model-portal', 'true');
-    host.style.display = 'inline-flex';
-    host.style.alignItems = 'center';
-    host.style.flexShrink = '0';
-    btn.insertAdjacentElement('afterend', host);
-    return host;
-  } catch {
-    return null;
-  }
+  const host = doc.createElement('span');
+  host.dataset.vectorModelPortal = 'true';
+  host.style.display = 'inline-flex';
+  modelTrigger.after(host);
+  return host;
 }
 
 export function togglePhoenixNativeAssistant(win: Window, doc: Document): boolean {
@@ -1293,7 +1372,9 @@ export function togglePhoenixNativeAssistant(win: Window, doc: Document): boolea
   doc.dispatchEvent(ev);
 
   window.setTimeout(() => {
-    const btn = doc.querySelector('.top-navbar__assistant-control button') as HTMLButtonElement | null;
+    const btn = doc.querySelector(
+      '.top-navbar__assistant-control button',
+    ) as HTMLButtonElement | null;
     if (btn && !isPhoenixNativeAssistantOpen(doc)) {
       btn.click();
     }
@@ -1309,9 +1390,26 @@ export function syncAssistantHeroCopy(doc: Document, isZh: boolean) {
     titleEl.textContent = targetTitle;
   }
   const subEl = doc.querySelector('.chat__empty-subtext') as HTMLElement | null;
-  const targetSub = isZh ? '做你所想　如你所愿' : 'Build as you imagine · Achieve as you wish';
+  const targetSub = isZh
+    ? '选择一条建议填入输入框，编辑后发送。'
+    : 'Choose a suggestion to draft a message, then edit and send it.';
   if (subEl && subEl.textContent !== targetSub) {
     subEl.textContent = targetSub;
+  }
+  const contextLabels = doc.querySelectorAll<HTMLElement>(
+    '.chat__input [data-attachment][data-variant="inline"] .attachment-info__label',
+  );
+  for (const label of contextLabels) {
+    if (!/^(Project|项目|当前项目)$/.test(label.textContent?.trim() ?? '')) {
+      continue;
+    }
+    const projectLabel = isZh ? '当前项目' : 'Project';
+    if (label.textContent !== projectLabel) {
+      label.textContent = projectLabel;
+    }
+    label.title = isZh
+      ? '评测助手会随消息接收当前评测项目的上下文'
+      : 'The current evaluation project is included as context with your message';
   }
 }
 

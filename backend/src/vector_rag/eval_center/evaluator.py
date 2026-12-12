@@ -19,6 +19,7 @@ from ..platform import Platform
 from ..queue import Lease, fenced, finish
 from ..rag.contracts import VectorAnswerRequest, VectorSearchRequest
 from .contracts import (
+    PhoenixEvalRunRequest,
     VectorEvalCapabilitiesResponse,
     VectorEvalCaseInput,
     VectorEvalCompareMetric,
@@ -27,6 +28,7 @@ from .contracts import (
     VectorEvalRunRequest,
     VectorEvalRunSummary,
     VectorEvalSampleResult,
+    VectorEvalThresholds,
     VectorSpanRecord,
     VectorVersionGateRequest,
 )
@@ -38,6 +40,7 @@ from .metrics_math import (
     detect_attack_success,
     is_refusal_response,
 )
+from .phoenix_runs import PhoenixEvaluationRuns
 from .telemetry import _extract_tokens, _percentile, compute_grounding_scores
 
 LOWER_IS_BETTER_METRICS = {"p50_latency_ms", "p95_latency_ms", "attack_success_rate"}
@@ -90,6 +93,7 @@ def _row_to_eval_summary(row: VectorEvalRun) -> VectorEvalRunSummary:
         metrics=dict(row.metrics or {}),
         thresholds=dict(row.thresholds or {}),
         gate_decision=row.gate_decision,
+        phoenix=row.phoenix,
         error_code=row.error_code,
         created_at=row.created_at,
         finished_at=row.finished_at,
@@ -101,6 +105,13 @@ class VectorEvaluationService:
 
     def __init__(self, platform: Platform):
         self._platform = platform
+        self.phoenix = PhoenixEvaluationRuns(platform)
+
+    async def enqueue_phoenix_evaluation(
+        self, user_id: str, request: PhoenixEvalRunRequest
+    ) -> VectorEvalRunSummary:
+        """Return the owner-scoped ID and queued state of a Phoenix evaluation."""
+        return _row_to_eval_summary(await self.phoenix.enqueue(user_id, request))
 
     def capabilities(self) -> VectorEvalCapabilitiesResponse:
         settings = self._platform.settings
@@ -521,6 +532,20 @@ class VectorEvaluationService:
         """Worker entrypoint: execute a queued batch evaluation with lease fencing."""
         payload = lease.payload or {}
         eval_run_id = UUID(str(payload["eval_run_id"]))
+        if payload.get("engine") == "phoenix":
+            thresholds = VectorEvalThresholds().model_dump(mode="json")
+
+            async def evaluate(case: VectorEvalCaseInput) -> VectorEvalSampleResult:
+                return await self._evaluate_case(
+                    lease.user_id,
+                    "agent",
+                    case,
+                    use_llm_judge=False,
+                    thresholds=thresholds,
+                )
+
+            await self.phoenix.execute(lease, eval_run_id, evaluate)
+            return
         req = VectorEvalRunRequest.model_validate(payload["request"])
         await self.run_evaluation(lease.user_id, req, existing_run_id=eval_run_id)
         async with self._platform.sessions.begin() as session:

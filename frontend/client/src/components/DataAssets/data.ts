@@ -835,8 +835,7 @@ export const INITIAL_DATA_HUB: DataHubState = {
 export function buildUnifiedCatalog(state: DataHubState): UnifiedCatalogRow[] {
   const kbRows: UnifiedCatalogRow[] = state.knowledgeBases.map((kb) => {
     const failedDocs = kb.documents.filter((d) => d.status === 'failed').length;
-    const totalChunks = kb.documents.reduce((acc, d) => acc + d.chunkCount, 0);
-    const health = failedDocs > 0 ? 'error' : kb.calls7d === 0 ? 'warning' : 'healthy';
+    const health = failedDocs > 0 ? 'error' : 'healthy';
     return {
       id: kb.id,
       kind: 'kb',
@@ -862,7 +861,9 @@ export function buildUnifiedCatalog(state: DataHubState): UnifiedCatalogRow[] {
       domain: tbl.domain,
       owner: tbl.owner,
       scaleLabel:
-        tbl.rowCount >= 1_000_000
+        tbl.rowCount == null
+          ? '未统计'
+          : tbl.rowCount >= 1_000_000
           ? `${(tbl.rowCount / 1_000_000).toFixed(2)}M`
           : tbl.rowCount >= 1_000
             ? `${(tbl.rowCount / 1_000).toFixed(1)}K`

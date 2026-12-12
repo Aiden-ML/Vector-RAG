@@ -140,6 +140,10 @@ async def test_external_end_to_end(external, api, runtime, monkeypatch):
         f"{api_path}/query", headers=owner, json={"sql": f"DELETE FROM {table}"}
     )
     assert rejected.status_code == 422, rejected.text
+    traces = await api.get("/v1/eval/telemetry/traces", headers=owner, params={"kind": "sql_query"})
+    assert traces.status_code == 200, traces.text
+    assert {trace["status"] for trace in traces.json()} == {"succeeded", "blocked"}
+    assert all(trace["query"] == "Read-only database query" for trace in traces.json())
 
     async with platform.sessions() as session:
         connection = await session.get(DBConnection, (UUID(connection_id), user))

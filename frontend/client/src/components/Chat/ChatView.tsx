@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
 import { useForm } from 'react-hook-form';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { Constants } from 'librechat-data-provider';
 import { ChatScreen, QueuedTurnPortalProvider } from '@librechat/chat/components';
 import {
@@ -32,6 +32,8 @@ import PlaygroundHost from './Playground/Host';
 import BranchChatView from './BranchChat/BranchChatView';
 import { branchSessionAtom } from './BranchChat/state';
 import useTarget from '~/hooks/Chat/target';
+import useVectorChat from '~/hooks/Chat/useVectorChat';
+import useVectorModels from '~/components/Nav/SettingsTabs/Models/useVectorModels';
 import { useAddedResponse } from '~/hooks';
 import Presentation from './Presentation';
 import WelcomeBackdrop from './Backdrop';
@@ -105,8 +107,11 @@ function ChatViewScreen({
   landingFooter,
   configuredFooter,
   submission,
-}: ChatViewScreenProps) {
-  const { messages, isLoading } = useChatSessionMessages(conversationId, index);
+  vectorChat,
+}: ChatViewScreenProps & { vectorChat?: ReturnType<typeof useVectorChat> }) {
+  const session = useChatSessionMessages(conversationId, index);
+  const messages = vectorChat?.messages ?? session.messages;
+  const isLoading = vectorChat?.restoring ?? session.isLoading;
   const [branchSession, setBranchSession] = useAtom(branchSessionAtom);
 
   // Automatically discard ephemeral branch session when switching to a different conversation
@@ -151,6 +156,30 @@ function ChatViewScreen({
           /* Typing a first message is the cue that the list is next. */
           <div className="contents" onFocusCapture={warmMessages}>
             {!isLanding && <Watching conversationId={conversationId} isSubmitting={isSubmitting} />}
+            {vectorChat?.error && (
+              <p role="alert" className="text-text-secondary mx-auto w-full max-w-3xl px-5 py-2 text-sm">
+                {vectorChat.error}
+              </p>
+            )}
+            {vectorChat?.approval && (
+              <section aria-label="工具调用审批" className="border-border-light mx-auto w-full max-w-3xl rounded-lg border p-3 text-sm">
+                <p>Agent 请求执行以下工具</p>
+                {vectorChat.approval.tools.map((tool) => (
+                  <div key={tool.tool_call_id}>
+                    <strong>{tool.tool_name}</strong>
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap">
+                      {JSON.stringify(tool.arguments, null, 2)}
+                    </pre>
+                  </div>
+                ))}
+                <button type="button" disabled={vectorChat.running} onClick={() => void vectorChat.decide(true)}>
+                  批准并继续
+                </button>
+                <button type="button" className="ml-3" disabled={vectorChat.running} onClick={() => void vectorChat.decide(false)}>
+                  拒绝执行
+                </button>
+              </section>
+            )}
             <ChatForm
               index={index}
               routePending={routePending}
@@ -190,7 +219,7 @@ function ChatViewPane({
   conversationId?: string;
 }) {
   const rootSubmission = useAtomValue(submissionByIndex(index));
-  const { saveDrafts } = useChatSettings();
+  const { saveDrafts, isTemporary } = useChatSettings();
   const enterToSend = useRecoilValue(store.enterToSend);
   const autoSendText = useRecoilValue(store.autoSendText);
   const modularChat = useRecoilValue(store.modularChat);
@@ -283,19 +312,53 @@ function ChatViewPane({
   );
   const addedChatHelpers = useAddedResponse();
   const addedTarget = useTarget(addedChatHelpers.conversation, addedChatHelpers.setConversation);
+  const {
+    data: models,
+    isLoading: modelsLoading,
+    isSuccess: modelsLoaded,
+    isError: modelsFailed,
+    refetch: refetchModels,
+  } = useVectorModels();
+  const { search } = useLocation();
+  const isVectorSession = new URLSearchParams(search).has('vectorSession');
+  const canUseVector =
+    index === 0 && !project && !isTemporary && !routePending && !routedConversation &&
+    !addedChatHelpers.conversation && !target.denied && !target.missing &&
+    !chat.conversation?.spec && !chat.conversation?.agent_id && !chat.conversation?.assistant_id;
+  const vectorModel = canUseVector && (isVectorSession || !target.ready)
+    ? models?.find((model) => model.isDefault)
+    : undefined;
+  const needsDefaultVectorModel =
+    canUseVector && !target.ready && modelsLoaded && !vectorModel;
+  const vectorChat = useVectorChat(vectorModel?.modelName);
   const readiness = useMemo(
     () => ({
-      ready: target.ready && (addedChatHelpers.conversation == null || addedTarget.ready),
-      pending: target.pending || (addedChatHelpers.conversation != null && addedTarget.pending),
-      failed: target.failed || (addedChatHelpers.conversation != null && addedTarget.failed),
+      ready: vectorModel
+        ? !vectorChat.approval && !vectorChat.restoring
+        : target.ready && (addedChatHelpers.conversation == null || addedTarget.ready),
+      pending: vectorModel
+        ? false
+        : target.pending || (canUseVector && modelsLoading) || (addedChatHelpers.conversation != null && addedTarget.pending),
+      failed: vectorModel || needsDefaultVectorModel || (canUseVector && modelsLoading)
+        ? false
+        : target.failed || (addedChatHelpers.conversation != null && addedTarget.failed),
+      sendVectorMessage: vectorModel ? vectorChat.send : undefined,
+      stopVectorMessage: vectorModel ? vectorChat.stop : undefined,
+      isVectorRunning: !!vectorModel && vectorChat.running,
+      needsDefaultVectorModel,
+      vectorTargetError:
+        canUseVector && !target.ready && modelsFailed
+          ? '模型配置加载失败，请重试。如登录已过期，请重新登录。'
+          : undefined,
       denied: target.denied || (addedChatHelpers.conversation != null && addedTarget.denied),
       missing: target.missing || (addedChatHelpers.conversation != null && addedTarget.missing),
       retry: () => {
         target.retry();
+        if (canUseVector) void refetchModels();
         if (addedChatHelpers.conversation) addedTarget.retry();
       },
     }),
-    [target, addedTarget, addedChatHelpers.conversation],
+    [target, addedTarget, addedChatHelpers.conversation, canUseVector, modelsLoading, modelsFailed, needsDefaultVectorModel, refetchModels, vectorModel, vectorChat],
   );
 
   return (
@@ -317,7 +380,7 @@ function ChatViewPane({
                               routePending={routePending}
                               conversationId={conversationId}
                               fileMap={fileMap}
-                              isSubmitting={chat.isSubmitting}
+                              isSubmitting={chat.isSubmitting || vectorChat.running}
                               enterToSend={enterToSend}
                               autoSendText={autoSendText}
                               speechSettingsInitialized={speechSettingsInitialized}
@@ -325,6 +388,7 @@ function ChatViewPane({
                               landingFooter={landingFooter}
                               configuredFooter={configuredFooter}
                               submission={rootSubmission}
+                              vectorChat={vectorModel ? vectorChat : undefined}
                             />
                           </TraceSurface>
                         </Presentation>
@@ -344,11 +408,12 @@ function ChatViewPane({
 function ChatView(props: ChatViewProps) {
   const { index = 0, historyReady = true } = props;
   const { conversationId = Constants.NEW_CONVO } = useParams();
+  const { key } = useLocation();
 
   return (
     <ChatSessionProvider index={index} conversationId={conversationId} historyReady={historyReady}>
       <PlaygroundHost conversationId={conversationId}>
-        <ChatViewPane {...props} conversationId={conversationId} />
+        <ChatViewPane key={conversationId === Constants.NEW_CONVO ? key : undefined} {...props} conversationId={conversationId} />
       </PlaygroundHost>
     </ChatSessionProvider>
   );

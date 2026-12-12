@@ -44,7 +44,10 @@ type RefreshUser = Pick<
   | 'credentialsChangedAt'
 >;
 
-type RefreshSession = Pick<ISession, 'expiration' | 'previousRefreshTokens' | 'authMethod'> & {
+type RefreshSession = Pick<
+  ISession,
+  'expiration' | 'previousRefreshTokens' | 'authMethod' | 'rememberMe'
+> & {
   _id: UserIdentifier;
 };
 type SessionDeletionResult = { deletedCount?: number };
@@ -256,6 +259,7 @@ export function createLocalRefreshHandler(deps: LocalRefreshDependencies) {
               expires: session.expiration,
               userId,
               tenantId: user.tenantId,
+              ...(session.rememberMe === false ? { rememberMe: false } : {}),
             });
             deps.setCloudFrontAuthCookies(req, res, user, { userId });
           }

@@ -140,22 +140,27 @@ def _probe_preview_sync(settings, dsn: SecretStr, tables: list[TableAccess]) -> 
     try:
         with engine.connect() as connection, connection.begin():
             connection.execute(text("SELECT 1"))
-            inspector = inspect(connection)
             if dialect == "postgres":
-                schemas = [
-                    s
-                    for s in inspector.get_schema_names()
-                    if s.lower() not in SYSTEM_SCHEMAS and not s.lower().startswith("pg_")
+                # PostgreSQL exposes catalog entries even when the connected role cannot read them.
+                statement = text("""
+                    SELECT schema.nspname AS schema_name, relation.relname AS table_name
+                    FROM pg_catalog.pg_class AS relation
+                    JOIN pg_catalog.pg_namespace AS schema ON schema.oid = relation.relnamespace
+                    WHERE relation.relkind IN ('r', 'p', 'f')
+                      AND lower(schema.nspname) <> ALL(:system_schemas)
+                      AND NOT starts_with(lower(schema.nspname), 'pg_')
+                      AND pg_catalog.has_schema_privilege(schema.oid, 'USAGE')
+                      AND pg_catalog.has_table_privilege(relation.oid, 'SELECT')
+                    ORDER BY schema.nspname, relation.relname
+                    LIMIT 100
+                """)
+                rows = connection.execute(statement, {"system_schemas": sorted(SYSTEM_SCHEMAS)})
+                discovered = [dict(row) for row in rows.mappings()]
+            elif url.database:
+                discovered = [
+                    {"schema_name": url.database, "table_name": table_name}
+                    for table_name in inspect(connection).get_table_names(schema=url.database)[:100]
                 ]
-            else:
-                schemas = [url.database] if url.database else []
-            for schema_name in schemas[:20]:
-                for table_name in inspector.get_table_names(schema=schema_name)[:100]:
-                    discovered.append({"schema_name": schema_name, "table_name": table_name})
-                    if len(discovered) >= 200:
-                        break
-                if len(discovered) >= 200:
-                    break
     finally:
         engine.dispose()
     return {
@@ -464,6 +469,14 @@ async def query(conn_id: UUID, body: SQLRequest, user: User, runtime: Runtime):
                 row_count=row_count,
             )
         )
+    # The evaluation and asset dashboards share telemetry. SQL text and results stay out of it.
+    await runtime.telemetry.record_trace(
+        user_id=user,
+        kind="sql_query",
+        status=status,
+        query="Read-only database query",
+        latency_ms=duration,
+    )
     if issue:
         raise issue from None
     masked = _mask_query_result(result, snapshot.governance)

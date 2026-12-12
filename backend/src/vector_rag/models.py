@@ -300,6 +300,7 @@ class VectorEvalRun(Owned, Created, Base):
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
     gate_decision: Mapped[dict | None] = mapped_column(JSONB)
+    phoenix: Mapped[dict | None] = mapped_column(JSONB)
     samples: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     error_code: Mapped[str | None] = mapped_column(String(64))
     finished_at: Mapped[datetime | None]

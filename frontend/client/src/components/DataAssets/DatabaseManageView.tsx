@@ -25,7 +25,7 @@ import {
 import type { DatabaseSource, DataTableAsset, MaskRule, SyncMode } from './types';
 import { AVAILABLE_PROJECTS, AVAILABLE_SUBAGENTS, applyMask } from './data';
 import { DarkCheckbox, DarkSelect, InlineEditableText } from './Controls';
-import { vectorApi, type VectorSQLQueryResult } from '~/services/vectorApi';
+import { vectorApi, type SQLQueryResponse } from '~/services/vectorApi';
 import { cn } from '~/utils';
 
 export type DbSubTab = 'schema' | 'sync' | 'sql' | 'permissions';
@@ -114,7 +114,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sqlText, setSqlText] = useState('');
   const [sqlStatus, setSqlStatus] = useState<'idle' | 'running' | 'ok' | 'blocked' | 'error'>('idle');
-  const [sqlResult, setSqlResult] = useState<VectorSQLQueryResult | null>(null);
+  const [sqlResult, setSqlResult] = useState<SQLQueryResponse | null>(null);
   const [sqlError, setSqlError] = useState<string | null>(null);
   const [newTplName, setNewTplName] = useState('');
   const [newTplSql, setNewTplSql] = useState('');
@@ -221,19 +221,11 @@ const DatabaseManageView = memo(function DatabaseManageView({
     setSyncingSourceId(src.id);
     setFeedback(null);
     try {
-      const probe = await vectorApi.probeDbConnection(src.id);
-      if (probe && probe.ok === false) {
-        onUpdateSource(src.id, (s) => ({
-          ...s,
-          status: 'disconnected',
-          lastError: probe.message || '数据库连通性探测失败',
-        }));
-        setFeedback(`连接失败：${probe.message || '数据库不可达'}`);
-        return;
-      }
-      const schema = await vectorApi.getDbSchema(src.id, true).catch(() => null);
+      const startedAt = performance.now();
+      const schema = await vectorApi.getDbSchema(src.id, true);
+      const durationSec = (performance.now() - startedAt) / 1000;
       onUpdateSource(src.id, (s) => {
-        const schemaTables = schema?.tables || [];
+        const schemaTables = schema.tables;
         const updatedTables = s.tables.map((t) => {
           const hit = schemaTables.find(
             (st) => `${st.schema_name}.${st.table_name}` === t.name || st.table_name === t.name,
@@ -262,8 +254,8 @@ const DatabaseManageView = memo(function DatabaseManageView({
           host: customHost?.trim() || s.host,
           status: 'online',
           lastError: undefined,
-          lastSyncAt: '刚刚',
-          lastSyncDurationSec: Number(((probe?.latency_ms || 0) / 1000).toFixed(2)),
+          lastSyncAt: schema.checked_at ? new Date(schema.checked_at).toLocaleString() : '刚刚',
+          lastSyncDurationSec: Number(durationSec.toFixed(2)),
           tables: updatedTables,
         };
       });
@@ -674,7 +666,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
                   </span>
                   <span className="text-text-secondary text-xs">{activeTable.alias}</span>
                   <span className="text-text-tertiary font-mono text-xs tabular-nums">
-                    {formatCompactNum(activeTable.rowCount)}
+                    {activeTable.rowCount == null ? '未统计' : formatCompactNum(activeTable.rowCount)}
                   </span>
                 </div>
 
@@ -1004,7 +996,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
                           {tbl.domain}
                         </td>
                         <td className="text-text-secondary px-3 py-3.5 font-mono whitespace-nowrap tabular-nums">
-                          {formatCompactNum(tbl.rowCount)}
+                          {tbl.rowCount == null ? '未统计' : formatCompactNum(tbl.rowCount)}
                         </td>
                         <td className="px-3 py-3.5 whitespace-nowrap">
                           {maskedCount > 0 ? (

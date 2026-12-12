@@ -133,6 +133,27 @@ class VectorVersionGateRequest(Input):
     auto_decide: bool = True
 
 
+class PhoenixEvalRunRequest(Input):
+    """Queue an experiment against the configured, versioned Phoenix dataset."""
+
+    engine: Literal["phoenix"]
+    dataset_version_id: str = Field(min_length=1, max_length=100)
+    name: str = Field(default="Vector Agent regression", min_length=1, max_length=140)
+
+
+class PhoenixEvalDataset(BaseModel):
+    id: str
+    name: str
+    version_id: str
+    sample_count: int
+
+
+class PhoenixEvalExperiment(BaseModel):
+    dataset_id: str
+    dataset_version_id: str
+    experiment_id: str | None = None
+
+
 class VectorEvalSampleResult(BaseModel):
     """Per-sample output, retrieved contexts, trace link, and metric breakdown."""
 
@@ -164,6 +185,7 @@ class VectorEvalRunSummary(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     thresholds: dict[str, Any] = Field(default_factory=dict)
     gate_decision: dict[str, Any] | None = None
+    phoenix: PhoenixEvalExperiment | None = None
     error_code: str | None = None
     created_at: datetime | None = None
     finished_at: datetime | None = None

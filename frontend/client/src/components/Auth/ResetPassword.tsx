@@ -99,7 +99,7 @@ function ResetPassword() {
           <SecretInput
             colorTransition
             id="password"
-            autoComplete="current-password"
+            autoComplete="new-password"
             aria-label={localize('com_auth_password')}
             {...register('password', {
               required: localize('com_auth_password_required'),
@@ -130,6 +130,7 @@ function ResetPassword() {
           <SecretInput
             colorTransition
             id="confirm_password"
+            autoComplete="new-password"
             aria-label={localize('com_auth_password_confirm')}
             {...register('confirm_password', {
               validate: (value) => value === password || localize('com_auth_password_not_match'),

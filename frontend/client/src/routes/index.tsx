@@ -6,8 +6,9 @@ import {
   ResetPassword,
   TwoFactorScreen,
   TwoFactorSetupScreen,
-  RequestPasswordReset,
 } from '~/components/Auth';
+import ForgotPassword from '~/components/Auth/ForgotPassword';
+import RecoveryNewPassword from '~/components/Auth/RecoveryNewPassword';
 import VectorAuthPage from '~/components/Auth/VectorAuthPage';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
@@ -160,18 +161,12 @@ export const router = createBrowserRouter(
       ],
     },
     {
-      path: '/',
-      element: <StartupLayout />,
+      element: <StartupLayout useVectorLayout />,
       errorElement: <RouteErrorBoundary />,
       children: [
-        {
-          path: 'forgot-password',
-          element: <RequestPasswordReset />,
-        },
-        {
-          path: 'reset-password',
-          element: <ResetPassword />,
-        },
+        { path: 'forgot-password', element: <ForgotPassword /> },
+        { path: 'forgot-password/new-password', element: <RecoveryNewPassword /> },
+        { path: 'reset-password', element: <ResetPassword /> },
       ],
     },
     {
