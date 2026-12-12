@@ -9,11 +9,11 @@ jest.mock('~/hooks/useRecoverySettings', () => ({ __esModule: true, default: jes
 
 const mockUseRecoverySettings = jest.mocked(useRecoverySettings);
 
-function renderReminder(authenticatorEnabled: boolean, questionIds: string[]) {
+function renderReminder(authenticatorEnabled: boolean, questionIds: string[], isVisible = true) {
   mockUseRecoverySettings.mockReturnValue({
     data: { eligible: true, authenticatorEnabled, questionIds },
   } as ReturnType<typeof useRecoverySettings>);
-  return render(<RecoverySetupPrompt />);
+  return render(<RecoverySetupPrompt isVisible={isVisible} />);
 }
 
 describe('RecoverySetupPrompt', () => {
@@ -29,6 +29,11 @@ describe('RecoverySetupPrompt', () => {
 
   it('hides the reminder for an account with only recovery questions', () => {
     renderReminder(false, ['1', '2', '3']);
+    expect(screen.queryByLabelText('账号恢复设置提醒')).not.toBeInTheDocument();
+  });
+
+  it('keeps the reminder off the workspace pages', () => {
+    renderReminder(false, [], false);
     expect(screen.queryByLabelText('账号恢复设置提醒')).not.toBeInTheDocument();
   });
 });

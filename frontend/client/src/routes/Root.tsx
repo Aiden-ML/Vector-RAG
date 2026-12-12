@@ -258,7 +258,9 @@ function RootLayout() {
                         ready={isConfigReady && configError == null}
                         userId={user?.id}
                       >
-                        {(isEvalsRoute || hasMountedEvals) && <EvalHubPage visible={isEvalsRoute} />}
+                        {(isEvalsRoute || hasMountedEvals) && (
+                          <EvalHubPage visible={isEvalsRoute} />
+                        )}
                         {!isEvalsRoute &&
                           (workspaceMode && /^\/(skills|prompts)\/?$/.test(location.pathname) ? (
                             <Navigate
@@ -289,7 +291,9 @@ function RootLayout() {
                 </div>
               </PromptGroupsProvider>
               <Settings />
-              <RecoverySetupPrompt />
+              <RecoverySetupPrompt
+                isVisible={location.pathname === '/chat' || location.pathname.startsWith('/chat/')}
+              />
               {!workspaceMode && <EditorHost />}
               <KeyboardShortcutsProvider />
               <ReplyNotifications />
