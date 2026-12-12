@@ -463,6 +463,9 @@ const startServer = async () => {
       command: phoenixCmd[0] || null,
       args: phoenixCmd.slice(1),
       idleTimeoutMs: Number(process.env.PHOENIX_IDLE_SLEEP_MS || 600_000),
+      env: {
+        PHOENIX_HOST_ROOT_PATH: process.env.PHOENIX_HOST_ROOT_PATH || '/phoenix',
+      },
     },
   });
   app.get('/api/services/status', (_req, res) => {
