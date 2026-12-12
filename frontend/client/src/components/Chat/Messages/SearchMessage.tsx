@@ -135,7 +135,13 @@ function SearchMessage({ message }: Pick<TMessageProps, 'message'>) {
           isCreatedByUser={message.isCreatedByUser === true}
           className="final-completion"
           footer={
-            <SubRow classes={message.isCreatedByUser ? 'justify-end text-xs' : 'text-xs'}>
+            <SubRow
+              classes={
+                message.isCreatedByUser
+                  ? 'min-w-0 max-w-full flex-wrap justify-end text-xs'
+                  : 'min-w-0 max-w-full flex-wrap text-xs'
+              }
+            >
               <MinimalHoverButtons
                 message={message}
                 variant={rendersMarkdownLite(message) ? 'lite' : undefined}

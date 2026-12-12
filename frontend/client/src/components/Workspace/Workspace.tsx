@@ -34,7 +34,7 @@ export default function Workspace() {
   if (
     resolveSidebarPresentation(preference, config?.interface?.sidebarPresentation) !== 'workspace'
   ) {
-    return <Navigate to="/c/new" replace />;
+    return <Navigate to="/chat" replace />;
   }
   const Component = link?.Component;
   return (

@@ -55,8 +55,12 @@ export default function Actions({
   const original =
     isLocallyStoredSource(file.source) ||
     (file.source != null && checkOpenAIStorage(file.source) && 'model' in file && !!file.model);
+  const isImage = Boolean(
+    file.type?.startsWith('image/') ||
+      /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file.filename || ''),
+  );
   const canPreview =
-    (original && !!getPreviewKind(file.filename, file.type, file.source)) ||
+    (original && (isImage || !!getPreviewKind(file.filename, file.type, file.source))) ||
     shouldUseExtractedTextPreview(file.llmDeliveryPath);
   const items: MenuItemProps[] = [
     {
@@ -153,7 +157,27 @@ export default function Actions({
           }}
         />
       )}
-      {dialog === 'preview' && (
+      {dialog === 'preview' && isImage && (
+        <OGDialog open onOpenChange={(open) => !open && setDialog(undefined)} triggerRef={preview}>
+          <OGDialogContent title={file.filename} className="w-11/12 max-w-3xl">
+            <OGDialogHeader>
+              <OGDialogTitle className="truncate">{file.filename}</OGDialogTitle>
+            </OGDialogHeader>
+            <div className="flex max-h-[70vh] items-center justify-center overflow-auto rounded-lg bg-black/20 p-2">
+              <img
+                src={
+                  file.filepath?.startsWith('http') || file.filepath?.startsWith('/')
+                    ? file.filepath
+                    : `${apiBaseUrl()}/api/files/download/${file.user}/${file.file_id}`
+                }
+                alt={file.filename}
+                className="max-h-[65vh] max-w-full rounded object-contain"
+              />
+            </div>
+          </OGDialogContent>
+        </OGDialog>
+      )}
+      {dialog === 'preview' && !isImage && (
         <FilePreviewDialog
           open
           onOpenChange={(open) => !open && setDialog(undefined)}

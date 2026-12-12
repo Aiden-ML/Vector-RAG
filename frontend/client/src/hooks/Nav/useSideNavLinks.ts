@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, ArrowRightToLine, Blocks, Database, Plug } from 'lucide-react';
+import { Activity, ArrowRightToLine, Blocks, Database, Plug, Sparkles } from 'lucide-react';
 import type { EModelEndpoint, TEndpointsConfig, TInterfaceConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
 import { lazyWithRecovery } from '~/lib/assets/lazy';
@@ -10,6 +10,9 @@ const AgentPanelSwitch = lazyWithRecovery(
 );
 const MCPBuilderPanel = lazyWithRecovery(
   () => import('~/components/SidePanel/MCPBuilder/MCPBuilderPanel'),
+);
+const SkillsSidePanel = lazyWithRecovery(
+  () => import('~/components/Skills/sidebar/SkillsSidePanel'),
 );
 
 export default function useSideNavLinks({
@@ -42,6 +45,13 @@ export default function useSideNavLinks({
         icon: Plug,
         id: 'mcp-builder',
         Component: MCPBuilderPanel,
+      },
+      {
+        title: 'com_ui_skills',
+        label: '',
+        icon: Sparkles,
+        id: 'skills',
+        Component: SkillsSidePanel,
       },
       {
         title: 'com_nav_data_assets',
