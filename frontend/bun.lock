@@ -263,6 +263,7 @@
         "react-transition-group": "^4.4.5",
         "react-virtualized": "^9.22.6",
         "react-vtree": "^3.0.0",
+        "react-window": "1.8.11",
         "recharts": "^3.11.3",
         "recoil": "^0.7.7",
         "regenerator-runtime": "^0.14.1",
