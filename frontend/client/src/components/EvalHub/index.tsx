@@ -161,10 +161,10 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
   }, []);
 
   useEffect(() => {
-    if (evalViewMode === 'phoenix') {
+    if (visible) {
       void checkAndWakePhoenix(true);
     }
-  }, [evalViewMode, checkAndWakePhoenix]);
+  }, [visible, checkAndWakePhoenix]);
 
   // Sync live when user toggles assistant enabled in main Settings -> Eval Assistant
   useEffect(() => {
@@ -400,102 +400,51 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         visible ? 'flex' : 'hidden',
       )}
     >
-      {/* Responsive Centered Sliding-Pill Top Bar */}
+      {/* Clean Centered Sliding-Pill Top Bar */}
       <header
         data-testid="eval-hub-topbar"
-        className="border-border-light bg-surface-canvas flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4"
+        className="border-border-light bg-surface-canvas grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4"
       >
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex items-center">
           {isSmallScreen && <OpenSidebar />}
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#6EEDDE]/15 text-[#6EEDDE]">
-            <Activity className="h-3.5 w-3.5" />
-          </span>
-          <span className="text-text-primary text-xs font-semibold tracking-tight whitespace-nowrap">
-            {isZh ? 'Vector 评测中心' : 'Vector Eval Hub'}
-          </span>
         </div>
 
-        {/* Unified single-bar navigation seamlessly integrating Vector native evals into the white-labeled Phoenix workspace */}
+        {/* Center: overlapping segmented capsule with smooth sliding indicator */}
         <div
           ref={navContainerRef}
           role="tablist"
-          aria-label={isZh ? 'Vector 评测模块导航' : 'Vector Evaluation Modules'}
-          className="border-border-light bg-surface-primary/85 relative inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border p-1"
+          aria-label={isZh ? '评测模块导航' : 'Evaluation Modules'}
+          className="border-border-light bg-surface-primary/85 relative inline-flex max-w-full items-center overflow-x-auto rounded-xl border p-1"
         >
-          {EVAL_SECTIONS.slice(0, 2).map((tab) => {
+          {pillRect.width > 0 && (
+            <div
+              data-testid="eval-nav-sliding-pill"
+              aria-hidden="true"
+              className="border-border-medium/70 bg-surface-hover pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg border shadow-sm transition-all duration-200 ease-out"
+              style={{
+                width: `${pillRect.width}px`,
+                transform: `translateX(${pillRect.left}px)`,
+              }}
+            />
+          )}
+
+          {EVAL_SECTIONS.map((tab) => {
             const Icon = tab.icon;
-            const active = evalViewMode === 'phoenix' && activeSection === tab.id;
+            const active = activeSection === tab.id;
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  tabButtonRefs.current[tab.id] = el;
+                }}
                 type="button"
                 role="tab"
                 aria-selected={active}
                 data-testid={`eval-nav-${tab.id}`}
-                onClick={() => {
-                  setEvalViewMode('phoenix');
-                  handleSelectSection(tab);
-                }}
+                onClick={() => handleSelectSection(tab)}
                 className={cn(
-                  'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors duration-150',
-                  active ? 'bg-surface-hover text-[#6EEDDE]' : 'text-text-secondary hover:text-text-primary',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{isZh ? tab.labelZh : tab.labelEn}</span>
-              </button>
-            );
-          })}
-
-          {(
-            [
-              { id: 'eval_runs', labelZh: '评测运行', labelEn: 'Eval Runs', icon: FlaskConical },
-              { id: 'compare', labelZh: 'A/B 对比', labelEn: 'A/B Compare', icon: GitCompare },
-              { id: 'version_gate', labelZh: '版本门禁', labelEn: 'Version Gate', icon: ShieldCheck },
-              { id: 'telemetry', labelZh: '原生遥测', labelEn: 'Telemetry', icon: Activity },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = evalViewMode === 'native' && nativeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`eval-native-${tab.id}`}
-                onClick={() => {
-                  setEvalViewMode('native');
-                  setNativeTab(tab.id);
-                }}
-                className={cn(
-                  'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors duration-150',
-                  active ? 'bg-surface-hover text-[#6EEDDE]' : 'text-text-secondary hover:text-text-primary',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{isZh ? tab.labelZh : tab.labelEn}</span>
-              </button>
-            );
-          })}
-
-          {EVAL_SECTIONS.slice(2).map((tab) => {
-            const Icon = tab.icon;
-            const active = evalViewMode === 'phoenix' && activeSection === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`eval-nav-${tab.id}`}
-                onClick={() => {
-                  setEvalViewMode('phoenix');
-                  handleSelectSection(tab);
-                }}
-                className={cn(
-                  'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors duration-150',
-                  active ? 'bg-surface-hover text-[#6EEDDE]' : 'text-text-secondary hover:text-text-primary',
+                  'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors duration-150',
+                  active ? 'text-[#6EEDDE]' : 'text-text-secondary hover:text-text-primary',
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -505,9 +454,9 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
           })}
         </div>
 
-        {/* Right: restrained trigger for Phoenix's REAL native interactive AI Assistant */}
+        {/* Right: restrained trigger for native interactive AI Assistant */}
         <div className="flex items-center justify-end">
-          {evalViewMode === 'phoenix' && assistantEnabled && (
+          {assistantEnabled && (
             <button
               type="button"
               data-testid="eval-assistant-toggle"
@@ -527,74 +476,27 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         </div>
       </header>
 
-      {/* Native Backend /v1/eval/* Views */}
-      {evalViewMode === 'native' && (
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          {nativeTab === 'telemetry' && <NativeTelemetryPanel />}
-          {nativeTab === 'eval_runs' && <NativeEvalRunsPanel />}
-          {nativeTab === 'compare' && <NativeEvalComparePanel />}
-          {nativeTab === 'version_gate' && <NativeVersionGatePanel />}
-        </div>
-      )}
-
-      {/* Keep-alive Arize Phoenix Frontend with On-Demand Wake / Standby */}
-      <div
-        className={cn(
-          'relative min-h-0 flex-1 overflow-hidden',
-          evalViewMode === 'phoenix' ? 'flex' : 'hidden',
-        )}
-      >
+      {/* Keep-alive Evaluation Frontend (auto-wakes transparently on access, sleeps when idle) */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {phoenixReachable === 'sleeping' ? (
-          <div className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <div className="text-text-primary text-sm font-medium">
-              {isZh ? 'Vector 深度评测引擎当前处于休眠待命状态' : 'Vector Eval Engine is in Standby Mode'}
-            </div>
-            <p className="max-w-md text-xs">
-              {isZh
-                ? '为节约内存与 CPU 开销，重型观测引擎在空闲时会自动休眠释放资源；点击下方按钮可按需唤醒，或直接切换至评测运行 / 版本门禁模块。'
-                : 'To conserve memory and CPU, the observability engine sleeps while idle. Wake it on demand or switch to Eval Runs / Version Gate.'}
-            </p>
-            {phoenixError && (
-              <div
-                role="alert"
-                data-testid="eval-phoenix-error"
-                className="max-w-md rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
-              >
-                {phoenixError}
-              </div>
-            )}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="eval-phoenix-wake-btn"
-                onClick={() => void checkAndWakePhoenix(true)}
-                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
-              >
-                {isZh ? '唤醒评测引擎' : 'Wake Engine'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEvalViewMode('native');
-                  setNativeTab('eval_runs');
-                }}
-                className="border-border-medium hover:bg-surface-hover rounded-lg border px-3.5 py-1.5 text-xs font-medium"
-              >
-                {isZh ? '切换至评测运行' : 'Open Eval Runs'}
-              </button>
-            </div>
+          <div className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs">
+            <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
+            <span>
+              {phoenixError ||
+                (isZh ? '评测服务正在后台自动唤醒中…' : 'Waking evaluation service automatically…')}
+            </span>
           </div>
         ) : phoenixReachable === 'checking' ? (
           <div className="bg-surface-canvas text-text-secondary flex flex-1 items-center justify-center gap-2 text-xs">
             <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-            <span>{isZh ? '正在检测并唤醒 Phoenix 评测引擎…' : 'Waking Evaluation Engine…'}</span>
+            <span>{isZh ? '正在自动唤醒评测引擎…' : 'Waking Evaluation Engine…'}</span>
           </div>
         ) : (
           <>
             {!frameReady && (
               <div className="bg-surface-canvas text-text-secondary absolute inset-0 z-10 flex items-center justify-center gap-2 text-xs">
                 <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-                <span>{isZh ? '正在加载 Phoenix 评测引擎…' : 'Loading Evaluation Engine…'}</span>
+                <span>{isZh ? '正在加载评测引擎…' : 'Loading Evaluation Engine…'}</span>
               </div>
             )}
             <iframe

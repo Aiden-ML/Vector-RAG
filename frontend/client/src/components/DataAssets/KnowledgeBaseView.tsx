@@ -352,7 +352,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     setRecallRan(true);
     try {
       const apiMode =
-        recallMode === 'vector' ? 'dense' : recallMode === 'bm25' ? 'bm25' : 'hybrid';
+        recallMode === 'vector' ? 'dense' : recallMode === 'bm25' ? 'sparse' : 'hybrid';
       const res = await vectorApi.searchRag({
         query: recallQuery.trim(),
         source_ids: [activeKb.id],
