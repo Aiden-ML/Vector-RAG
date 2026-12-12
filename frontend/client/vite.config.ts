@@ -144,6 +144,7 @@ export default defineConfig(({ command }) => ({
           'assets/rum.*.js',
           'assets/locale-*.js',
           'assets/query-devtools*.js',
+          'assets/spline.*.js',
         ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         /**
@@ -352,17 +353,20 @@ export default defineConfig(({ command }) => ({
 
                   // IMPORTANT: mermaid and ALL its dependencies must be in the same chunk
                   // to avoid initialization order issues. This includes chevrotain, langium,
-                  // dagre-d3-es, and their nested lodash-es dependencies.
+                  // dagre-d3-es, and mermaid's nested lodash-es dependencies (not top-level lodash-es
+                  // used by other vendor packages).
                   if (
                     normalizedId.includes('mermaid') ||
                     normalizedId.includes('dagre-d3-es') ||
                     normalizedId.includes('chevrotain') ||
-                    normalizedId.includes('langium') ||
-                    normalizedId.includes('lodash-es')
+                    normalizedId.includes('langium')
                   ) {
-                    return 'mermaid';
+                    return null;
                   }
 
+                  if (normalizedId.includes('@splinetool')) {
+                    return 'spline';
+                  }
                   if (normalizedId.includes('@codesandbox/sandpack')) {
                     return 'sandpack';
                   }
@@ -687,6 +691,15 @@ export function lazyChunkGuard(): Plugin {
           pending.push(imp);
         }
       }
+      const chainOf = (fileName: string) => {
+        const path = [fileName];
+        let cur = parentOf.get(fileName);
+        while (cur) {
+          path.unshift(cur);
+          cur = parentOf.get(cur);
+        }
+        return path.join(' -> ');
+      };
       const leaks: string[] = [];
       for (const fileName of boot) {
         for (const id of chunks.get(fileName)?.moduleIds ?? []) {
@@ -695,11 +708,11 @@ export function lazyChunkGuard(): Plugin {
           const pkgPath = lastNm >= 0 ? normalized.slice(lastNm) : normalized;
           const match = pkgPath.match(LAZY_ONLY_PACKAGES);
           if (match) {
-            leaks.push(`${match[0].slice(14, -1)} in ${fileName}`);
+            leaks.push(`${match[0].slice(14, -1)} in ${chainOf(fileName)}`);
           }
           const module = normalized.match(LAZY_ONLY_MODULES);
           if (module) {
-            leaks.push(`${module[0].slice(1)} in ${fileName}`);
+            leaks.push(`${module[0].slice(1)} in ${chainOf(fileName)}`);
           }
         }
       }

@@ -133,20 +133,36 @@ export type TFeedback = {
 };
 
 export function toMinimalFeedback(feedback: TFeedback | undefined): TMinimalFeedback | undefined {
-  if (!feedback?.rating || !feedback?.tag || !feedback.tag.key) {
+  if (!feedback?.rating) {
+    return undefined;
+  }
+  const rawTag = feedback.tag as unknown;
+  const tagKey =
+    typeof rawTag === 'string'
+      ? rawTag
+      : rawTag && typeof rawTag === 'object' && 'key' in rawTag
+        ? (rawTag as { key?: string }).key
+        : undefined;
+  if (!tagKey) {
     return undefined;
   }
 
   return {
     rating: feedback.rating,
-    tag: feedback.tag.key,
+    tag: tagKey as TFeedbackTagKey,
     text: feedback.text,
   };
 }
 
-export function getTagByKey(key: TFeedbackTagKey | undefined): TFeedbackTag | undefined {
+export function getTagByKey(
+  key: TFeedbackTagKey | TFeedbackTag | undefined,
+): TFeedbackTag | undefined {
   if (!key) {
     return undefined;
   }
-  return FEEDBACK_TAGS.find((tag) => tag.key === key);
+  const resolvedKey = typeof key === 'string' ? key : key.key;
+  if (!resolvedKey) {
+    return undefined;
+  }
+  return FEEDBACK_TAGS.find((tag) => tag.key === resolvedKey);
 }

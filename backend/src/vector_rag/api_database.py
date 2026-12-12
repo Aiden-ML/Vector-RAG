@@ -415,9 +415,31 @@ async def query(conn_id: UUID, body: SQLRequest, user: User, runtime: Runtime):
     except VectorError as error:
         status = "blocked" if error.code == "sql_blocked" else "failed"
         issue = error
-    except Exception:
+    except Exception as exc:
         status = "failed"
-        issue = VectorError("query_failed", "External database could not complete the query", 502)
+        msg = str(exc).lower()
+        if any(
+            kw in msg
+            for kw in (
+                "unknown column",
+                "does not exist",
+                "syntax error",
+                "undefinedcolumn",
+                "undefinedtable",
+                "invalid input syntax",
+                "grouping error",
+                "ambiguous",
+            )
+        ):
+            issue = VectorError(
+                "sql_query_error",
+                "SQL query failed validation against the database schema",
+                422,
+            )
+        else:
+            issue = VectorError(
+                "query_failed", "External database could not complete the query", 502
+            )
 
     async with runtime.sessions.begin() as session:
         # Revalidate the revision before releasing rows fetched with the old allowlist.

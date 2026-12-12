@@ -174,6 +174,10 @@ export function ModelModal({
         setManualModelName(result.models[0]);
       }
     } else {
+      setProbedModels([]);
+      if (!isEditing) {
+        setSelectedModels([]);
+      }
       setProbeStatus({
         type: 'error',
         message: result.error || '连接探测失败，请检查密钥或网络配置',

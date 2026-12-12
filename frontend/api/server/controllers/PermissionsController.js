@@ -169,6 +169,43 @@ const updateResourcePermissions = async (req, res) => {
       });
     }
 
+    if (resourceType === ResourceType.MCPSERVER) {
+      try {
+        const mcpDoc = await db.findMCPServerByObjectId(resourceId);
+        const serverName = mcpDoc?.serverName;
+        if (serverName) {
+          const { invalidateCachedTools } = require('~/server/services/Config');
+          const { getMCPManager } = require('~/config');
+          const affectedUserIds = new Set(
+            [...results.granted, ...results.revoked]
+              .filter((p) => p.type === PrincipalType.USER && p.id)
+              .map((p) => String(p.id)),
+          );
+          affectedUserIds.add(String(userId));
+          await Promise.all(
+            Array.from(affectedUserIds).map((uid) =>
+              invalidateCachedTools({ userId: uid, serverName }).catch(() => undefined),
+            ),
+          );
+          const revokedMcpUsers = results.revoked
+            .filter((p) => p.type === PrincipalType.USER && p.id)
+            .map((p) => String(p.id));
+          await Promise.all(
+            revokedMcpUsers.map((uid) =>
+              getMCPManager()
+                ?.disconnectUserConnection(uid, serverName)
+                .catch(() => undefined),
+            ),
+          );
+        }
+      } catch (mcpCacheErr) {
+        logger.error(
+          '[PermissionsController] MCP cache invalidation/disconnect failed:',
+          mcpCacheErr,
+        );
+      }
+    }
+
     const isAgentResource =
       resourceType === ResourceType.AGENT || resourceType === ResourceType.REMOTE_AGENT;
     const revokedUserIds = results.revoked

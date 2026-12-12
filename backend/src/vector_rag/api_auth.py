@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from pydantic import Field
 from sqlalchemy import or_, select
 
@@ -150,3 +150,87 @@ async def me(user: User, runtime: Runtime):
         "email": account.email,
         "display_name": account.display_name,
     }
+
+
+class UpdateProfileInput(Input):
+    email: str | None = Field(default=None, min_length=3, max_length=255)
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class ChangePasswordInput(Input):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+@router.patch("/me")
+async def update_me(body: UpdateProfileInput, user: User, runtime: Runtime):
+    async with runtime.sessions.begin() as session:
+        account = await session.scalar(select(UserAccount).where(UserAccount.user_id == user))
+        if account is None:
+            raise VectorError("not_found", "User account not found", 404)
+        if body.email is not None:
+            new_email = body.email.strip().lower()
+            if "@" not in new_email:
+                raise VectorError("invalid_email", "Provide a valid email address", 422)
+            if new_email != account.email:
+                conflict = await session.scalar(
+                    select(UserAccount).where(
+                        UserAccount.email == new_email,
+                        UserAccount.user_id != user,
+                    )
+                )
+                if conflict is not None:
+                    raise VectorError("email_in_use", "Email is already registered", 409)
+                account.email = new_email
+        if body.display_name is not None:
+            cleaned_name = body.display_name.strip()
+            if not cleaned_name:
+                raise VectorError("invalid_display_name", "Display name cannot be empty", 422)
+            account.display_name = cleaned_name
+        await session.flush()
+        return {
+            "user_id": account.user_id,
+            "email": account.email,
+            "display_name": account.display_name,
+        }
+
+
+@router.post("/change-password")
+async def change_password(body: ChangePasswordInput, user: User, runtime: Runtime):
+    async with runtime.sessions.begin() as session:
+        account = await session.scalar(select(UserAccount).where(UserAccount.user_id == user))
+        if account is None:
+            raise VectorError("not_found", "User account not found", 404)
+        if not verify_password(body.current_password, account.password_hash):
+            raise VectorError("invalid_credentials", "Current password is incorrect", 401)
+        account.password_hash = hash_password(body.new_password)
+        await session.flush()
+    return {"status": "updated"}
+
+
+class InternalResetPasswordInput(Input):
+    email: str = Field(min_length=3, max_length=255)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+@router.post("/internal-reset-password")
+async def internal_reset_password(
+    body: InternalResetPasswordInput,
+    runtime: Runtime,
+    x_internal_sync_secret: str | None = Header(default=None, alias="X-Internal-Sync-Secret"),
+):
+    expected = runtime.settings.jwt_secret.get_secret_value() if runtime.settings.jwt_secret else ""
+    if (
+        not expected
+        or not x_internal_sync_secret
+        or not hmac.compare_digest(x_internal_sync_secret, expected)
+    ):
+        raise VectorError("unauthorized", "Invalid internal sync secret", 401)
+    email = body.email.strip().lower()
+    async with runtime.sessions.begin() as session:
+        account = await session.scalar(select(UserAccount).where(UserAccount.email == email))
+        if account is None:
+            return {"status": "not_found"}
+        account.password_hash = hash_password(body.new_password)
+        await session.flush()
+    return {"status": "updated"}

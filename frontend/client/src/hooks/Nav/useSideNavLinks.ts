@@ -1,8 +1,16 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, ArrowRightToLine, Bot, Database } from 'lucide-react';
+import { Activity, ArrowRightToLine, Blocks, Database, Plug } from 'lucide-react';
 import type { EModelEndpoint, TEndpointsConfig, TInterfaceConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
+
+const AgentPanelSwitch = lazyWithRecovery(
+  () => import('~/components/SidePanel/Agents/AgentPanelSwitch'),
+);
+const MCPBuilderPanel = lazyWithRecovery(
+  () => import('~/components/SidePanel/MCPBuilder/MCPBuilderPanel'),
+);
 
 export default function useSideNavLinks({
   hidePanel,
@@ -24,15 +32,23 @@ export default function useSideNavLinks({
       {
         title: 'com_sidepanel_agent_builder',
         label: '',
-        icon: Bot,
-        id: 'vector-agent',
-        onClick: () => navigate('/agent'),
+        icon: Blocks,
+        id: 'agents',
+        Component: AgentPanelSwitch,
+      },
+      {
+        title: 'com_ui_mcp_servers',
+        label: '',
+        icon: Plug,
+        id: 'mcp-builder',
+        Component: MCPBuilderPanel,
       },
       {
         title: 'com_nav_data_assets',
         label: '',
         icon: Database,
         id: 'data-assets',
+        navigates: true,
         onClick: () => navigate('/assets'),
       },
       {
@@ -40,6 +56,7 @@ export default function useSideNavLinks({
         label: '',
         icon: Activity,
         id: 'eval-dashboard',
+        navigates: true,
         onClick: () => navigate('/evals'),
       },
     ];

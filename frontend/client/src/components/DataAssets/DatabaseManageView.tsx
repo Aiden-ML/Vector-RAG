@@ -25,6 +25,7 @@ import {
 import type { DatabaseSource, DataTableAsset, MaskRule, SyncMode } from './types';
 import { AVAILABLE_PROJECTS, AVAILABLE_SUBAGENTS, applyMask } from './data';
 import { DarkCheckbox, DarkSelect, InlineEditableText } from './Controls';
+import { vectorApi, type VectorSQLQueryResult } from '~/services/vectorApi';
 import { cn } from '~/utils';
 
 export type DbSubTab = 'schema' | 'sync' | 'sql' | 'permissions';
@@ -112,7 +113,9 @@ const DatabaseManageView = memo(function DatabaseManageView({
   const [syncingSourceId, setSyncingSourceId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sqlText, setSqlText] = useState('');
-  const [sqlStatus, setSqlStatus] = useState<'idle' | 'ok' | 'blocked'>('idle');
+  const [sqlStatus, setSqlStatus] = useState<'idle' | 'running' | 'ok' | 'blocked' | 'error'>('idle');
+  const [sqlResult, setSqlResult] = useState<VectorSQLQueryResult | null>(null);
+  const [sqlError, setSqlError] = useState<string | null>(null);
   const [newTplName, setNewTplName] = useState('');
   const [newTplSql, setNewTplSql] = useState('');
   const [dbRoleMatrix, setDbRoleMatrix] = useState(DB_ROLE_PERMISSIONS_DEFAULT);
@@ -184,22 +187,98 @@ const DatabaseManageView = memo(function DatabaseManageView({
     });
   }, [activeSource, tableSearch, tableFilter]);
 
-  const handleSyncOrReconnect = (src: DatabaseSource, customHost?: string) => {
+  // Hydrate real table columns from backend schema when opening a table with empty columns (DATA-03)
+  useEffect(() => {
+    if (!activeSource || !activeTable || activeTable.columns.length > 0) return;
+    let cancelled = false;
+    void vectorApi
+      .getDbSchema(activeSource.id)
+      .then((schema) => {
+        if (cancelled || !schema?.tables) return;
+        const matched = schema.tables.find(
+          (t) => `${t.schema_name}.${t.table_name}` === activeTable.name || t.table_name === activeTable.name,
+        );
+        if (!matched || !Array.isArray(matched.columns) || matched.columns.length === 0) return;
+        onUpdateTable(activeTable.id, (tbl) => ({
+          ...tbl,
+          columns: matched.columns.map((c) => ({
+            name: c.name,
+            dataType: c.data_type || 'text',
+            alias: c.name,
+            comment: '',
+            nullRatePct: 0,
+            maskRule: 'none',
+          })),
+        }));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSource?.id, activeTable?.id, activeTable?.columns.length, activeTable?.name, onUpdateTable]);
+
+  const handleSyncOrReconnect = async (src: DatabaseSource, customHost?: string) => {
     setSyncingSourceId(src.id);
     setFeedback(null);
-    const id = window.setTimeout(() => {
+    try {
+      const probe = await vectorApi.probeDbConnection(src.id);
+      if (probe && probe.ok === false) {
+        onUpdateSource(src.id, (s) => ({
+          ...s,
+          status: 'disconnected',
+          lastError: probe.message || '数据库连通性探测失败',
+        }));
+        setFeedback(`连接失败：${probe.message || '数据库不可达'}`);
+        return;
+      }
+      const schema = await vectorApi.getDbSchema(src.id, true).catch(() => null);
+      onUpdateSource(src.id, (s) => {
+        const schemaTables = schema?.tables || [];
+        const updatedTables = s.tables.map((t) => {
+          const hit = schemaTables.find(
+            (st) => `${st.schema_name}.${st.table_name}` === t.name || st.table_name === t.name,
+          );
+          if (!hit || !Array.isArray(hit.columns) || hit.columns.length === 0) return t;
+          const existingMap = new Map(t.columns.map((c) => [c.name, c]));
+          return {
+            ...t,
+            columns: hit.columns.map((c) => {
+              const prev = existingMap.get(c.name);
+              return (
+                prev || {
+                  name: c.name,
+                  dataType: c.data_type || 'text',
+                  alias: c.name,
+                  comment: '',
+                  nullRatePct: 0,
+                  maskRule: 'none' as MaskRule,
+                }
+              );
+            }),
+          };
+        });
+        return {
+          ...s,
+          host: customHost?.trim() || s.host,
+          status: 'online',
+          lastError: undefined,
+          lastSyncAt: '刚刚',
+          lastSyncDurationSec: Number(((probe?.latency_ms || 0) / 1000).toFixed(2)),
+          tables: updatedTables,
+        };
+      });
+      setFeedback(`${src.name} 已连通并完成表结构同步`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '数据库连通性探测失败';
       onUpdateSource(src.id, (s) => ({
         ...s,
-        host: customHost?.trim() || s.host,
-        status: 'online',
-        lastError: undefined,
-        lastSyncAt: '刚刚',
-        lastSyncDurationSec: 0.8,
+        status: 'disconnected',
+        lastError: msg,
       }));
+      setFeedback(`同步失败：${msg}`);
+    } finally {
       setSyncingSourceId(null);
-      setFeedback(`${src.name} 已连通并完成表结构同步`);
-    }, 600);
-    timersRef.current.push(id);
+    }
   };
 
   const applyBatchAutoMask = (tableIds: string[]) => {
@@ -429,13 +508,25 @@ const DatabaseManageView = memo(function DatabaseManageView({
     allSourceTemplates[0]?.sql ||
     `SELECT * FROM ${previewTargetTable?.name ?? 'table'} LIMIT 20;`;
 
-  const handleRunSql = () => {
+  const handleRunSql = async () => {
     const upper = effectiveSql.trim().toUpperCase();
     if (/\b(DROP|DELETE|UPDATE|INSERT|ALTER|TRUNCATE)\b/.test(upper)) {
       setSqlStatus('blocked');
+      setSqlError('已拦截非只读写操作');
+      setSqlResult(null);
       return;
     }
-    setSqlStatus('ok');
+    setSqlStatus('running');
+    setSqlError(null);
+    try {
+      const res = await vectorApi.runDbQuery(activeSource.id, effectiveSql.trim());
+      setSqlResult(res);
+      setSqlStatus('ok');
+    } catch (err) {
+      setSqlResult(null);
+      setSqlError(err instanceof Error ? err.message : '只读 SQL 执行失败');
+      setSqlStatus('error');
+    }
   };
 
   // =========================================================================
@@ -1104,40 +1195,45 @@ const DatabaseManageView = memo(function DatabaseManageView({
               className="border-border-light bg-surface-primary/70 text-text-primary w-full rounded-xl border p-3 font-mono text-xs leading-relaxed focus:outline-none"
             />
 
-            {sqlStatus === 'blocked' && (
+            {(sqlStatus === 'blocked' || sqlStatus === 'error') && (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
-                已拦截非只读写操作
+                {sqlError || '已拦截非只读写操作'}
               </div>
             )}
 
-            {sqlStatus === 'ok' && previewTargetTable && (
+            {sqlStatus === 'ok' && sqlResult && (
               <div className="border-border-light bg-surface-primary/40 rounded-xl border p-3">
                 <div className="mb-2 flex items-center justify-between text-xs text-emerald-400">
-                  <span>✓ {previewTargetTable.sampleRows.length} 行（脱敏生效）</span>
-                  <span className="font-mono">36ms</span>
+                  <span>✓ {sqlResult.row_count} 行（后端真实只读查询）</span>
+                  <span className="font-mono">{sqlResult.duration_ms}ms</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left font-mono text-xs">
                     <thead>
                       <tr className="border-border-light text-text-tertiary border-b">
-                        {previewTargetTable.columns.map((c) => (
-                          <th key={c.name} className="px-2.5 py-1.5 whitespace-nowrap">
-                            {c.name}
+                        {sqlResult.columns.map((col) => (
+                          <th key={col} className="px-2.5 py-1.5 whitespace-nowrap">
+                            {col}
                           </th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="divide-border-light/40 divide-y">
-                      {previewTargetTable.sampleRows.map((row, idx) => (
+                      {sqlResult.rows.map((row, idx) => (
                         <tr key={idx}>
-                          {previewTargetTable.columns.map((c) => (
-                            <td
-                              key={c.name}
-                              className="text-text-secondary px-2.5 py-2 whitespace-nowrap"
-                            >
-                              {applyMask(row[c.name] ?? '-', c.maskRule)}
-                            </td>
-                          ))}
+                          {sqlResult.columns.map((col, colIdx) => {
+                            const val = Array.isArray(row)
+                              ? row[colIdx]
+                              : (row as Record<string, unknown>)[col];
+                            return (
+                              <td
+                                key={col}
+                                className="text-text-secondary px-2.5 py-2 whitespace-nowrap"
+                              >
+                                {val === null || val === undefined ? '-' : String(val)}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>

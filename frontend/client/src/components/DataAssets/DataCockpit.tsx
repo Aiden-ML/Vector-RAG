@@ -111,9 +111,9 @@ const DataCockpit = memo(function DataCockpit({
     const mcpOnline = mcpList.filter((m) => m.status === 'online').length;
 
     const totalCalls7d = kbCalls7d + dbCalls7d + mcpCalls7d;
-    const ragSharePct = totalCalls7d > 0 ? Math.round((kbCalls7d / totalCalls7d) * 100) : 34;
-    const sqlSharePct = totalCalls7d > 0 ? Math.round((dbCalls7d / totalCalls7d) * 100) : 33;
-    const mcpSharePct = Math.max(0, 100 - ragSharePct - sqlSharePct);
+    const ragSharePct = totalCalls7d > 0 ? Math.round((kbCalls7d / totalCalls7d) * 100) : 0;
+    const sqlSharePct = totalCalls7d > 0 ? Math.round((dbCalls7d / totalCalls7d) * 100) : 0;
+    const mcpSharePct = totalCalls7d > 0 ? Math.max(0, 100 - ragSharePct - sqlSharePct) : 0;
 
     const currentTrend = state.trends[timeRange];
     const latestPoint = currentTrend[currentTrend.length - 1];

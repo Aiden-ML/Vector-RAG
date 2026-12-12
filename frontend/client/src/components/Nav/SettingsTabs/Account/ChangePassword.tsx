@@ -10,7 +10,9 @@ import {
   Spinner,
   useToastContext,
 } from '@librechat/client';
+import { request } from 'librechat-data-provider';
 import { useAuthContext } from '~/hooks';
+import { getVectorJwtToken, vectorApi } from '~/services/vectorApi';
 
 const MIN_PASSWORD_LEN = 8;
 
@@ -29,6 +31,7 @@ export default function ChangePassword() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [nodeUpdated, setNodeUpdated] = useState(false);
 
   const tooShort = newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LEN;
   const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
@@ -44,6 +47,7 @@ export default function ChangePassword() {
     setNewPassword('');
     setConfirmPassword('');
     setErrorMsg('');
+    setNodeUpdated(false);
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -52,20 +56,27 @@ export default function ChangePassword() {
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await fetch('/api/user/password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
+      if (!nodeUpdated) {
+        await request.post('/api/user/password', {
           currentPassword,
           newPassword,
-        }),
-      });
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(
-          errData.message || (isZh ? '修改密码失败，请检查当前密码' : 'Failed to change password'),
-        );
+        });
+        setNodeUpdated(true);
+      }
+      if (getVectorJwtToken()) {
+        try {
+          await vectorApi.authChangePassword({
+            current_password: currentPassword,
+            new_password: newPassword,
+          });
+        } catch (vecErr) {
+          const vecMsg = vecErr instanceof Error ? vecErr.message : String(vecErr);
+          throw new Error(
+            isZh
+              ? `主账号密码已更新，但 Vector API 密码同步失败（${vecMsg}）。请确认 Vector 后端可用后再次点击确认以完成同步。`
+              : `Account password updated, but Vector API sync failed (${vecMsg}). Please retry once Vector API is available.`,
+          );
+        }
       }
       resetForm();
       setOpen(false);

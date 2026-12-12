@@ -193,7 +193,7 @@ export function useAgentItems({
   const { contextFiles, knowledgeFiles, codeFiles } = useAgentFileEntries();
 
   const agentActions = useMemo(
-    () => (actions ?? []).filter((a) => a.agent_id === agentId),
+    () => (Array.isArray(actions) ? actions.filter((a) => a.agent_id === agentId) : []),
     [actions, agentId],
   );
 
@@ -201,9 +201,9 @@ export function useAgentItems({
     () =>
       buildCatalog({
         agentsConfig: { capabilities: agentsConfig?.capabilities ?? [] },
-        regularTools: regularTools ?? [],
+        regularTools: Array.isArray(regularTools) ? regularTools : [],
         mcpServersMap: mcpServersMap ?? new Map(),
-        skills,
+        skills: Array.isArray(skills) ? skills : [],
         actions: agentActions,
         permissions: {
           mcp: hasMcpAccess,

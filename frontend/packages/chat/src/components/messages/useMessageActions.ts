@@ -150,7 +150,14 @@ export default function useMessageActions(props: TMessageActions): MessageAction
           if (!data.feedback) {
             setFeedback(undefined);
           } else {
-            const tag = getTagByKey(data.feedback?.tag ?? undefined);
+            const rawTag = data.feedback?.tag as unknown;
+            const resolvedKey =
+              typeof rawTag === 'string'
+                ? rawTag
+                : rawTag && typeof rawTag === 'object' && 'key' in rawTag
+                  ? (rawTag as { key?: string }).key
+                  : undefined;
+            const tag = getTagByKey(resolvedKey as any) ?? newFeedback?.tag;
             setFeedback({
               rating: data.feedback.rating,
               tag,

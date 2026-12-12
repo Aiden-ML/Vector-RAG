@@ -16,16 +16,30 @@ export default function ModelsPanel() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<CustomModelItem | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [backendOffline, setBackendOffline] = useState(false);
+  const [waking, setWaking] = useState(false);
 
-  const reloadModels = useCallback(async () => {
+  const reloadModels = useCallback(async (triggerWake = false) => {
     try {
+      if (triggerWake) {
+        setWaking(true);
+        await fetch('/api/services/vector-api/wake', { method: 'POST' }).catch(() => undefined);
+      }
       const list = await fetchServerModels();
       setModels(list);
+      setBackendOffline(false);
     } catch (err) {
-      showToast({
-        message: `加载模型列表失败：${err instanceof Error ? err.message : String(err)}`,
-        status: 'error',
-      });
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('502') || msg.includes('503') || msg.includes('Failed to fetch')) {
+        setBackendOffline(true);
+      } else {
+        showToast({
+          message: `加载模型列表失败：${msg}`,
+          status: 'error',
+        });
+      }
+    } finally {
+      setWaking(false);
     }
   }, [showToast]);
 
@@ -173,6 +187,25 @@ export default function ModelsPanel() {
           添加模型
         </button>
       </div>
+
+      {backendOffline && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+          <div className="text-text-primary">
+            <span className="font-medium">Vector 后端模型服务当前未连接或处于休眠状态</span>
+            <span className="text-text-secondary ml-1.5">
+              （需启动 8000 端口后端服务以读写持久化模型列表）
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={waking}
+            onClick={() => void reloadModels(true)}
+            className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {waking ? '唤醒中…' : '唤醒并重试'}
+          </button>
+        </div>
+      )}
 
       {/* Model List */}
       <div className="border-border-light border-t">

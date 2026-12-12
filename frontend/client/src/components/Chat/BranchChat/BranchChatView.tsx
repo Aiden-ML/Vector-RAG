@@ -86,6 +86,10 @@ const BranchChatView = memo(function BranchChatView({ session, onExit }: BranchC
   const [isSending, setIsSending] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** Unique session ID per branch mount so re-entering a blank branch never reuses stale server history (CHAT-02). */
+  const branchSessionIdRef = useRef<string>(
+    `branch-${session.sourceConversationId || 'chat'}-${session.anchorMessageId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+  );
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -113,11 +117,18 @@ const BranchChatView = memo(function BranchChatView({ session, onExit }: BranchC
 
     try {
       const { vectorApi } = await import('~/services/vectorApi');
+      // Include prior snapshot context up to the branch anchor on the first branch turn (CHAT-01)
+      let outgoingMessage = text;
+      if (branchTurns.length === 0 && session.snapshotMessages.length > 0) {
+        const snapshotTranscript = session.snapshotMessages
+          .map((m) => `${m.isCreatedByUser ? '用户' : '助手'}: ${m.text}`)
+          .join('\n');
+        outgoingMessage =
+          `[原对话截至分支节点的上下文]\n${snapshotTranscript}\n\n[当前分支问题]\n${text}`;
+      }
       const data = await vectorApi.agentChat({
-        message: text,
-        session_id: session.sourceConversationId
-          ? `branch-${session.sourceConversationId}-${session.anchorMessageId}`
-          : undefined,
+        message: outgoingMessage,
+        session_id: branchSessionIdRef.current,
       });
 
       setBranchTurns((prev) => [

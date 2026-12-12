@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { QueryKeys } from 'librechat-data-provider';
+import { QueryKeys, request } from 'librechat-data-provider';
 import {
   Button,
   Input,
@@ -15,6 +15,7 @@ import {
 import type { TUser } from 'librechat-data-provider';
 import { useGetUserQuery } from '~/data-provider';
 import { useAuthContext } from '~/hooks';
+import { getVectorJwtToken, vectorApi } from '~/services/vectorApi';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -51,15 +52,9 @@ export default function BoundEmail() {
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await fetch('/api/user/email', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: trimmedDraft }),
-      });
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(errData.message || (isZh ? '更新邮箱失败' : 'Failed to update email'));
+      await request.patch('/api/user/email', { email: trimmedDraft });
+      if (getVectorJwtToken()) {
+        await vectorApi.authUpdateMe({ email: trimmedDraft }).catch(() => undefined);
       }
       await client.cancelQueries([QueryKeys.user]);
       client.setQueryData<TUser>([QueryKeys.user], (current) =>

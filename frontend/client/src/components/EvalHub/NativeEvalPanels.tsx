@@ -57,6 +57,12 @@ export function NativeTelemetryPanel() {
     loadData();
   }, [loadData]);
 
+  const kindFilterRef = useRef(kindFilter);
+  kindFilterRef.current = kindFilter;
+
+  const getTraceId = (t?: TraceSummary | TraceDetail | null): string =>
+    (t as (TraceSummary & { trace_id?: string }) | null)?.trace_id || t?.id || '';
+
   useEffect(() => {
     abortRef.current?.abort();
     const ctrl = new AbortController();
@@ -68,8 +74,16 @@ export function NativeTelemetryPanel() {
         {
           onEvent: (event, data) => {
             if (event === 'trace' && data && typeof data === 'object') {
-              const item = data as TraceSummary;
-              setTraces((prev) => [item, ...prev.filter((t) => t.id !== item.id)].slice(0, 100));
+              const item = data as TraceSummary & { trace_id?: string };
+              const activeKind = kindFilterRef.current;
+              if (activeKind && item.kind !== activeKind) {
+                return;
+              }
+              const itemId = getTraceId(item);
+              if (!itemId) return;
+              setTraces((prev) =>
+                [item, ...prev.filter((t) => getTraceId(t) !== itemId)].slice(0, 100),
+              );
             }
           },
           onError: () => setLiveConnected(false),
@@ -197,33 +211,37 @@ export function NativeTelemetryPanel() {
                   </td>
                 </tr>
               ) : (
-                traces.map((t) => (
-                  <tr
-                    key={t.id}
-                    onClick={() => openTrace(t.id)}
-                    className={`cursor-pointer hover:bg-surface-hover ${
-                      selectedTrace?.id === t.id ? 'bg-surface-hover' : ''
-                    }`}
-                  >
-                    <td className="px-3 py-2 font-mono">{t.kind}</td>
-                    <td className="max-w-[260px] truncate px-3 py-2">{t.query}</td>
-                    <td className="px-3 py-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 ${
-                          t.status === 'succeeded'
-                            ? 'bg-emerald-500/15 text-emerald-500'
-                            : 'bg-amber-500/15 text-amber-500'
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">{t.latency_ms} ms</td>
-                    <td className="px-3 py-2">
-                      {t.citation_count} / {t.tool_count}
-                    </td>
-                  </tr>
-                ))
+                traces.map((t, idx) => {
+                  const tid = getTraceId(t);
+                  const selectedId = getTraceId(selectedTrace);
+                  return (
+                    <tr
+                      key={tid || `trace-${idx}`}
+                      onClick={() => tid && openTrace(tid)}
+                      className={`cursor-pointer hover:bg-surface-hover ${
+                        selectedId && selectedId === tid ? 'bg-surface-hover' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-2 font-mono">{t.kind}</td>
+                      <td className="max-w-[260px] truncate px-3 py-2">{t.query}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded px-1.5 py-0.5 ${
+                            t.status === 'succeeded'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-amber-500/15 text-amber-500'
+                          }`}
+                        >
+                          {t.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">{t.latency_ms} ms</td>
+                      <td className="px-3 py-2">
+                        {t.citation_count} / {t.tool_count}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -540,16 +558,20 @@ export function NativeEvalComparePanel() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    vectorApi.listEvalRuns(50).then((list) => {
-      setRuns(list);
-      if (list.length >= 2) {
-        setRunA(list[1].eval_id || list[1].id || '');
-        setRunB(list[0].eval_id || list[0].id || '');
-      }
-    });
+    vectorApi
+      .listEvalRuns(50)
+      .then((list) => {
+        setRuns(list);
+        if (list.length >= 2) {
+          setRunA(list[1].eval_id || list[1].id || '');
+          setRunB(list[0].eval_id || list[0].id || '');
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : '加载评测记录失败'));
   }, []);
 
   const handleCompare = async () => {
+    setResult(null);
     if (!runA || !runB || runA === runB) {
       setError('请选择两条不同的评测记录进行 A/B 对比');
       return;
@@ -558,9 +580,15 @@ export function NativeEvalComparePanel() {
     try {
       setResult(await vectorApi.compareEvalRuns(runA, runB));
     } catch (e) {
+      setResult(null);
       setError(e instanceof Error ? e.message : '对比失败');
     }
   };
+
+  const fmtScore = (v: number | null | undefined) =>
+    typeof v === 'number' && Number.isFinite(v) ? v.toFixed(4) : '—';
+  const fmtDelta = (v: number | null | undefined) =>
+    typeof v === 'number' && Number.isFinite(v) ? (v >= 0 ? `+${v.toFixed(4)}` : v.toFixed(4)) : '—';
 
   return (
     <div className="space-y-4 overflow-auto p-5 text-text-primary">
@@ -568,7 +596,11 @@ export function NativeEvalComparePanel() {
         <GitCompare className="h-4 w-4 text-emerald-500" />
         <select
           value={runA}
-          onChange={(e) => setRunA(e.target.value)}
+          onChange={(e) => {
+            setRunA(e.target.value);
+            setResult(null);
+            setError(null);
+          }}
           className="rounded-lg border border-border-medium bg-surface-primary px-3 py-1.5"
         >
           <option value="">选择基线 Run A</option>
@@ -584,7 +616,11 @@ export function NativeEvalComparePanel() {
         <span>VS</span>
         <select
           value={runB}
-          onChange={(e) => setRunB(e.target.value)}
+          onChange={(e) => {
+            setRunB(e.target.value);
+            setResult(null);
+            setError(null);
+          }}
           className="rounded-lg border border-border-medium bg-surface-primary px-3 py-1.5"
         >
           <option value="">选择候选 Run B</option>
@@ -624,19 +660,21 @@ export function NativeEvalComparePanel() {
               {result.comparisons.map((c) => (
                 <tr key={c.metric}>
                   <td className="px-4 py-2 font-mono">{c.metric}</td>
-                  <td className="px-4 py-2">{c.value_a.toFixed(4)}</td>
-                  <td className="px-4 py-2">{c.value_b.toFixed(4)}</td>
-                  <td className="px-4 py-2 font-mono">
-                    {c.delta >= 0 ? `+${c.delta.toFixed(4)}` : c.delta.toFixed(4)}
-                  </td>
+                  <td className="px-4 py-2">{fmtScore(c.value_a)}</td>
+                  <td className="px-4 py-2">{fmtScore(c.value_b)}</td>
+                  <td className="px-4 py-2 font-mono">{fmtDelta(c.delta)}</td>
                   <td className="px-4 py-2">
-                    {c.improved ? (
+                    {c.improved === true ? (
                       <span className="inline-flex items-center gap-1 text-emerald-500">
                         <CheckCircle2 className="h-3.5 w-3.5" /> 提升
                       </span>
-                    ) : (
+                    ) : c.improved === false ? (
                       <span className="inline-flex items-center gap-1 text-red-400">
                         <XCircle className="h-3.5 w-3.5" /> 回归
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-text-secondary">
+                        无变化 / 缺测
                       </span>
                     )}
                   </td>
@@ -661,30 +699,44 @@ export function NativeVersionGatePanel() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    vectorApi.listDocuments({ limit: 100 }).then((list) => {
-      setDocs(list);
-      if (list.length > 0) setDocId(list[0].id);
-    });
+    vectorApi
+      .listDocuments({ limit: 100 })
+      .then((list) => {
+        setDocs(list);
+        if (list.length > 0) setDocId(list[0].id);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : '加载文档列表失败'));
   }, []);
 
   useEffect(() => {
     if (!docId) return;
-    vectorApi.listDocVersions(docId).then((vs) => {
-      setVersions(vs);
-      if (vs.length > 0) setVersion(vs[0].version);
-    });
+    vectorApi
+      .listDocVersions(docId)
+      .then((vs) => {
+        setVersions(vs);
+        if (vs.length > 0) setVersion(vs[0].version);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : '加载文档版本失败'));
   }, [docId]);
 
+  const selectedVersionObj = versions.find((v) => v.version === version);
+  const isAlreadyPublished = selectedVersionObj?.status === 'published';
+
   const runGate = async () => {
-    if (!docId) return;
+    if (!docId || isAlreadyPublished) return;
     setRunning(true);
     setError(null);
+    setResult(null);
     try {
       const res = await vectorApi.runVersionGate(docId, version, {
         auto_decide: autoDecide,
       });
       setResult(res);
+      // Refresh versions so published/rejected status updates immediately
+      const vs = await vectorApi.listDocVersions(docId).catch(() => null);
+      if (vs) setVersions(vs);
     } catch (e) {
+      setResult(null);
       setError(e instanceof Error ? e.message : '门禁评测执行失败');
     } finally {
       setRunning(false);
@@ -728,11 +780,11 @@ export function NativeVersionGatePanel() {
         </label>
         <button
           type="button"
-          disabled={running || !docId}
+          disabled={running || !docId || isAlreadyPublished}
           onClick={runGate}
           className="rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
         >
-          {running ? '执行门禁中...' : '运行版本发布门禁'}
+          {isAlreadyPublished ? '该版本已发布' : running ? '执行门禁中...' : '运行版本发布门禁'}
         </button>
       </div>
 

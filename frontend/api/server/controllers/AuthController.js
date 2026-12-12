@@ -203,13 +203,85 @@ const resetPasswordRequestController = async (req, res) => {
   }
 };
 
-const resetPasswordController = createResetPasswordController({
+const baseResetPasswordController = createResetPasswordController({
   resetPassword,
   deleteAllUserSessions,
   deletePasskeysByUser,
   awaitAuthUserDocEviction,
   updateUser,
 });
+
+const resetPasswordController = async (req, res) => {
+  const originalStatus = res.status.bind(res);
+  const originalJson = res.json.bind(res);
+  let capturedStatus = 200;
+  let capturedBody = null;
+  let intercepted = false;
+
+  res.status = (code) => {
+    capturedStatus = code;
+    return originalStatus(code);
+  };
+  res.json = (body) => {
+    capturedBody = body;
+    intercepted = true;
+    return res;
+  };
+
+  await baseResetPasswordController(req, res);
+
+  res.status = originalStatus;
+  res.json = originalJson;
+
+  if (!intercepted) {
+    return;
+  }
+
+  if (capturedStatus >= 200 && capturedStatus < 300 && req.body?.userId && req.body?.password) {
+    try {
+      const user = await getUserById(req.body.userId, 'email');
+      if (user?.email) {
+        try {
+          const { ensureServiceAwake } = require('~/server/middleware/onDemandServiceManager');
+          await ensureServiceAwake('vector');
+        } catch {
+          // ignore if service manager unavailable
+        }
+        const vectorBaseUrl = (process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(
+          /\/$/,
+          '',
+        );
+        const secret =
+          process.env.VRAG_JWT_SECRET ||
+          process.env.JWT_SECRET ||
+          'vector-rag-local-dev-jwt-secret-change-me-32b';
+        const syncRes = await fetch(`${vectorBaseUrl}/v1/auth/internal-reset-password`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Internal-Sync-Secret': secret,
+          },
+          body: JSON.stringify({
+            email: user.email,
+            new_password: req.body.password,
+          }),
+        });
+        if (!syncRes.ok) {
+          logger.warn('[resetPasswordController] Vector API password sync failed', {
+            status: syncRes.status,
+          });
+        }
+      }
+    } catch (syncErr) {
+      logger.warn(
+        '[resetPasswordController] Vector API password sync error',
+        syncErr?.message || syncErr,
+      );
+    }
+  }
+
+  return originalStatus(capturedStatus).json(capturedBody);
+};
 
 const refreshLocalSession = createLocalRefreshHandler({
   getAppConfig,
