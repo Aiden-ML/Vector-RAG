@@ -117,8 +117,9 @@ const DataCockpit = memo(function DataCockpit({
 
     const currentTrend = state.trends[timeRange];
     const latestPoint = currentTrend[currentTrend.length - 1];
-    const qualityPassPct = latestPoint?.qualityPassPct ?? 92;
-    const freshnessPct = latestPoint?.freshnessPct ?? 89;
+    const hasAssets = docCount > 0 || allTables.length > 0;
+    const qualityPassPct = latestPoint?.qualityPassPct ?? (hasAssets ? 100 : 0);
+    const freshnessPct = latestPoint?.freshnessPct ?? (hasAssets ? 100 : 0);
     const latestIngested = (latestPoint?.newChunks ?? 0) + (latestPoint?.syncedRowsK ?? 0);
 
     return {
@@ -312,9 +313,9 @@ const DataCockpit = memo(function DataCockpit({
                       {metrics.docCount}
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-text-tertiary text-xs">占用空间</span>
-                    <span className="text-text-secondary font-mono text-xs tabular-nums">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-text-tertiary shrink-0 text-xs whitespace-nowrap">占用空间</span>
+                    <span className="text-text-secondary font-mono text-xs whitespace-nowrap tabular-nums">
                       {metrics.kbStorageLabel}
                     </span>
                   </div>
