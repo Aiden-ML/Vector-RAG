@@ -57,3 +57,37 @@ def test_order_query_uses_the_fixture_primary_key(gateway):
         "connection_id": "demo-orders",
         "sql": "SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'",
     }
+
+
+@pytest.mark.parametrize(
+    ("prompt", "tool_name", "arguments", "label"),
+    [
+        ("List Phoenix tools", "list_tools", {}, "Phoenix tool catalog"),
+        (
+            "Read https://www.iana.org/help/example-domains",
+            "vector_fetch_webpage",
+            {"url": "https://www.iana.org/help/example-domains"},
+            "IANA reference page",
+        ),
+    ],
+)
+def test_demo_tool_reports_the_current_result(gateway, prompt, tool_name, arguments, label):
+    request = {
+        "messages": [{"role": "user", "content": prompt}],
+        "tools": [{"function": {"name": tool_name}}],
+    }
+
+    _, [call] = gateway["_decide_response"](request)
+    assert call["function"]["name"] == tool_name
+    assert json.loads(call["function"]["arguments"]) == arguments
+
+    request["messages"].extend(
+        [
+            {"role": "assistant", "tool_calls": [call]},
+            {"role": "tool", "name": tool_name, "content": "Result from the current tool call"},
+        ]
+    )
+    response, calls = gateway["_decide_response"](request)
+
+    assert calls is None
+    assert response == f"{label}: Result from the current tool call"

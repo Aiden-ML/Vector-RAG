@@ -11,7 +11,7 @@ Start the demo with the [root quick start](../README.md#run-the-local-demo). Use
 | 5. Agent and skill | Open the Vector Agent workspace and bind the demo knowledge base and database. Select the built-in `sql-analytics` Skill. Ask “Look up SO-1042 in the database and find the approval policy.” | Inspect the selected assets, tool steps, and citations. Use [order-review](skills/order-review/SKILL.md) as a template for an additional Skill. |
 | 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
 | 7. Phoenix dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
-| 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. Use a trace-analysis draft and inspect the tool actions. Enable web access only for a configured demo provider, and ask it to read the IANA example-domain help page. | The assistant operates on the current project. A web-capable runtime can fetch the public page with its normal permissions. |
+| 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. For the fixture, ask “List Phoenix tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the Phoenix tool catalog. Native web access requires the selected model transport to provide a web capability. |
 | 9. External observability | If you have a Langfuse project, configure its region and credentials in the evaluation dashboard and run a new test conversation. | Check the new session in your own Langfuse workspace. This step uses your optional external credentials. |
 
 ## Connect the example database
@@ -44,6 +44,10 @@ uv run python ../examples/check_sap_mcp.py
 ```
 
 The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, start `python examples/sap_mcp.py` independently with a temporary `VECTOR_DEMO_SAP_TOKEN`. Export the same token when running the check. It verifies HTTP 401 without the token and a successful MCP tool call with it. Use this mode with the direct check. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
+
+## Try the Agent web tool
+
+In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/help/example-domains`. Inspect the `vector_fetch_webpage` step. The step reports the HTTP status and text length when DNS resolves the reference page to an allowed public address.
 
 ## Run the automated backend walkthrough
 
