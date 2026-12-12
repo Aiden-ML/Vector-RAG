@@ -138,8 +138,8 @@
 #      REDIS_HOST: redis
 #      REDIS_PORT: 6379
 #      REDIS_PASSWORD: RedisChangeMe
-#      LANGFUSE_PUBLIC_KEY: pk-lf-RandomStringFromLangfuseWebInterface
-#      LANGFUSE_SECRET_KEY: sk-lf-RandomStringFromLangfuseWebInterface
+#      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+#      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
 #      LANGFUSE_HOST: http://langfuse-server:3000
 
 # # ADD LITELLM CACHING
