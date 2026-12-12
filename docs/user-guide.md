@@ -18,6 +18,7 @@ Open the **Evaluation Dashboard** to review traces, datasets, experiments, and e
 
 The dashboard can save and verify an external Langfuse connection. Select the
 region that issued the project keys. A successful connection test confirms
-access to the Langfuse project. Open Phoenix to inspect traces from the Vector
-chat and retrieval pipeline. Those traces currently use the Phoenix
-collector.
+access to the Langfuse project. When the operator enables the
+[Langfuse relay](environment.md#enable-optional-langfuse-export), new runs
+send timing, status, and counts to Langfuse. Open Phoenix to inspect
+the full traces, including the query and answer.

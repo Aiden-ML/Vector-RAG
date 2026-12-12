@@ -20,7 +20,13 @@ def main() -> None:
     if existing:
         raise SystemExit(f"Existing files preserved: {', '.join(existing)}")
     secret = secrets.token_hex(32)
-    write_env(paths[0], {"VRAG_JWT_SECRET": secret})
+    write_env(
+        paths[0],
+        {
+            "VRAG_JWT_SECRET": secret,
+            "VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT": "http://web:3080/internal/vector/langfuse/v1/traces",
+        },
+    )
     write_env(
         paths[1],
         {

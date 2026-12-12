@@ -26,6 +26,7 @@ from .contracts import (
     VectorTraceDetail,
     VectorTraceSummary,
 )
+from .langfuse import open_langfuse_provider, record_langfuse_span
 
 log = logging.getLogger(__name__)
 TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}")
@@ -115,6 +116,11 @@ class VectorTelemetryHub:
         self._subscribers: dict[str, set[asyncio.Queue[dict]]] = {}
         self._otel_provider: TracerProvider | None = None
         self._otel_tracer = None
+        self._langfuse_provider: TracerProvider | None = None
+        try:
+            self._langfuse_provider = open_langfuse_provider(platform.settings)
+        except Exception as exc:
+            log.warning("Langfuse exporter disabled (%s)", type(exc).__name__)
         endpoint = platform.settings.phoenix_collector_endpoint
         if platform.settings.telemetry_enabled and endpoint:
             try:
@@ -140,6 +146,9 @@ class VectorTelemetryHub:
         if self._otel_provider is not None:
             with suppress(Exception):
                 self._otel_provider.shutdown()
+        if self._langfuse_provider is not None:
+            with suppress(Exception):
+                self._langfuse_provider.shutdown()
 
     def _emit_otel(
         self,
@@ -269,6 +278,8 @@ class VectorTelemetryHub:
                 await session.refresh(row)
                 summary = _row_to_summary(row)
             self._broadcast(user_id, summary.model_dump(mode="json"))
+            if self._langfuse_provider is not None:
+                record_langfuse_span(self._langfuse_provider, summary)
             return summary
         except Exception as exc:
             log.warning("Vector telemetry write skipped (%s)", type(exc).__name__)

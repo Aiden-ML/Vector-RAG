@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     evaluation_token: SecretStr | None = None
     metrics_token: SecretStr | None = None
     telemetry_enabled: bool = True
+    langfuse_relay_endpoint: str | None = None
     phoenix_collector_endpoint: str | None = None
     phoenix_project_name: str = "vector-rag"
     phoenix_api_url: str | None = None
@@ -97,6 +98,7 @@ class Settings(BaseSettings):
                     for u in (
                         self.llm_base_url,
                         self.rerank_base_url,
+                        self.langfuse_relay_endpoint,
                         self.phoenix_collector_endpoint,
                         self.phoenix_api_url,
                     )
@@ -138,6 +140,8 @@ class Settings(BaseSettings):
             raise ValueError("JWT authentication requires a secret of at least 32 bytes")
         if self.jwt_secret and len(self.jwt_secret.get_secret_value().encode()) < 32:
             raise ValueError("JWT secret must contain at least 32 bytes")
+        if self.langfuse_relay_endpoint and not self.jwt_secret:
+            raise ValueError("Langfuse relay requires the shared Vector JWT signing key")
         if self.evaluation_enabled and not self.evaluation_token:
             raise ValueError("An evaluation service token is required when the gate is enabled")
         for token in (self.evaluation_token, self.metrics_token):

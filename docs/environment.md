@@ -63,6 +63,21 @@ Open the configured gateway port, which defaults to 3080. The gateway serves the
 Use the [delivery browser check](../tests/delivery/README.md#browser-check-on-a-host-installation)
 to verify the gateway and Phoenix with a local test account.
 
+## Enable optional Langfuse export
+
+Use a single-deployment Langfuse connection. In a host installation, set
+`VRAG_LANGFUSE_RELAY_ENDPOINT` in `backend/.env` to the gateway's
+`http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` address. With
+Compose, set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT` in the root `.env`
+to `http://web:3080/internal/vector/langfuse/v1/traces`. The demo
+configuration generator sets the Compose address.
+
+Restart the API and worker after changing this setting. Enable the
+Langfuse connection in the Evaluation Dashboard. The gateway reads the
+stored project keys and sends run timing, status, and counts by
+OpenTelemetry. Phoenix retains the full traces. The relay requires the
+shared Vector signing key and skips tenant-routed deployments.
+
 ## Key settings
 
 | Setting | Purpose |

@@ -448,6 +448,7 @@ const startServer = async () => {
   /** Signed provider deliveries: before every body parser, since the signature covers the raw body. */
   const { createVectorApiProxy } = require('./middleware/vectorApiProxy');
   app.use('/v1', createVectorApiProxy());
+  app.use('/internal/vector/langfuse', require('./routes/vectorLangfuse'));
   // Only the loopback development server uses the unauthenticated local Phoenix container.
   // Other deployments opt in by setting PHOENIX_URL to an authenticated Phoenix instance.
   const phoenixUrl =
