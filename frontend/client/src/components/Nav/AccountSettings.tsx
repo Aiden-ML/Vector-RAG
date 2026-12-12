@@ -42,7 +42,7 @@ function HelpSubmenu({
   const hasHelpFaq = !!helpAndFaqURL && helpAndFaqURL !== '/';
   const hasTos = !!termsOfServiceURL;
   const hasPrivacy = !!privacyPolicyURL;
-  const showLegalDivider = (hasHelpFaq || true) && (hasTos || hasPrivacy);
+  const showLegalDivider = hasTos || hasPrivacy;
   const submenuSide = inlineSide(useDirection(), 'end');
 
   return (
@@ -76,7 +76,7 @@ function HelpSubmenu({
           <SidebarIcon icon={Keyboard} className="icon-md" />
           {localize('com_shortcut_keyboard_shortcuts')}
         </Menu.MenuItem>
-        {showLegalDivider && (hasTos || hasPrivacy) && (
+        {showLegalDivider && (
           <Menu.MenuSeparator className="bg-surface-hover -mx-1 my-1 h-px border-0" />
         )}
         {hasTos && (

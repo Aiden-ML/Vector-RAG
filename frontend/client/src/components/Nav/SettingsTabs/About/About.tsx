@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import copy from 'copy-to-clipboard';
-import { Constants } from 'librechat-data-provider';
 import { CopyButton } from '@librechat/chat/components';
 import type { TStartupConfig } from 'librechat-data-provider';
 import { useGetStartupConfig } from '~/data-provider';
@@ -23,11 +22,10 @@ function formatBuildDate(raw: string | null | undefined): string {
 }
 
 function buildDiagnosticsBlob(
-  version: string,
   buildInfo: TStartupConfig['buildInfo'] | undefined,
 ): string {
   const lines: string[] = [
-    `LibreChat version: ${version}`,
+    'Vector RAG',
     `Commit: ${buildInfo?.commit ?? UNKNOWN_PLACEHOLDER}`,
     `Branch: ${buildInfo?.branch ?? UNKNOWN_PLACEHOLDER}`,
     `Build date: ${formatBuildDate(buildInfo?.buildDate)}`,
@@ -52,11 +50,10 @@ function About() {
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const buildInfo = startupConfig?.buildInfo;
-  const version: string = Constants.VERSION;
 
   const diagnosticsBlob = useMemo(
-    () => buildDiagnosticsBlob(version, buildInfo),
-    [version, buildInfo],
+    () => buildDiagnosticsBlob(buildInfo),
+    [buildInfo],
   );
 
   useEffect(
@@ -83,7 +80,6 @@ function About() {
   return (
     <div className="text-text-primary flex flex-col text-sm">
       <dl className="divide-border-light flex flex-col divide-y">
-        <Row label={localize('com_nav_about_version')} value={version} />
         <Row
           label={localize('com_nav_about_commit')}
           value={buildInfo?.commitShort ?? UNKNOWN_PLACEHOLDER}

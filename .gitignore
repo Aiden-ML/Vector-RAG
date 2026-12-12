@@ -37,6 +37,9 @@ data/
 *.sqlite
 *.sqlite3
 *.log
+/storage/
+/.qdrant-initialized
+/backend/demo/last_demo_report.json
 
 # IDE & OS
 .vscode/

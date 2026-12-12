@@ -1,6 +1,5 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
-import { Constants } from 'librechat-data-provider';
 import { act, render, screen } from '@testing-library/react';
 import type { TStartupConfig } from 'librechat-data-provider';
 import About from './About';
@@ -40,10 +39,9 @@ beforeEach(() => {
 
 describe('About', () => {
   describe('rendering', () => {
-    it('renders version, commit (short), branch, and build date when buildInfo is populated', () => {
+    it('renders the commit, branch, and build date when buildInfo is populated', () => {
       render(<About />);
 
-      expect(screen.getByText(Constants.VERSION as string)).toBeInTheDocument();
       expect(screen.getByText('abcdef1')).toBeInTheDocument();
       expect(screen.getByText('dev')).toBeInTheDocument();
       expect(screen.getByText('2026-04-20 12:00:00 UTC')).toBeInTheDocument();
@@ -53,7 +51,6 @@ describe('About', () => {
       mockUseGetStartupConfig.mockReturnValue({ data: {} });
       render(<About />);
 
-      // version still populated from Constants.VERSION; the other three rows fall back to placeholder
       const placeholders = screen.getAllByText('—');
       expect(placeholders.length).toBeGreaterThanOrEqual(3);
     });
@@ -85,7 +82,7 @@ describe('About', () => {
       expect(mockCopy).toHaveBeenCalledTimes(1);
       const [blob, options] = mockCopy.mock.calls[0] as [string, { format: string }];
       expect(options).toEqual({ format: 'text/plain' });
-      expect(blob).toContain(`LibreChat version: ${Constants.VERSION}`);
+      expect(blob).toContain('Vector RAG');
       expect(blob).toContain(`Commit: ${populatedBuildInfo.commit}`);
       expect(blob).toContain(`Branch: ${populatedBuildInfo.branch}`);
       expect(blob).toContain('Build date: 2026-04-20 12:00:00 UTC');

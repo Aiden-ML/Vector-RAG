@@ -1,13 +1,5 @@
-/**
- * VectorAuthPage — Faithful port of `finrobot_equity/web_app/templates/login.html` (https://finrobot.ai/login)
- * adapted for Vector RAG:
- * - Exact `#0a0a0a` dark aesthetic, 70% Left 3D Spline Robot + 30% Right Auth Panel
- * - Exact 12-trail spring-physics Sleek Line Cursor (`cursorCanvas` + `cursorDot`)
- * - Exact Letter Pull-Up header brand, 4-phrase Morphing Headline, Halo Input, Shimmer Button & Error Shake
- * - Wired directly into LibreChat's `useAuthContext` & `useRegisterUserMutation`, with zh/en language toggle
- */
-
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+/** Vector sign-in, registration, and account recovery layout. */
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useRecoilState } from 'recoil';
 import { useTranslation } from 'react-i18next';
@@ -20,24 +12,7 @@ import { setVectorJwtToken, setVectorUserId, vectorApi } from '~/services/vector
 import VectorOrbIcon from '~/components/VectorOrbIcon';
 import SocialLoginRender from './SocialLoginRender';
 import store from '~/store';
-import './finrobotLogin.css';
-
-const SCENE_SRC = 'https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode';
-
-declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
-  namespace JSX {
-    interface IntrinsicElements {
-      'spline-viewer': React.DetailedHTMLProps<
-        React.HTMLAttributes<HTMLElement> & {
-          url?: string;
-          'events-target'?: string;
-        },
-        HTMLElement
-      >;
-    }
-  }
-}
+import './VectorAuthPage.css';
 
 interface VectorAuthPageProps {
   initialMode?: 'login' | 'register';
@@ -79,11 +54,6 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
   const [hasError, setHasError] = useState(false);
   const [hasRegError, setHasRegError] = useState(false);
   const [regSuccess, setRegSuccess] = useState('');
-
-  // Spline viewer state
-  const [viewerReady, setViewerReady] = useState(false);
-  const [splineLoaded, setSplineLoaded] = useState(false);
-  const splineWrapRef = useRef<HTMLDivElement>(null);
 
   // Cursor canvas & dot refs
   const cursorDotRef = useRef<HTMLDivElement>(null);
@@ -139,77 +109,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
     return () => window.clearInterval(timer);
   }, []);
 
-  // Lazy-register `@splinetool/viewer` custom element once
-  useEffect(() => {
-    let cancelled = false;
-    import('@splinetool/viewer')
-      .then(() => {
-        if (!cancelled) setViewerReady(true);
-      })
-      .catch(() => {
-        // fail gracefully
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const bindViewer = useCallback((el: HTMLElement | null) => {
-    if (!el) return;
-    el.addEventListener('load-complete', () => setSplineLoaded(true), { once: true });
-  }, []);
-
-  // Hide Spline watermark inside shadow root cleanly (including lazy injection in viewer v1.12+)
-  useEffect(() => {
-    if (!viewerReady) return;
-    let shadowObserver: MutationObserver | null = null;
-    const hideWatermark = (root: ShadowRoot) => {
-      if (!root.querySelector('[data-vector-killed-logo]')) {
-        const style = document.createElement('style');
-        style.dataset.vectorKilledLogo = '1';
-        style.textContent = `
-          a, #logo, .logo, [part="logo"], a[href*="spline"], [class*="logo" i], [id*="logo" i] {
-            display: none !important;
-            visibility: hidden !important;
-            opacity: 0 !important;
-            width: 0 !important;
-            height: 0 !important;
-            pointer-events: none !important;
-          }
-        `;
-        root.appendChild(style);
-      }
-      root.querySelectorAll('a, #logo, .logo').forEach((node) => {
-        (node as HTMLElement).style.setProperty('display', 'none', 'important');
-      });
-    };
-
-    let tries = 0;
-    const handle = window.setInterval(() => {
-      tries += 1;
-      const viewer = splineWrapRef.current?.querySelector('spline-viewer') as
-        | (HTMLElement & { shadowRoot?: ShadowRoot | null })
-        | null;
-      const root = viewer?.shadowRoot;
-      if (root) {
-        hideWatermark(root);
-        if (!shadowObserver) {
-          shadowObserver = new MutationObserver(() => hideWatermark(root));
-          shadowObserver.observe(root, { childList: true, subtree: true });
-        }
-        window.clearInterval(handle);
-      } else if (tries > 50) {
-        window.clearInterval(handle);
-      }
-    }, 150);
-
-    return () => {
-      window.clearInterval(handle);
-      shadowObserver?.disconnect();
-    };
-  }, [viewerReady]);
-
-  // Exact Advanced Sleek Line Cursor physics from finrobot_equity/web_app/templates/login.html
+  // Draw the animated pointer trail on the auth canvas.
   useEffect(() => {
     const dot = cursorDotRef.current;
     const canvas = cursorCanvasRef.current;
@@ -522,7 +422,7 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
   return (
     <div
       data-testid="vector-auth-page"
-      className="vector-finrobot-auth flex h-screen w-full flex-col overflow-hidden bg-[#0a0a0a] text-white"
+      className="vector-auth-layout flex h-screen w-full flex-col overflow-hidden bg-[#0a0a0a] text-white"
     >
       {/* Exact Sleek Line Cursor */}
       <div
@@ -592,15 +492,9 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
           </div>
         </header>
 
-        {/* Main Split Content: 70% Left 3D Robot + 30% Right Form (Exact login.html proportions) */}
+        {/* Main Split Content: 70% brand panel and 30% form panel */}
         <div className="flex flex-1 overflow-hidden">
-          {/* Left Column: 3D Robot (70%) */}
-          <div
-            ref={splineWrapRef}
-            data-testid="vector-spline-robot"
-            data-spline-status={splineLoaded ? 'ready' : 'loading'}
-            className="relative hidden w-[70%] items-center justify-center overflow-hidden bg-[#0a0a0a] lg:flex"
-          >
+          <div className="relative hidden w-[70%] items-center justify-center overflow-hidden bg-[#0a0a0a] lg:flex">
             <div className="pointer-events-none absolute right-8 bottom-9 left-8 z-10">
               <h2 className="morphing-text text-3xl font-bold tracking-tight text-white">
                 {morphTexts.map((text, idx) => (
@@ -614,15 +508,8 @@ export default function VectorAuthPage({ initialMode, children }: VectorAuthPage
               </h2>
             </div>
 
-            <div className="relative flex h-full w-full items-end justify-center overflow-hidden">
-              {viewerReady && (
-                <spline-viewer
-                  ref={bindViewer}
-                  url={SCENE_SRC}
-                  events-target="global"
-                  className="-mb-32 h-[130%] w-full"
-                />
-              )}
+            <div aria-hidden="true" className="flex h-full w-full items-center justify-center">
+              <VectorOrbIcon className="size-64" />
             </div>
           </div>
 

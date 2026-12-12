@@ -1,0 +1,13 @@
+# Third-party notices
+
+The web app is based on LibreChat. Its [license](../frontend/LICENSE) remains in the source tree. The evaluation workspace integrates Arize Phoenix. See the [Phoenix license](https://github.com/Arize-ai/phoenix/blob/main/LICENSE) for its terms. The Python and Node lock files identify the remaining dependencies.
+
+## Bundled web fonts
+
+| Family | Use | Notice |
+| --- | --- | --- |
+| Inter | General interface and login | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inter-OFL.txt) |
+| Roboto Mono | Default monospace text | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/roboto-mono-OFL.txt) |
+| Inconsolata | Optional ClickHouse-derived theme | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inconsolata-OFL.txt) |
+
+These notices permit commercial use and redistribution under the OFL terms. Keep the notices with the font files. System font names in fallback stacks refer to fonts installed on the user's device. For terms, see the [SIL Open Font License FAQ](https://openfontlicense.org/ofl-faq/).
