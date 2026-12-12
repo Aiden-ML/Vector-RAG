@@ -1122,7 +1122,7 @@ async def run_demo(*, serve: bool = False, api_port: int = 18000, gateway_port: 
                 stderr=subprocess.STDOUT,
             )
         )
-        await _wait_for_http(f"{api_url}/health/ready")
+        await _wait_for_http(f"{api_url}/health/ready", timeout_s=120.0)
         await asyncio.sleep(0.8)
 
         report = await _run_walkthrough(

@@ -1,6 +1,7 @@
 """Context-aware local OpenAI-compatible + Rerank + OTLP gateway for the Vector full backend demo.
 
 Provides:
+- GET  /v1/models           (model discovery for Vector settings)
 - POST /v1/embeddings       (1024-dim semantic token/trigram feature-hash vectors + redaction leak sensor)
 - POST /v1/rerank           (deterministic query-document lexical + phrase reranker)
 - POST /v1/chat/completions (supports RAG QA, query rewrite, Agno tool-calling loops, SSE streaming,
@@ -40,6 +41,8 @@ STATS: dict[str, Any] = {
 TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]")
 REF_E_RE = re.compile(r"\[ref:(E\d+)\]")
 SQL_Q_RE = re.compile(r"\[sql:(Q\d+)\]")
+DEMO_ORDER_RE = re.compile(r"\bSO-\d{4}\b", re.IGNORECASE)
+SAP_ORDER_TOOL = "mcp_sap-demo__get_sales_order"
 
 
 def _tokens(text: str) -> list[str]:
@@ -344,6 +347,31 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
             )
         return "This answer intentionally cites an invalid reference [ref:E99].", None
 
+    order_match = DEMO_ORDER_RE.search(user_q)
+    if order_match and SAP_ORDER_TOOL in available_tools:
+        order_id = order_match.group().upper()
+        last_user_index = next(
+            index
+            for index in reversed(range(len(messages)))
+            if messages[index].get("role") == "user"
+        )
+        current_turn = messages[last_user_index + 1 :]
+        if SAP_ORDER_TOOL not in _called_tool_names(current_turn):
+            return None, [
+                {
+                    "id": "call_demo_sap_order",
+                    "type": "function",
+                    "function": {
+                        "name": SAP_ORDER_TOOL,
+                        "arguments": json.dumps({"order_id": order_id}),
+                    },
+                }
+            ]
+        sap_results = _collect_tool_results(current_turn)
+        if sap_results:
+            return f"SAP order {order_id}: {sap_results[-1]['raw']}", None
+        return f"SAP did not return a result for {order_id}.", None
+
     is_plan_mode = "Create an actionable numbered execution plan" in full_prompt
     is_goal_mode = "[GOAL_COMPLETE]" in full_prompt
     wants_subagent = any(k in user_q_lower for k in ("subagent", "delegate", "委派", "子智能体"))
@@ -441,6 +469,13 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
         conn_info = _find_first_db_connection(tool_results)
         if conn_info:
             cid, schema, table = conn_info
+            sql = f"SELECT * FROM {schema}.{table} ORDER BY id LIMIT 10"
+            if table == "orders" and order_match:
+                order_id = order_match.group().upper()
+                sql = (
+                    f"SELECT order_id, status, amount_usd FROM {schema}.{table} "
+                    f"WHERE order_id = '{order_id}'"
+                )
             return (
                 None,
                 [
@@ -452,7 +487,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
                             "arguments": json.dumps(
                                 {
                                     "connection_id": cid,
-                                    "sql": f"SELECT * FROM {schema}.{table} ORDER BY id LIMIT 10",
+                                    "sql": sql,
                                 }
                             ),
                         },
@@ -516,6 +551,17 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
     if is_goal_mode:
         parts.append("\n\n[GOAL_COMPLETE]")
     return " ".join(parts), None
+
+
+@app.get("/v1/models")
+async def list_models() -> dict[str, Any]:
+    """Advertise the fixture chat model through OpenAI-compatible discovery."""
+    return {
+        "object": "list",
+        "data": [
+            {"id": "vector-demo-chat", "object": "model", "created": 0, "owned_by": "vector-demo"}
+        ],
+    }
 
 
 @app.post("/v1/embeddings")
