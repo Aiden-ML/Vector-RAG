@@ -386,6 +386,7 @@ export function createAccountRecoveryRouter(deps: RecoveryDependencies): Router 
         return {
           ok: true,
           tokenConsumed: true,
+          email,
           credentialsChangedAt: changed.credentialsChangedAt,
         };
       });
