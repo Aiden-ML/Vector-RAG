@@ -23,7 +23,7 @@ export interface DocPipelineStage {
 }
 
 export type ChunkStrategy = 'fixed_overlap' | 'heading_paragraph' | 'semantic';
-export type RetrievalMode = 'vector' | 'bm25' | 'hybrid_rerank';
+export type RetrievalMode = 'vector' | 'bm25' | 'hybrid' | 'hybrid_rerank' | 'hybrid_graph';
 
 export interface KnowledgeChunk {
   id: string;

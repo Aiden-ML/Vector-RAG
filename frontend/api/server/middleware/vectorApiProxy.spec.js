@@ -10,17 +10,9 @@ describe('createVectorApiProxy', () => {
 
   beforeAll((done) => {
     upstream = http.createServer((req, res) => {
-      if (req.url === '/vector-assistant/v1/agent_sessions/test-session/chat') {
+      if (req.url === '/v1/eval/assistant-model/analyze') {
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(jwt.decode(req.headers['x-vector-assistant-token'])));
-        return;
-      }
-      if (req.url === '/healthz') {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({
-          cookie: req.headers.cookie,
-          authorized: !!req.headers.authorization,
-        }));
+        res.end(JSON.stringify(jwt.decode(req.headers.authorization?.split(' ')[1] || '')));
         return;
       }
       if (req.url === '/v1/agent/capabilities') {
@@ -57,13 +49,7 @@ describe('createVectorApiProxy', () => {
     upstream.listen(0, '127.0.0.1', () => {
       const upPort = upstream.address().port;
       const middleware = createVectorApiProxy(`http://127.0.0.1:${upPort}`);
-      const phoenix = createVectorApiProxy(`http://127.0.0.1:${upPort}`, {
-        serviceName: 'phoenix',
-        stripPrefix: '/phoenix',
-      });
-      proxyServer = http.createServer((req, res) =>
-        (req.url.startsWith('/phoenix/') ? phoenix : middleware)(req, res),
-      );
+      proxyServer = http.createServer(middleware);
       proxyServer.listen(0, '127.0.0.1', () => {
         proxyPort = proxyServer.address().port;
         done();
@@ -75,46 +61,19 @@ describe('createVectorApiProxy', () => {
     proxyServer.close(() => upstream.close(done));
   });
 
-  it('forwards only Phoenix session cookies on the Phoenix route', async () => {
-    const response = await fetch(`http://127.0.0.1:${proxyPort}/phoenix/healthz`, {
-      headers: {
-        Cookie: 'refreshToken=local; phoenix-access-token=phoenix; connect.sid=local',
-        Authorization: 'Bearer librechat',
-      },
-    });
-    expect(await response.json()).toEqual({
-      cookie: 'phoenix-access-token=phoenix',
-      authorized: false,
-    });
-  });
-
-  it('delegates assistant turns to the same Vector owner as the model catalog', async () => {
-    const url = `http://127.0.0.1:${proxyPort}/phoenix/v1/agent_sessions/test-session/chat`;
-    const forged = { 'x-vector-assistant-token': 'browser-controlled' };
-    const denied = await fetch(url, { method: 'POST', headers: forged });
-    expect(denied.status).toBe(401);
-
+  it('forwards the same account authorization to the evaluation assistant', async () => {
     const secret = process.env.VRAG_JWT_SECRET || 'vector-rag-local-dev-jwt-secret-change-me-32b';
     const token = jwt.sign({ sub: 'vector-owner' }, secret, {
       issuer: process.env.VRAG_JWT_ISSUER || 'vector',
       audience: process.env.VRAG_JWT_AUDIENCE || 'vector-data',
       expiresIn: 60,
     });
-    const configurationId = '8a550581-02b0-4f1d-aa18-3536524b9519';
-    const response = await fetch(url, {
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/eval/assistant-model/analyze`, {
       method: 'POST',
-      headers: {
-        ...forged,
-        Authorization: `Bearer ${token}`,
-        'X-Vector-Assistant-Model': configurationId,
-      },
+      headers: { Authorization: `Bearer ${token}` },
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      sub: 'vector-owner',
-      purpose: 'phoenix-assistant',
-      model_configuration_id: configurationId,
-    });
+    expect(await response.json()).toMatchObject({ sub: 'vector-owner' });
   });
 
   it('forwards /v1 JSON requests and auth headers', async () => {

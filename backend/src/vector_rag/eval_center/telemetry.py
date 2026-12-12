@@ -279,7 +279,7 @@ class VectorTelemetryHub:
                 summary = _row_to_summary(row)
             self._broadcast(user_id, summary.model_dump(mode="json"))
             if self._langfuse_provider is not None:
-                record_langfuse_span(self._langfuse_provider, summary)
+                record_langfuse_span(self._langfuse_provider, summary, span_list)
             return summary
         except Exception as exc:
             log.warning("Vector telemetry write skipped (%s)", type(exc).__name__)
@@ -566,6 +566,18 @@ def build_rag_spans(trace) -> list[VectorSpanRecord]:
             {"mode": trace.mode, "candidate_count": trace.candidate_count},
         ),
         (
+            "rag.graph_retrieve",
+            "VectorGraphRetriever",
+            "RETRIEVER",
+            trace.graph_ms,
+            {
+                "candidate_count": trace.graph_candidate_count,
+                "seed_count": trace.graph_seed_count,
+                "edge_count": trace.graph_edge_count,
+                "new_candidate_count": trace.graph_new_candidate_count,
+            },
+        ),
+        (
             "rag.pg_visibility_hydrate",
             "VectorVisibilityHydrator",
             "RETRIEVER",
@@ -580,6 +592,8 @@ def build_rag_spans(trace) -> list[VectorSpanRecord]:
             {"applied": trace.rerank_applied, "returned_count": trace.returned_count},
         ),
     ):
+        if name == "rag.graph_retrieve" and trace.mode not in {"graph", "hybrid_graph"}:
+            continue
         spans.append(
             VectorSpanRecord(
                 span_name=name,
