@@ -12,6 +12,8 @@ from importlib import import_module
 from pathlib import PurePosixPath
 
 from cocoindex.ops.text import RecursiveSplitter
+from haystack import Document as VectorDocument
+from haystack.components.preprocessors import RecursiveDocumentSplitter
 from markdown_it import MarkdownIt
 from pypdf import PdfReader
 from tree_sitter import Language, Parser
@@ -251,6 +253,7 @@ def _split_children(
     block: Block,
     extension: str,
     splitter: RecursiveSplitter,
+    text_splitter: RecursiveDocumentSplitter,
     *,
     chunk_size: int = 1400,
     min_chunk_size: int = 240,
@@ -263,23 +266,39 @@ def _split_children(
     for left, right in pieces:
         if start < left:
             segment = _range(lines, block.locator, start, left)
-            for chunk in splitter.split(
-                segment.text,
-                chunk_size,
-                min_chunk_size=min_chunk_size,
-                chunk_overlap=chunk_overlap,
-                language=extension if extension in CODE_LANGUAGES else None,
-            ):
-                location = replace(
-                    segment.locator,
-                    line_start=segment.locator.line_start + chunk.start.line - 1,
-                    line_end=segment.locator.line_start
-                    + chunk.end.line
-                    - 1
-                    - (chunk.end.column == 1 and chunk.end.line > chunk.start.line),
-                )
-                if sum(char.isalnum() for char in chunk.text) >= 4:
-                    children.append(Block(chunk.text, location))
+            if extension not in CODE_LANGUAGES:
+                result = text_splitter.run(documents=[VectorDocument(content=segment.text)])
+                for chunk in result["documents"]:
+                    text = chunk.content or ""
+                    if sum(char.isalnum() for char in text) < 4:
+                        continue
+                    offset = chunk.meta["split_idx_start"]
+                    line_start = segment.locator.line_start + segment.text.count("\n", 0, offset)
+                    line_end = line_start + text.rstrip("\n").count("\n")
+                    children.append(
+                        Block(
+                            text,
+                            replace(segment.locator, line_start=line_start, line_end=line_end),
+                        )
+                    )
+            else:
+                for chunk in splitter.split(
+                    segment.text,
+                    chunk_size,
+                    min_chunk_size=min_chunk_size,
+                    chunk_overlap=chunk_overlap,
+                    language=extension,
+                ):
+                    location = replace(
+                        segment.locator,
+                        line_start=segment.locator.line_start + chunk.start.line - 1,
+                        line_end=segment.locator.line_start
+                        + chunk.end.line
+                        - 1
+                        - (chunk.end.column == 1 and chunk.end.line > chunk.start.line),
+                    )
+                    if sum(char.isalnum() for char in chunk.text) >= 4:
+                        children.append(Block(chunk.text, location))
         if left < right:
             fence = _range(lines, block.locator, left, right)
             if len(fence.text.encode()) > 12_000:
@@ -360,6 +379,12 @@ def parse_original(
 
     parents = []
     splitter = RecursiveSplitter()
+    text_splitter = RecursiveDocumentSplitter(
+        split_length=chunk_size,
+        split_overlap=chunk_overlap,
+        split_unit="char",
+        separators=[r"\n\n", r"\n", r"[。！？]", " "],
+    )
     for raw in blocks:
         clean = redact("\n".join(line.rstrip() for line in raw.text.split("\n")), hits)
         parent = replace(raw, text=clean)
@@ -368,6 +393,7 @@ def parse_original(
                 parent,
                 extension,
                 splitter,
+                text_splitter,
                 chunk_size=chunk_size,
                 min_chunk_size=min_chunk_size,
                 chunk_overlap=chunk_overlap,

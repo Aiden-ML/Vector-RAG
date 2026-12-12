@@ -52,10 +52,13 @@ async def deep_env(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if path.endswith("/chat/completions"):

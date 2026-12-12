@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 
 from ..core.config import get_settings
 from ..platform import Platform
+from ..rag.contracts import DEFAULT_TOP_K
 from .tools import VectorTurnLedger, build_vector_tools
 
 
@@ -31,8 +32,10 @@ def create_vector_mcp_server(
         return {fn.__name__: fn for fn in build_vector_tools(runtime, owner, ledger)}
 
     @mcp.tool()
-    async def vector_search_knowledge(query: str, mode: str = "hybrid", top_k: int = 5) -> str:
-        """Search Vector hybrid/dense/sparse knowledge base and return [ref:E#] evidence blocks."""
+    async def vector_search_knowledge(
+        query: str, mode: str = "hybrid", top_k: int = DEFAULT_TOP_K
+    ) -> str:
+        """Search the Vector knowledge base with hybrid, dense, sparse, or hybrid_graph."""
         return await _tools_map()["vector_search_knowledge"](query=query, mode=mode, top_k=top_k)
 
     @mcp.tool()

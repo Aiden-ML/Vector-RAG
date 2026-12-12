@@ -5,7 +5,6 @@ import copy
 import json
 import re
 from collections.abc import AsyncIterator
-from contextvars import ContextVar
 from dataclasses import dataclass
 from time import perf_counter, time
 from uuid import UUID, uuid4
@@ -29,8 +28,21 @@ from ..core.db import locked_session
 from ..core.errors import VectorError, not_found
 from ..models import AssetPermission, DBConnection, Source, UserModel
 from ..platform import Platform
-from ..rag.citations import VectorCitationVerifier
-from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorTokenUsage
+from ..rag.citations import CITATION_PATTERN, VectorCitationVerifier
+from ..rag.contracts import (
+    DEFAULT_TOP_K,
+    DEFAULT_USE_RERANK,
+    VectorEvidence,
+    VectorSearchFilters,
+    VectorSearchRequest,
+    VectorTokenUsage,
+    add_usage,
+)
+from ..rag.grounding import (
+    GROUNDING_INSUFFICIENT_MESSAGE,
+    GROUNDING_UNAVAILABLE_MESSAGE,
+    resolve_grounding,
+)
 from .anthropic_transport import AnthropicMessagesTransport
 from .contracts import (
     VectorAgentBranchRequest,
@@ -58,6 +70,7 @@ from .contracts import (
     VectorSQLReceipt,
 )
 from .invocations import SUBAGENT_MENTION_SPECS, parse_inline_invocations
+from .knowledge_model import _active_user_model, knowledge_client
 from .mcp_bridge import open_mcp_toolkits, summarize_mcp_servers
 from .memory_queue import enqueue_memory_extraction, sync_agent_task_result
 from .permissions import (
@@ -81,9 +94,6 @@ AGENT_ID = "vector-assistant"
 SQL_CITATION_PATTERN = re.compile(r"\[sql:\s*(Q\d+)\]", re.IGNORECASE)
 PLAN_LINE_PATTERN = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
 GOAL_COMPLETE_MARKER = "[GOAL_COMPLETE]"
-_active_user_model: ContextVar[tuple[str, str, str, str] | None] = ContextVar(
-    "_active_user_model", default=None
-)
 
 
 class _TurnBudgetExceeded(VectorError):
@@ -210,19 +220,6 @@ def _extract_usage(metrics) -> VectorTokenUsage:
     )
 
 
-def _merge_usage(a: VectorTokenUsage, b: VectorTokenUsage) -> VectorTokenUsage:
-    def _add(x: int | None, y: int | None) -> int | None:
-        if x is None and y is None:
-            return None
-        return (x or 0) + (y or 0)
-
-    return VectorTokenUsage(
-        prompt_tokens=_add(a.prompt_tokens, b.prompt_tokens),
-        completion_tokens=_add(a.completion_tokens, b.completion_tokens),
-        total_tokens=_add(a.total_tokens, b.total_tokens),
-    )
-
-
 def _guardrail_error_message(obj: object) -> str | None:
     """从 Agno 的输出或错误事件中识别输入防护拒绝。"""
     status = getattr(obj, "status", None)
@@ -306,7 +303,11 @@ def _verify_turn_citations(
     rag_citations = []
     invalid_rag: list[str] = []
     warnings = list(ledger.warnings)
-    status = "succeeded"
+    status = "partial" if strict_citations and "grounding_partial" in warnings else "succeeded"
+    if strict_citations and any(
+        warning in warnings for warning in ("grounding_unsupported", "grounding_unavailable")
+    ):
+        return "partial", [], [], [], warnings
 
     if ledger.evidences:
         rag_status, rag_citations, invalid_rag, rag_warnings = VectorCitationVerifier.verify(
@@ -355,6 +356,70 @@ class VectorAgentService:
     def llm_enabled(self) -> bool:
         settings = self._platform.settings
         return bool(settings.llm_base_url and settings.llm_api_key)
+
+    async def _ground_turn(
+        self,
+        user_id: str,
+        question: str,
+        answer: str,
+        ledger: VectorTurnLedger,
+        *,
+        strict_citations: bool,
+        turn_budget: _TurnBudget,
+        filters: VectorSearchFilters | None,
+        top_k: int,
+        use_rerank: bool,
+    ) -> tuple[str, VectorTokenUsage]:
+        """在回复和会话展示前校验知识库内容。补查复用本轮的检索权限和过滤条件。"""
+        has_knowledge_search = any(
+            step.tool_name == "vector_search_knowledge" for step in ledger.steps
+        )
+        cites_knowledge = bool(CITATION_PATTERN.search(answer))
+        checked = ledger.fact_checked
+        if not (strict_citations or checked) or not (
+            ledger.evidences or has_knowledge_search or cites_knowledge
+        ):
+            return answer, VectorTokenUsage()
+        _, _, _, sql_refs, _ = _verify_turn_citations(answer, ledger, strict_citations=False)
+        if sql_refs and not cites_knowledge:
+            return answer, ledger.fact_usage
+        if checked and not ledger.evidences:
+            if "grounding_unavailable" in ledger.warnings:
+                return GROUNDING_UNAVAILABLE_MESSAGE, ledger.fact_usage
+            ledger.warnings.append("grounding_unsupported")
+            return GROUNDING_INSUFFICIENT_MESSAGE, ledger.fact_usage
+        # 工具已经记录模型实际收到的窗口，校验时不能再次截断或回填父文档。
+        shown = list(ledger.evidences)
+
+        async def search_gap(query: str) -> list[VectorEvidence]:
+            result = await self._platform.rag.search(
+                user_id,
+                VectorSearchRequest(
+                    query=query, filters=filters, top_k=top_k, use_rerank=use_rerank
+                ),
+                _emit_trace=False,
+            )
+            return result.evidences
+
+        try:
+            async with (
+                asyncio.timeout(turn_budget.remaining_seconds()),
+                knowledge_client(self._platform) as llm,
+            ):
+                result = await resolve_grounding(
+                    llm,
+                    question,
+                    answer,
+                    shown,
+                    search=search_gap if not sql_refs and not checked else None,
+                    sql_refs=tuple(sql_refs),
+                )
+        except (TimeoutError, _TurnBudgetExceeded):
+            ledger.warnings.append("grounding_unavailable")
+            return GROUNDING_UNAVAILABLE_MESSAGE, ledger.fact_usage
+        ledger.evidences[:] = result.evidences
+        ledger.warnings.extend(result.warnings)
+        return result.text, add_usage(result.usage, ledger.fact_usage)
 
     def _new_turn_budget(self, *, max_calls: int | None = None) -> _TurnBudget:
         settings = self._platform.settings
@@ -453,6 +518,7 @@ class VectorAgentService:
         turn_budget: _TurnBudget | None = None,
         permission_mode: VectorPermissionMode = "full_auto",
         enable_guardrails: bool = True,
+        strict_citations: bool = False,
     ) -> Agent:
         instructions = [*VECTOR_AGENT_INSTRUCTIONS, *(extra_instructions or [])]
         policy_tools = apply_permission_policy(tools, permission_mode)
@@ -472,7 +538,10 @@ class VectorAgentService:
             num_history_runs=6,
             enable_agentic_memory=enable_memory and not async_memory,
             add_memories_to_context=enable_memory,
-            compress_tool_results=self._platform.settings.agent_compress_tool_results,
+            # 严格模式的校验依据是工具实际返回的原文摘录。
+            compress_tool_results=(
+                self._platform.settings.agent_compress_tool_results and not strict_citations
+            ),
             tool_call_limit=tool_call_limit,
             markdown=True,
             telemetry=False,
@@ -805,8 +874,8 @@ class VectorAgentService:
         execute_plan: bool = False,
         cleaned_message: str = "",
         plan_steps: list[VectorPlanStep] | None = None,
-        top_k: int = 5,
-        use_rerank: bool = False,
+        top_k: int = DEFAULT_TOP_K,
+        use_rerank: bool = DEFAULT_USE_RERANK,
         rewrite_query: bool = False,
     ) -> None:
         """保存暂停回合的资源范围、工作流阶段、检索参数和账本，供 /continue 恢复。"""
@@ -837,6 +906,7 @@ class VectorAgentService:
             "filters": effective_filters.model_dump(mode="json") if effective_filters else None,
             "artifacts_written": list(ledger.artifacts_written),
             "steps": [s.model_dump(mode="json") for s in ledger.steps],
+            "fact_checked": ledger.fact_checked,
             "evidences": [e.model_dump(mode="json") for e in ledger.evidences],
             "sql_receipts": [r.model_dump(mode="json") for r in ledger.sql_receipts],
         }
@@ -887,6 +957,7 @@ class VectorAgentService:
             turn_budget=turn_budget,
             permission_mode=request.permission_mode,
             enable_guardrails=request.enable_guardrails,
+            strict_citations=request.strict_citations,
             extra_instructions=[
                 *(invocation_instructions or []),
                 "You are currently in READ-ONLY PLAN MODE.",
@@ -983,6 +1054,7 @@ class VectorAgentService:
             turn_budget=turn_budget,
             permission_mode=request.permission_mode,
             enable_guardrails=request.enable_guardrails,
+            strict_citations=request.strict_citations,
         )
 
         prompt = (prompt_override if prompt_override is not None else request.message).strip()
@@ -1079,6 +1151,11 @@ class VectorAgentService:
         """同步执行一轮 Agent 对话，并按指定模式处理工具和引用。"""
         started = perf_counter()
         model_override = await self.resolve_user_model(user_id)
+        if (
+            not request.strict_citations
+            and getattr(self._platform.rag, "fact_model", None) is not None
+        ):
+            request = request.model_copy(update={"strict_citations": True})
         model_token = _active_user_model.set(model_override)
         try:
             response = await self._run_chat(user_id, request)
@@ -1283,6 +1360,7 @@ class VectorAgentService:
                     turn_budget=turn_budget,
                     permission_mode=request.permission_mode,
                     enable_guardrails=request.enable_guardrails,
+                    strict_citations=request.strict_citations,
                 )
                 exec_prompt = (
                     f"Execute this approved plan completely for the user's request.\n\n"
@@ -1314,7 +1392,7 @@ class VectorAgentService:
                         503,
                     ) from None
 
-                usage = _merge_usage(usage, _extract_usage(getattr(out, "metrics", None)))
+                usage = add_usage(usage, _extract_usage(getattr(out, "metrics", None)))
                 if getattr(out, "is_paused", False):
                     exec_run_id = getattr(out, "run_id", run_id)
                     exec_pending = self._extract_pending_approvals(out)
@@ -1364,8 +1442,29 @@ class VectorAgentService:
                 )
                 for step in plan_steps:
                     step.status = "done"
+                answer_text, grounding_usage = await self._ground_turn(
+                    user_id,
+                    cleaned_message,
+                    answer_text,
+                    ledger,
+                    strict_citations=request.strict_citations,
+                    turn_budget=turn_budget,
+                    filters=effective_filters,
+                    top_k=request.top_k,
+                    use_rerank=request.use_rerank,
+                )
+                usage = add_usage(usage, grounding_usage)
                 status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
                     answer_text, ledger, strict_citations=request.strict_citations
+                )
+                await self._save_run_display(
+                    user_id=user_id,
+                    session_id=session_id,
+                    run_id=getattr(out, "run_id", run_id),
+                    user_message=request.message.strip(),
+                    answer=answer_text,
+                    evidences=ledger.evidences,
+                    citations=citations,
                 )
                 mem_job_id = await self._maybe_enqueue_memory(
                     user_id, session_id, request, answer_text
@@ -1435,6 +1534,7 @@ class VectorAgentService:
                     turn_budget=turn_budget,
                     permission_mode=request.permission_mode,
                     enable_guardrails=request.enable_guardrails,
+                    strict_citations=request.strict_citations,
                     extra_instructions=[
                         *invocation_instructions,
                         "You are running in autonomous GOAL MODE.",
@@ -1476,7 +1576,7 @@ class VectorAgentService:
                             503,
                         ) from None
                     run_id = getattr(out, "run_id", run_id)
-                    total_usage = _merge_usage(
+                    total_usage = add_usage(
                         total_usage, _extract_usage(getattr(out, "metrics", None))
                     )
                     if getattr(out, "is_paused", False):
@@ -1553,8 +1653,34 @@ class VectorAgentService:
                         plan_steps[0].status = "done"
                         plan_steps[1].status = "in_progress"
                         if "goal_iteration_budget_reached" not in warnings:
-                            warnings.append("goal_iteration_budget_reached")
+                            ledger.warnings.append("goal_iteration_budget_reached")
 
+                answer_text, grounding_usage = await self._ground_turn(
+                    user_id,
+                    cleaned_message,
+                    answer_text,
+                    ledger,
+                    strict_citations=request.strict_citations,
+                    turn_budget=turn_budget,
+                    filters=effective_filters,
+                    top_k=request.top_k,
+                    use_rerank=request.use_rerank,
+                )
+                total_usage = add_usage(total_usage, grounding_usage)
+                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                    answer_text, ledger, strict_citations=request.strict_citations
+                )
+                if status != "succeeded":
+                    plan_steps[-1].status = "in_progress"
+                await self._save_run_display(
+                    user_id=user_id,
+                    session_id=session_id,
+                    run_id=run_id,
+                    user_message=request.message.strip(),
+                    answer=answer_text,
+                    evidences=ledger.evidences,
+                    citations=citations,
+                )
                 mem_job_id = await self._maybe_enqueue_memory(
                     user_id, session_id, request, answer_text
                 )
@@ -1680,6 +1806,17 @@ class VectorAgentService:
             answer_text = (
                 output.content if isinstance(output.content, str) else str(output.content or "")
             )
+            answer_text, grounding_usage = await self._ground_turn(
+                user_id,
+                cleaned_message,
+                answer_text,
+                ledger,
+                strict_citations=request.strict_citations,
+                turn_budget=turn_budget,
+                filters=effective_filters,
+                top_k=request.top_k,
+                use_rerank=request.use_rerank,
+            )
             status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
                 answer_text, ledger, strict_citations=request.strict_citations
             )
@@ -1710,7 +1847,7 @@ class VectorAgentService:
                 steps=ledger.steps,
                 artifacts_written=ledger.artifacts_written,
                 memory_job_id=mem_job_id,
-                usage=_extract_usage(getattr(output, "metrics", None)),
+                usage=add_usage(_extract_usage(getattr(output, "metrics", None)), grounding_usage),
                 warnings=warnings,
             )
 
@@ -1721,6 +1858,11 @@ class VectorAgentService:
         model_override = await self.resolve_user_model(user_id)
         if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+        if (
+            not request.strict_citations
+            and getattr(self._platform.rag, "fact_model", None) is not None
+        ):
+            request = request.model_copy(update={"strict_citations": True})
         model_token = _active_user_model.set(model_override)
         try:
             async for chunk in self._stream_chat_inner(user_id, request):
@@ -1831,7 +1973,8 @@ class VectorAgentService:
                                 piece = getattr(event, "content", None)
                                 if isinstance(piece, str) and piece:
                                     chunks.append(piece)
-                                    yield _sse("delta", {"text": piece})
+                                    if not request.strict_citations:
+                                        yield _sse("delta", {"text": piece})
                             elif ev_name in {
                                 RunEvent.tool_call_completed.value,
                                 RunEvent.tool_call_error.value,
@@ -1846,7 +1989,8 @@ class VectorAgentService:
                                 usage = _extract_usage(getattr(event, "metrics", None))
                                 if not chunks and isinstance(getattr(event, "content", None), str):
                                     chunks.append(event.content)
-                                    yield _sse("delta", {"text": event.content})
+                                    if not request.strict_citations:
+                                        yield _sse("delta", {"text": event.content})
                             elif ev_name == RunEvent.run_paused.value:
                                 # 让 Agno 的异步生成器自然结束，否则暂停的运行会被保存为已取消。
                                 paused_event = event
@@ -1998,6 +2142,18 @@ class VectorAgentService:
                     yield _sse("final", paused_response.model_dump(mode="json"))
                     return
 
+                full_answer, grounding_usage = await self._ground_turn(
+                    user_id,
+                    cleaned_message,
+                    "".join(chunks),
+                    ledger,
+                    strict_citations=request.strict_citations,
+                    turn_budget=turn_budget,
+                    filters=effective_filters,
+                    top_k=request.top_k,
+                    use_rerank=request.use_rerank,
+                )
+                usage = add_usage(usage, grounding_usage)
                 if ledger.evidences or ledger.sql_receipts:
                     yield _sse(
                         "evidences",
@@ -2011,7 +2167,6 @@ class VectorAgentService:
                         },
                     )
 
-                full_answer = "".join(chunks)
                 status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
                     full_answer, ledger, strict_citations=request.strict_citations
                 )
@@ -2053,6 +2208,8 @@ class VectorAgentService:
                     response=final_response,
                     latency_ms=round(1000 * (perf_counter() - started)),
                 )
+                if request.strict_citations and full_answer:
+                    yield _sse("delta", {"text": full_answer})
                 yield _sse("final", final_response.model_dump(mode="json"))
 
     async def continue_run(
@@ -2062,6 +2219,11 @@ class VectorAgentService:
         model_override = await self.resolve_user_model(user_id)
         if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+        if (
+            not request.strict_citations
+            and getattr(self._platform.rag, "fact_model", None) is not None
+        ):
+            request = request.model_copy(update={"strict_citations": True})
         model_token = _active_user_model.set(model_override)
         try:
             return await self._continue_run_inner(user_id, run_id, request)
@@ -2125,8 +2287,8 @@ class VectorAgentService:
                 for p in (saved_ctx.get("plan") or [])
                 if isinstance(p, dict)
             ]
-            saved_top_k = int(saved_ctx.get("top_k") or 5)
-            saved_use_rerank = bool(saved_ctx.get("use_rerank") or False)
+            saved_top_k = int(saved_ctx.get("top_k") or DEFAULT_TOP_K)
+            saved_use_rerank = bool(saved_ctx.get("use_rerank", DEFAULT_USE_RERANK))
             saved_rewrite = bool(saved_ctx.get("rewrite_query") or False)
             effective_permission_mode: VectorPermissionMode = (
                 request.permission_mode or saved_ctx.get("permission_mode") or "auto"
@@ -2181,6 +2343,7 @@ class VectorAgentService:
                 mcp_warnings,
             ):
                 ledger = VectorTurnLedger(warnings=list(mcp_warnings))
+                ledger.fact_checked = saved_ctx.get("fact_checked") is True
                 # 恢复之前已记录的产物、工具步骤、检索证据和 SQL 凭证。
                 for art in saved_ctx.get("artifacts_written") or []:
                     ledger.record_artifact(str(art))
@@ -2224,6 +2387,7 @@ class VectorAgentService:
                     turn_budget=turn_budget,
                     permission_mode=effective_permission_mode,
                     enable_guardrails=False,
+                    strict_citations=request.strict_citations,
                 )
                 try:
                     async with asyncio.timeout(turn_budget.remaining_seconds()):
@@ -2374,6 +2538,7 @@ class VectorAgentService:
                         turn_budget=turn_budget,
                         permission_mode=effective_permission_mode,
                         enable_guardrails=False,
+                        strict_citations=request.strict_citations,
                     )
                     exec_prompt = (
                         f"Execute this approved plan completely for the user's request.\n\n"
@@ -2406,7 +2571,7 @@ class VectorAgentService:
                             503,
                         ) from None
 
-                    usage = _merge_usage(usage, _extract_usage(getattr(exec_out, "metrics", None)))
+                    usage = add_usage(usage, _extract_usage(getattr(exec_out, "metrics", None)))
                     exec_run_id = getattr(exec_out, "run_id", out_run_id)
                     if getattr(exec_out, "is_paused", False):
                         exec_pending = self._extract_pending_approvals(exec_out)
@@ -2461,13 +2626,30 @@ class VectorAgentService:
                     saved_plan_steps = plan_steps
                     saved_phase = "plan_execution"
 
-                # 目标模式结束后，完成清理并更新计划状态。
-                if saved_mode == "goal":
-                    marked_done = GOAL_COMPLETE_MARKER in raw_text
-                    answer_text = raw_text.replace(GOAL_COMPLETE_MARKER, "").strip()
-                    status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-                        answer_text, ledger, strict_citations=request.strict_citations
+                # 审批恢复后的最终回答沿用当时保存的知识库范围。
+                marked_done = GOAL_COMPLETE_MARKER in raw_text
+                answer_text = (
+                    raw_text.replace(GOAL_COMPLETE_MARKER, "").strip()
+                    if saved_mode == "goal"
+                    else raw_text
+                )
+                if saved_cleaned_message:
+                    answer_text, grounding_usage = await self._ground_turn(
+                        user_id,
+                        saved_cleaned_message,
+                        answer_text,
+                        ledger,
+                        strict_citations=request.strict_citations,
+                        turn_budget=turn_budget,
+                        filters=effective_filters,
+                        top_k=saved_top_k,
+                        use_rerank=saved_use_rerank,
                     )
+                    usage = add_usage(usage, grounding_usage)
+                status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
+                    answer_text, ledger, strict_citations=request.strict_citations
+                )
+                if saved_mode == "goal":
                     if not saved_plan_steps:
                         saved_plan_steps = [
                             VectorPlanStep(
@@ -2492,14 +2674,19 @@ class VectorAgentService:
                         saved_plan_steps[0].status = "done"
                         if len(saved_plan_steps) > 1:
                             saved_plan_steps[1].status = "in_progress"
-                else:
-                    answer_text = raw_text
-                    status, citations, invalid, sql_cites, warnings = _verify_turn_citations(
-                        answer_text, ledger, strict_citations=request.strict_citations
-                    )
-                    if saved_phase == "plan_execution":
-                        for step in saved_plan_steps:
-                            step.status = "done"
+                elif saved_phase == "plan_execution":
+                    for step in saved_plan_steps:
+                        step.status = "done"
+
+                await self._save_run_display(
+                    user_id=user_id,
+                    session_id=request.session_id,
+                    run_id=out_run_id,
+                    user_message=saved_cleaned_message,
+                    answer=answer_text,
+                    evidences=ledger.evidences,
+                    citations=citations,
+                )
 
                 res = VectorAgentChatResponse(
                     status=status,
