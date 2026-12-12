@@ -12,7 +12,7 @@ Start the demo with the [root quick start](../README.md#run-the-local-demo). Use
 | 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
 | 7. Phoenix dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
 | 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. For the fixture, ask “List Phoenix tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the Phoenix tool catalog. Native web access requires the selected model transport to provide a web capability. |
-| 9. External observability | If you have a Langfuse project, configure its region and credentials in the evaluation dashboard and run a new test conversation. | Check the new session in your own Langfuse workspace. This step uses your optional external credentials. |
+| 9. External connection | If you have a Langfuse project, configure its region and credentials in the evaluation dashboard. Save the connection and run the connection test. | The gateway verifies access to the Langfuse project. Check Vector conversation traces in Phoenix. |
 
 ## Connect the example database
 
