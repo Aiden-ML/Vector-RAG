@@ -56,7 +56,7 @@ npm run backend
 
 使用部署级 Langfuse 连接。宿主机部署在 `backend/.env` 中设置 `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces`。Compose 部署在根目录 `.env` 设置 `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces`。演示配置生成器会写入 Compose 地址。
 
-修改后重启 API 和 Worker，在评测看板启用 Langfuse 连接。网关读取已保存的项目密钥，通过 OpenTelemetry 发送耗时、状态和计数。完整轨迹保存在 Phoenix。中继使用共享 Vector 签名密钥，按租户路由的部署会跳过此中继。
+修改后重启 API 和 Worker。使用有 Langfuse 配置权限的管理员账户登录，在评测看板启用连接。网关读取已保存的项目密钥，通过 OpenTelemetry 发送耗时、状态和计数。完整轨迹保存在 Phoenix。中继使用共享 Vector 签名密钥，按租户路由的部署会跳过此中继。
 
 ## 关键配置
 

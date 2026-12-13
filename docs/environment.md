@@ -80,8 +80,8 @@ Compose, set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT` in the root `.env`
 to `http://web:3080/internal/vector/langfuse/v1/traces`. The demo
 configuration generator sets the Compose address.
 
-Restart the API and worker after changing this setting. Enable the
-Langfuse connection in the Evaluation Dashboard. The gateway reads the
+Restart the API and worker after changing this setting. Sign in as an administrator
+with Langfuse configuration access and enable the connection in the Evaluation Dashboard. The gateway reads the
 stored project keys and sends run timing, status, and counts by
 OpenTelemetry. Phoenix retains the full traces. The relay requires the
 shared Vector signing key and skips tenant-routed deployments.
