@@ -1,4 +1,4 @@
-"""Execute versioned Phoenix experiments through Vector's existing evaluation queue."""
+"""固定数据集版本，并通过评测队列运行 Agent 回归实验。"""
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -44,7 +44,7 @@ def _citation_accuracy(output: dict) -> float:
 
 
 class PhoenixEvaluationRuns:
-    """Run one allowlisted dataset for its configured Vector account."""
+    """只允许指定账户运行部署配置中的数据集。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -71,7 +71,7 @@ class PhoenixEvaluationRuns:
             yield AsyncClient(http_client=transport)
 
     async def dataset(self, user_id: str, version_id: str | None = None) -> PhoenixEvalDataset:
-        """Read and validate the configured dataset before it can be queued."""
+        """提交任务前读取并校验已配置的数据集和样本。"""
         dataset_id = self._dataset_id(user_id)
         try:
             async with self._client() as client:
@@ -101,7 +101,7 @@ class PhoenixEvaluationRuns:
         )
 
     async def enqueue(self, user_id: str, request: PhoenixEvalRunRequest) -> VectorEvalRun:
-        """Persist the version and submit one job to the existing worker."""
+        """保存数据集版本，并向后台 Worker 提交一条评测任务。"""
         dataset = await self.dataset(user_id, request.dataset_version_id)
         async with self._platform.sessions.begin() as session:
             run = VectorEvalRun(
@@ -132,7 +132,7 @@ class PhoenixEvaluationRuns:
         run_id: UUID,
         evaluate: Callable[[VectorEvalCaseInput], Awaitable[VectorEvalSampleResult]],
     ) -> None:
-        """Resume the same Phoenix experiment on retries and finish under the job lease."""
+        """重试时继续同一个实验，持有任务租约时才提交结果。"""
         async with self._platform.sessions.begin() as session:
             await fenced(session, lease)
             row = await session.get(VectorEvalRun, (run_id, lease.user_id))
@@ -145,7 +145,7 @@ class PhoenixEvaluationRuns:
             raise not_found()
 
         async def task(example):
-            # Reuse the Vector regression policy. Phoenix only receives reviewable outputs.
+            # 使用统一的回归评分规则，只向评测服务写入可供人工复核的结果。
             sample = await evaluate(_case(example))
             if sample.status == "failed":
                 raise RuntimeError("Vector Agent evaluation failed")

@@ -355,8 +355,10 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
         demo_tool = (SAP_ORDER_TOOL, {"order_id": order_id}, f"SAP order {order_id}")
     elif DEMO_REFERENCE_PAGE in user_q and "vector_fetch_webpage" in available_tools:
         demo_tool = ("vector_fetch_webpage", {"url": DEMO_REFERENCE_PAGE}, "IANA reference page")
-    elif "list phoenix tools" in user_q_lower and "list_tools" in available_tools:
-        demo_tool = ("list_tools", {}, "Phoenix tool catalog")
+    elif "list_tools" in available_tools and any(
+        prompt in user_q_lower for prompt in ("list evaluation tools", "list phoenix tools")
+    ):
+        demo_tool = ("list_tools", {}, "Evaluation tool catalog")
 
     if demo_tool:
         tool_name, arguments, label = demo_tool

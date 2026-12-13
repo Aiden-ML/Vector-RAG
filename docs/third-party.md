@@ -2,7 +2,13 @@
 
 English · [简体中文](third-party.zh-CN.md)
 
-The web app is based on LibreChat. Its [license](../frontend/LICENSE) remains in the source tree. Vector RAG's evaluation platform is built on Arize Phoenix, which is distributed under the [Phoenix license](https://github.com/Arize-ai/phoenix/blob/main/LICENSE). The Python and Node lock files identify the remaining dependencies.
+The web app is based on LibreChat. Its [license](../frontend/LICENSE) remains in the source tree.
+
+## Evaluation service
+
+Vector RAG's evaluation platform is built on Arize Phoenix. See the [Phoenix license](https://github.com/Arize-ai/phoenix/blob/main/LICENSE) for its terms. For a host installation, install `arize-phoenix==23.0.0` in the evaluation service's Python environment.
+
+Langfuse is an optional destination for external metrics. The Python and Node lock files identify the other dependencies and their installed versions.
 
 ## Bundled web fonts
 

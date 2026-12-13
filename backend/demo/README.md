@@ -7,7 +7,7 @@
 ## 目录内容
 
 - `run_full_demo.py`：一键拉起真实 `vector-api`、`vector-worker` 与本地上下文感知模型/OTLP 网关，执行全套 4 大中台 + 安全隔离端到端演示，并生成结构化报告 `last_demo_report.json`。
-- `demo_model_gateway.py`：本地兼容 OpenAI `/v1/embeddings`（1024 维语义特征哈希 + 私钥脱敏泄露检测）、`/v1/rerank`、`/v1/chat/completions`（支持工具调用、SSE 流式、Agno MemoryManager、Plan/Goal/Subagent、Ragas Judge）以及 Arize Phoenix 兼容 OTLP `/v1/traces` 接收器。
+- `demo_model_gateway.py`：本地兼容 OpenAI `/v1/embeddings`（1024 维语义特征哈希 + 私钥脱敏泄露检测）、`/v1/rerank`、`/v1/chat/completions`（支持工具调用、SSE 流式、Agent 运行时 MemoryManager、Plan/Goal/Subagent、批量评测 Judge）以及评测服务兼容 OTLP `/v1/traces` 接收器。
 - `sample_data/`：企业演示语料（Markdown 架构规范 v1/v2、Python 源码模块 `billing_engine.py`、含模拟 PEM 私钥的安全策略文档）。
 
 ## 一键运行

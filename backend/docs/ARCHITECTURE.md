@@ -1,22 +1,23 @@
-# Vector 数据中台
+# Vector RAG 技术架构
 
 [English](ARCHITECTURE.en.md) · 简体中文
 
-Vector 把文件、源码以及用户授权的外部数据库行转换为带版本、出处和质量报告的检索资产。Haystack 使用同一套向量编码器和可见性约定，Vector Agent（Agno）调用混合检索、只读 SQL 网关、工作区、Skills、Subagents 与 MCP 工具，Ragas 和 Phoenix 可以使用版本血缘和看板统计。
+一份文档从上传到出现在回答里，会经过入库、索引、发布、检索和引用核验。数据中台保存文档版本和出处，检索流程查找相关内容，Vector Agent 用检索结果和工具完成一轮回答。评测中台记录每轮运行，也可以让同一批问题再走一次 Agent 链路。
 
-## 上游复用
+如果你在定位一条回答，先看[检索与问答](#检索与问答)和 [Agent 执行与工具](#agent-执行与工具)。如果你要判断版本之间的效果差别，直接查看 [评测服务内部回归](#内部回归与外部指标导出)。
 
-| 通道 | 上游接口 | Vector 实现 |
+## 代码入口
+
+| 功能 | 入口 | 职责 |
 | --- | --- | --- |
-| 文件和代码 | CocoIndex 1.4 的 `RecursiveSplitter`。接入方式参考工作区 `cocoindex/examples/code_embedding` | 适配 Markdown、Tree-sitter 和 PDF 的父块与定位字段，把子块交给同一条发布管道 |
-| 外部数据库 | dlt 1.33 的 `sources.sql_database.sql_table` 和 `sources.incremental` | 复用反射、流式读取及增量游标处理。把每页行、原件引用、文档任务和水位写入同一个 PostgreSQL 事务 |
-| SQL 网关 | SQLGlot 的方言解析器和查询作用域检查 | 加入用户白名单、源端只读会话、行数上限和审计 |
-
-六个上游参考仓库独立保留。Vector 通过 `uv.lock` 固定依赖版本，运行时从已安装的包导入公开接口。上游包保留自身名称、版本及许可证。
+| 导入与发布 | [后台任务](../src/vector_rag/worker.py) | 领取任务、更新版本和处理失败重试 |
+| 检索 | [检索模块](../src/vector_rag/rag/) | 召回、版本核验和排序 |
+| 对话 | [Agent 模块](../src/vector_rag/agent/) | 组装对话上下文、调用工具和保存结果 |
+| 评测 | [评测模块](../src/vector_rag/eval_center/) | 固定数据集版本、排队执行和记录评分 |
 
 ## 启动
 
-1. 在 `backend/` 运行 `docker compose up -d --wait`，同步启动 PostgreSQL、Qdrant 和 Phoenix。开发端口分别为 `55432`、`56333` 和 `6006`，只绑定回环地址，三项服务的数据均保存在 Compose 卷中。
+1. 在 `backend/` 运行 `docker compose up -d --wait`，同步启动 PostgreSQL、Qdrant 和评测服务。开发端口分别为 `55432`、`56333` 和 `6006`，只绑定回环地址，三项服务的数据均保存在 Compose 卷中。
 2. 运行 `uv sync --locked`。把 `.env.example` 复制到 `.env`。
 3. 用下列命令生成 Fernet 密钥，把输出填入 `VRAG_FERNET_KEY`。把兼容 OpenAI 的 Embedding 服务地址、API Key 和实际支持的 1024 维模型填入对应的 `VRAG_EMBEDDING_*` 字段。
 
@@ -27,13 +28,13 @@ Vector 把文件、源码以及用户授权的外部数据库行转换为带版�
 4. 运行 `uv run alembic upgrade head`。
 5. 分别运行 `uv run vector-api` 和 `uv run vector-worker`。API 默认监听 `http://127.0.0.1:8000`，接口文档路径为 `/docs`。API 与 Worker 使用同一个 PostgreSQL、Qdrant 和原件目录。需要使用容器部署时运行 `docker compose --profile app up -d --build`，迁移服务成功后才启动非 root 的 API 和 Worker。
 
-Phoenix 是内部评测服务，前端进入看板时只检查服务是否就绪。容器内的 Vector 后端默认走 Compose 内网访问 Phoenix。在宿主机运行 Vector 后端时，`VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces` 可将调用轨迹写入本地 Phoenix。使用非回环地址部署 LibreChat 时，显式配置 `PHOENIX_URL` 指向启用了认证的 Phoenix 实例。
+打开评测看板时，网关检查评测服务是否就绪。容器内的 Vector 后端默认走 Compose 内网访问评测服务。在宿主机运行 Vector 后端时，`VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces` 可将调用轨迹写入本地评测服务。网关部署在非回环地址时，显式配置 `PHOENIX_URL` 指向启用了认证的评测服务实例。
 
-评测看板嵌入 Phoenix 23 的原生页面，包含项目在线评测器和评测集离线评测器。Phoenix 在启动时迁移评测库。升级现有 Compose 部署前先备份 `phoenixdata`，并在副本上验证迁移。回退到旧镜像时使用升级前的备份。
+评测看板提供在线评测器和数据集离线评测器。评测服务在启动时迁移评测库。升级现有 Compose 部署前先备份 `phoenixdata`，并在副本上验证迁移。回退到旧镜像时使用升级前的备份。
 
-评测助手沿用 Phoenix 的会话和工具，每轮使用该账号在助手输入框中选择的 Vector 模型，默认跟随主对话的默认模型。两处都从「设置 → 模型」读取同一份目录。Compose 使用 `phoenix_bridge.py` 启动项目内的 Phoenix。宿主机启动同一服务时，使用 Phoenix 23.0.0 环境执行 `python backend/phoenix_bridge.py serve`，并设置 `PHOENIX_HOST_ROOT_PATH=/phoenix`。模型路由默认连接宿主机上的 Vector API，也可用 `VECTOR_ASSISTANT_MODEL_URL` 指定部署内地址。只有 Vector 后端读取模型服务密钥，既有助手会话的消息继续保存在 Phoenix。
+评测助手沿用评测服务的会话和工具，每轮使用该账号在助手输入框中选择的 Vector 模型，默认跟随主对话的默认模型。两处都从「设置 → 模型」读取同一份目录。Compose 使用 `phoenix_bridge.py` 启动项目内的评测服务。宿主机启动同一服务时，按环境指南准备评测服务依赖，再执行 `python backend/phoenix_bridge.py serve`，并设置 `PHOENIX_HOST_ROOT_PATH=/phoenix`。模型路由默认连接宿主机上的 Vector API，也可用 `VECTOR_ASSISTANT_MODEL_URL` 指定部署内地址。只有 Vector 后端读取模型服务密钥，既有助手会话的消息继续保存在评测服务。
 
-外接业务数据库在探测、查询或同步时建立连接，操作结束即释放。Vector Agent 只打开该轮选中或显式启用的 MCP 会话，结束后关闭。需要服务进程常驻的 MCP 部署为独立的 HTTP 服务，由服务宿主保持运行，Vector 负责按需连接。LibreChat 中此类部署级 MCP 可在 `librechat.yaml` 的对应服务上设置 `startup: false`，以跳过启动时的探测。
+外接业务数据库在探测、查询或同步时建立连接，操作结束即释放。Vector Agent 只打开该轮选中或显式启用的 MCP 会话，结束后关闭。需要服务进程常驻的 MCP 部署为独立的 HTTP 服务，由服务宿主保持运行，Vector 负责按需连接。此类部署级 MCP 可在 `librechat.yaml` 的对应服务上设置 `startup: false`，以跳过启动时的探测。
 
 `/health/live` 检查 API 进程能否响应。`/health/ready` 和 `/health` 检查 PostgreSQL 与 Qdrant 集合可用性，依赖不可用时返回 HTTP 503。
 
@@ -59,9 +60,9 @@ Worker 使用 `FOR UPDATE SKIP LOCKED` 领取任务。每次领取递增 `fencin
 
 对早期索引，`uv run vector-redact-index` 仅报告含 PEM 私钥标记的版本数量。显式加 `--apply` 会隔离受影响版本、隐藏其父块，并排入该版本的向量清理任务。若受影响版本正在提供检索，需用保留的原件重建后恢复该文档的检索。
 
-## RAG 能力封装（Vector RAG · Haystack + Qdrant）
+## 检索与问答
 
-Vector RAG 位于 `src/vector_rag/rag/`，使用 Haystack `AsyncPipeline` 串联四个 Vector 异步组件，不向调用方暴露 Haystack 或 Qdrant 原始对象：
+Vector RAG 位于 `src/vector_rag/rag/`，通过异步流水线串联四个组件。API 返回 Vector 定义的结果结构。
 
 1. **`VectorQueryRewriter`**：可选通过兼容 OpenAI 的 `VRAG_LLM_*` 对问题做检索改写；未配置或上游异常时自动回退原查询并记录 `warnings`。
 2. **`VectorQdrantHybridRetriever`**：直接复用 [embeddings.py](../src/vector_rag/core/embeddings.py) 的 `EmbeddingClient.embed`（1024 维 Cosine）与 `SparseEncoder.query`（BM25），在 Qdrant 强制下推 `user_id`、`status=published`、`is_active=true` 及可选 `source_ids`/`source_types`/`doc_ids` 过滤，支持 `hybrid`（RRF 融合）、`dense`、`sparse` 三种检索模式。
@@ -72,75 +73,75 @@ Vector RAG 位于 `src/vector_rag/rag/`，使用 Haystack `AsyncPipeline` 串联
 
 | 路径 | 用法 |
 | --- | --- |
-| `GET /v1/rag/capabilities` | 查看当前已启用的 Vector RAG 引擎版本、检索模式、Embedding/Rerank/LLM 状态与 Haystack 流水线节点（不含密钥） |
+| `GET /v1/rag/capabilities` | 查看当前已启用的 Vector RAG 引擎版本、检索模式、Embedding/Rerank/LLM 状态以及流水线节点。响应省略密钥 |
 | `POST /v1/rag/search` | 执行混合/稠密/稀疏检索，返回带 `ref_id`、父块正文、精确 `locator` 和耗时 `trace` 的 `VectorSearchResponse` |
 | `POST /v1/rag/answer` | 同步执行检索 + 严格引用校验问答，返回 `VectorAnswerResponse` |
 | `POST /v1/rag/answer/stream` | SSE 流式问答，依次推送 `evidences`、`delta` 与包含核验后引用的 `final` 事件 |
 
-## Agent 能力封装（Vector Agent · Agno + 统一 PG 队列 + Skills + Subagents + MCP + Workspace）
+## Agent 执行与工具
 
-Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异步运行时与 `mcp` 官方 SDK 构建，不额外引入第二套数据库或外部消息队列：
+Vector Agent 位于 `src/vector_rag/agent/`，通过异步运行时执行对话和 MCP 工具，使用同一个 PostgreSQL 实例及任务队列。
 
-- **统一数据库与异步长期记忆队列**：通过 `AsyncPostgresDb` 复用主库 `vector_rag`，在独立 Schema `vector_agent` 下维护 `vector_agent_sessions` 与 `vector_agent_memories`。热路径对话直接注入已有记忆、不阻塞等待提炼；对话结束后将 `kind='memory_extract'` 任务投递到现有 PostgreSQL `SKIP LOCKED` 队列（`processing_jobs`），由 `vector-worker` 调用 Agno `MemoryManager` 异步提炼持久化长期记忆。
+- **统一数据库与异步长期记忆队列**：通过 `AsyncPostgresDb` 复用主库 `vector_rag`，在独立 Schema `vector_agent` 下维护 `vector_agent_sessions` 与 `vector_agent_memories`。热路径对话直接注入已有记忆、不阻塞等待提炼；对话结束后将 `kind='memory_extract'` 任务投递到现有 PostgreSQL `SKIP LOCKED` 队列（`processing_jobs`），由 `vector-worker` 调用 Agent 运行时 `MemoryManager` 异步提炼持久化长期记忆。
 - **后台 Agent 任务队列**：`POST /v1/agent/tasks` 将长耗时对话/Plan/Goal 任务以 `kind='agent_task'` 入队至同一 PG `SKIP LOCKED` 队列，支持租约续期、fencing 防僵尸、状态轮询与取消。
 - **服务端身份绑定的 9 个核心工具**：RAG 混合检索、外部库表发现/Schema/只读 SQL 网关、用户隔离工作区文件夹树预览与安全读写（`knowledge` 只读 + `artifacts` 沙箱）、SSRF 防护的外部网页阅读（`vector_fetch_webpage`），以及专业分工 Subagent 委派（`knowledge_researcher` / `data_analyst` / `report_writer`，共享主回合 `VectorTurnLedger` 证据账本）。
 - **5 种执行模式**：`auto`、`rag_first`、`sql_first`、**`plan`（只读探索 → 输出结构化步骤并落盘计划文档，可选审批后执行）** 与 **`goal`（自主多轮迭代 → 自检引用与完成标志 `[GOAL_COMPLETE]` → 缺口反馈重试）**。
-- **Agno 原生 4 档权限控制、HITL 审批恢复、安全护栏与上下文压缩**：复用 Agno 原生 `Function.requires_confirmation`、`ApprovalType`（`required` / `audit`）、`RunRequirement`、`agent.acontinue_run` 与 `AsyncPostgresDb(approvals_table="vector_agent_approvals")`，提供前端 4 档权限策略（`ask_every` 请求审核 / `default` 默认 / `auto` 自动 [UI默认] / `full_auto` 全自动模式）；同时启用 Agno 原生 `PromptInjectionGuardrail` + `PIIDetectionGuardrail(mask_pii=True)`（拦截返回 `422 guardrail_blocked`），并支持按需开启 `VRAG_AGENT_COMPRESS_TOOL_RESULTS`（Agno 原生 `compress_tool_results`）。底层 SQLGlot 只读网关、多租户隔离、Workspace 沙箱与 SSRF 防护始终硬锁不可绕过。
-- **渐进式 Skill 与双端 MCP**：通过 Agno 原生 `agno.skills.LocalSkills` 加载 `backend/skills/*/SKILL.md`；通过 `MCPTools` 客户端按需接入外部 MCP Server（如 `@playwright/mcp` 浏览器），并提供 `uv run vector-mcp` 将 Vector RAG/SQL/Workspace 暴露为标准 MCP Server。
-- **配套前端入口**：`uv run vector-agent-os`（端口 `7777`）同时注册 `vector-assistant` 单 Agent 与 `vector-team` 多 Agent Team，直接对接官方 `agno-agi/agent-ui`。
+- **运行时的 4 档权限控制、HITL 审批恢复、安全护栏与上下文压缩**：复用 运行时的 `Function.requires_confirmation`、`ApprovalType`（`required` / `audit`）、`RunRequirement`、`agent.acontinue_run` 与 `AsyncPostgresDb(approvals_table="vector_agent_approvals")`，提供前端 4 档权限策略（`ask_every` 请求审核 / `default` 默认 / `auto` 自动 [UI默认] / `full_auto` 全自动模式）；同时启用 运行时的 `PromptInjectionGuardrail` + `PIIDetectionGuardrail(mask_pii=True)`（拦截返回 `422 guardrail_blocked`），并支持按需开启 `VRAG_AGENT_COMPRESS_TOOL_RESULTS`（运行时的 `compress_tool_results`）。底层 只读 SQL 网关、多租户隔离、Workspace 沙箱与 SSRF 防护始终硬锁不可绕过。
+- **渐进式 Skill 与双端 MCP**：通过本地 Skill 加载器 加载 `backend/skills/*/SKILL.md`；通过 `MCPTools` 客户端按需接入外部 MCP Server（如 `@playwright/mcp` 浏览器），并提供 `uv run vector-mcp` 将 Vector RAG/SQL/Workspace 暴露为标准 MCP Server。
+- **配套前端入口**：`uv run vector-agent-os`（端口 `7777`）同时注册 `vector-assistant` 单 Agent 与 `vector-team` 多 Agent Team。
 
 | 路径 | 用法 |
 | --- | --- |
 | `GET /v1/agent/capabilities`、`GET /v1/agent/skills` | 查看引擎能力、工具、Subagent、Skills 与已配置 MCP Server 清单 |
-| `GET /v1/agent/permissions` | 查询 4 档权限模式、Agno 原生审批/暂停类型、工具风险分级、护栏与不可绕过安全边界 |
+| `GET /v1/agent/permissions` | 查询 4 档权限模式、运行时的审批/暂停类型、工具风险分级、护栏与不可绕过安全边界 |
 | `POST /v1/agent/chat`、`POST /v1/agent/chat/stream` | 同步或 SSE 流式执行有状态 Agent 对话（支持 `permission_mode`、`auto`/`rag_first`/`sql_first`/`plan`/`goal`，暂停时推送 `approval_required`） |
-| `POST /v1/agent/runs/{run_id}/continue` | 提交用户批准/拒绝决定，调用 Agno 原生 `acontinue_run` 恢复暂停的 Agent 回合 |
+| `POST /v1/agent/runs/{run_id}/continue` | 提交用户批准/拒绝决定，调用 运行时的 `acontinue_run` 恢复暂停的 Agent 回合 |
 | `POST/GET /v1/agent/tasks`、`GET/DELETE .../tasks/{id}` | 提交、轮询与取消 PostgreSQL `SKIP LOCKED` 后台 Agent/Goal 异步任务 |
 | `GET /v1/agent/workspace/tree`、`GET/PUT/DELETE .../workspace/file` | 文件夹树预览（`knowledge` 入库文件树 + `artifacts` 沙箱）与受限安全读写 |
 | `GET /v1/agent/sessions`、`GET/DELETE .../sessions/{id}` | 查询与删除当前用户的持久化会话及历史消息 |
 | `GET/POST /v1/agent/memories`、`DELETE .../memories/{id}` | 查询、手动写入与删除当前用户的跨会话长期记忆 |
 
-## 评测中台与全链路实时监控（Vector Eval & Observability · Ragas + OpenTelemetry + Arize Phoenix）
+## 评测与运行追踪
 
-Vector RAG 的评测中台基于 Arize Phoenix 开发。Vector 实现数据集版本选择、自身 Agent 链路的排队执行和项目评分。Phoenix 提供轨迹、数据集和实验界面。
+Vector 实现数据集版本选择、自身 Agent 链路的排队执行和项目评分。
 
-评测与可观测层位于 `src/vector_rag/eval_center/`，参考 TrustRAG 全链路组件级监控与可信度评估理念，不额外引入第二套数据库，直接沉淀在同一 PostgreSQL `vector_rag`（`vector_traces` 与 `vector_eval_runs`）并支持实时 SSE 推送与标准 OpenTelemetry / Arize Phoenix 导出：
+评测与可观测层位于 `src/vector_rag/eval_center/`，在 PostgreSQL 的 `vector_traces` 和 `vector_eval_runs` 保存轨迹与评测记录。系统通过 SSE 推送状态，并通过 OpenTelemetry 导出轨迹。
 
-- **全链路自动埋点与实时数据流**：所有 `/v1/rag/*`（检索、同步问答、SSE 流式）与 `/v1/agent/*`（对话、工具调用、Subagent、Plan/Goal、SSE 流式）请求均自动生成父子 Span 瀑布图（`query_rewrite` → `embed` → `qdrant_retrieve` → `pg_visibility_hydrate` → `rerank` → `llm_generate` → `tool_calls` → `citation_verify`），实时计算零延迟 TrustRAG 接地指标（`citation_accuracy` / `context_coverage` / `retrieval_hit` / `overall_score`），落库 `vector_traces` 并通过 **`GET /v1/eval/telemetry/stream`（SSE）** 毫秒级推送至前端监控看板。
-- **OpenTelemetry + Arize Phoenix 标准导出**：配置 `VRAG_PHOENIX_COLLECTOR_ENDPOINT`（如 `http://127.0.0.1:6006/v1/traces`）后，自动通过 `OTLPSpanExporter` 按 OpenInference 语义规范（`CHAIN` / `RETRIEVER` / `RERANKER` / `LLM` / `TOOL` / `AGENT` / `GUARDRAIL` / `EVALUATOR`）异步上报全链路 Span 至 Arize Phoenix 或任意 OTLP Collector。
-- **Ragas + TrustRAG 全维度评测与版本发布门禁闭环**：集成官方 `ragas`（`SingleTurnSample` / `EvaluationDataset`），完整覆盖检索排序指标（**`Recall@K` / `MRR` / `NDCG@K`**）、生成对齐指标（**`EM` / `Token F1` / `ROUGE-L`**，支持中英文）、TrustRAG 可信与安全指标（**负例拒答率 `negative_rejection_rate` / 对抗注入攻击成功率 `attack_success_rate` & 防御率 `attack_defense_rate`**）以及可选 LLM-as-a-Judge（`faithfulness` / `answer_relevancy` / `context_precision` / `context_recall`）；支持同步或 PG `SKIP LOCKED` 后台异步批量评测、**`GET /v1/eval/compare?run_a=...&run_b=...` 实验 A/B 对比报告**，以及 `POST /v1/eval/versions/{doc_id}/{version}/gate` 对 `evaluating` 待发布文档版本执行质量门禁评测并闭环触发发布（`project`）或驳回清理（`delete`）。
+- **全链路自动埋点与实时数据流**：所有 `/v1/rag/*`（检索、同步问答、SSE 流式）与 `/v1/agent/*`（对话、工具调用、Subagent、Plan/Goal、SSE 流式）请求均自动生成父子 Span 瀑布图（`query_rewrite` → `embed` → `qdrant_retrieve` → `pg_visibility_hydrate` → `rerank` → `llm_generate` → `tool_calls` → `citation_verify`），实时计算指标（`citation_accuracy` / `context_coverage` / `retrieval_hit` / `overall_score`），落库 `vector_traces` 并通过 **`GET /v1/eval/telemetry/stream`（SSE）** 毫秒级推送至前端监控看板。
+- **OpenTelemetry + 评测服务标准导出**：配置 `VRAG_PHOENIX_COLLECTOR_ENDPOINT`（如 `http://127.0.0.1:6006/v1/traces`）后，自动通过 `OTLPSpanExporter` 按 trace 语义规范（`CHAIN` / `RETRIEVER` / `RERANKER` / `LLM` / `TOOL` / `AGENT` / `GUARDRAIL` / `EVALUATOR`）异步上报全链路 Span 至评测服务或任意 OTLP Collector。
+- **批量评测与发布条件**：覆盖检索排序指标（**`Recall@K` / `MRR` / `NDCG@K`**）、生成对齐指标（**`EM` / `Token F1` / `ROUGE-L`**，支持中英文）、可信度与安全指标（**负例拒答率 `negative_rejection_rate` / 对抗注入攻击成功率 `attack_success_rate` & 防御率 `attack_defense_rate`**）以及可选 LLM-as-a-Judge（`faithfulness` / `answer_relevancy` / `context_precision` / `context_recall`）；支持同步或 PG `SKIP LOCKED` 后台异步批量评测、**`GET /v1/eval/compare?run_a=...&run_b=...` 实验 A/B 对比报告**，以及 `POST /v1/eval/versions/{doc_id}/{version}/gate` 对 `evaluating` 待发布文档版本执行质量门禁评测并闭环触发发布（`project`）或驳回清理（`delete`）。
 
 | 路径 | 用法 |
 | --- | --- |
-| `GET /v1/eval/capabilities` | 查看 Ragas 版本、OTel/Phoenix 开关、实时流端点与支持指标 |
+| `GET /v1/eval/capabilities` | 查看批量评测版本、轨迹导出开关、实时流端点与支持指标 |
 | `GET /v1/eval/telemetry/summary` | 聚合近 N 小时实时 KPI（p50/p95 延迟、成功率、Token 消耗、引用准确率、按链路分类计数） |
 | `GET /v1/eval/telemetry/traces`、`GET .../traces/{id}` | 查询全链路执行记录列表及单条完整 Span 瀑布详情 |
 | `GET /v1/eval/telemetry/stream` | **实时 SSE 监控推送流**（首包发 `snapshot`，后续请求完成毫秒级推送 `trace` 事件） |
-| `POST/GET /v1/eval/runs`、`GET .../runs/{eval_id}` | 发起同步或 PG 异步队列 Ragas + TrustRAG 批量评测，查看指标与逐样本诊断 |
+| `POST/GET /v1/eval/runs`、`GET .../runs/{eval_id}` | 发起同步或 PG 异步队列 批量评测，查看指标与逐样本诊断 |
 | `GET /v1/eval/compare?run_a=...&run_b=...` | 对两次评测实验执行指标与延迟 A/B 对比，自动标记提升/退化项 |
 | `POST /v1/eval/versions/{doc_id}/{version}/gate` | 对 `evaluating` 待发布文档版本执行自动评测并闭环触发发布/驳回门禁 |
 
-### Phoenix 内部回归与 Langfuse 外部连接
+### 内部回归与外部指标导出
 
-API 和 Worker 使用同一组 Phoenix 配置。`VRAG_PHOENIX_API_URL` 指向 Phoenix 服务，
+API 和 Worker 使用同一组评测服务配置。`VRAG_PHOENIX_API_URL` 指向评测服务，
 `VRAG_PHOENIX_API_KEY` 用于启用了认证的实例。`VRAG_PHOENIX_EVAL_DATASET_ID` 配置一个内部黄金集，
 `VRAG_PHOENIX_EVAL_OWNER` 填允许评测的 Vector JWT `sub`。如需完整 Trace，配置同一实例的
 `VRAG_PHOENIX_COLLECTOR_ENDPOINT`。启动新版本前运行 `alembic upgrade head`。
-共享部署应在 Phoenix 实例上启用访问控制，因为实验结果包含 Agent 的回答。
+共享部署应在评测服务实例上启用访问控制，因为实验结果包含 Agent 的回答。
 
-Phoenix 样本在 `input.question` 保存问题，在 `output.expected_answer` 保存参考答案。
+数据集样本在 `input.question` 保存问题，在 `output.expected_answer` 保存参考答案。
 拒答案例使用 `metadata.expect_refusal=true`。授权账号在「评测集与实验」中运行回归，
-API 固定样本版本，现有 Worker 调用 Vector Agent。Phoenix 保存逐题输出、引用准确率和通过结果。
+API 固定样本版本，现有 Worker 调用 Vector Agent。评测服务保存逐题输出、引用准确率和通过结果。
 Vector 保存队列状态和实验 ID，重试时按同一个实验恢复执行。
 
-评测看板的 Langfuse 入口复用 LibreChat 的管理员连接设置。启用 [Langfuse 中继](../../docs/environment.zh-CN.md#启用可选的-langfuse-导出)后，可在 Langfuse 查看 Vector 运行的耗时、状态和计数。完整轨迹和内部实验在 Phoenix 查看。
+具有管理权限的账户可以在评测看板配置外部连接。启用[指标中继](../../docs/environment.zh-CN.md#启用外部指标导出)后，可在外部监控服务查看 Vector 运行的耗时、状态和计数。完整轨迹和内部实验在评测看板查看。
 
 ## 数据中台与 RAG 交接
 
 - 版本通常按 `pending → processing → published` 迁移。开启 `VRAG_EVALUATION_ENABLED` 并配置 `VRAG_EVALUATION_TOKEN` 后，写入完成的版本先进入 `evaluating`。评测服务通过带所有者凭据和 `X-Evaluation-Token` 的 `POST /v1/data/documents/{id}/versions/{version}/evaluation` 提交 `evaluation_id` 和 `passed`。通过时排入发布，驳回时保留原有活动版本并清理候选向量。
 - Child 使用确定性 UUIDv5，按 `user_id`、`doc_id`、`version` 和从零开始的块位置生成。Parent 也有确定性 ID。
 - Payload 字段为 `user_id`、`source_id`、`source_type`、`doc_id`、`version`、`is_active`、`status`、`parent_id`、`chunk_id`、`content`、`content_hash` 和 `locator`。定位字段为 `file_path`、`heading`、`page_number`、`line_start` 和 `line_end`，行号从 1 开始。
-- Haystack 调用 [embeddings.py](../src/vector_rag/core/embeddings.py) 的 `EmbeddingClient.embed` 和 `SparseEncoder.query`。先在 Qdrant 按用户、`status=published`、`is_active=true` 过滤，再用 [visibility.py](../src/vector_rag/core/visibility.py) 的 `visible_chunk_ids` 核验 PG 中当前可见的 `doc_id/version/chunk_id`。
+- 检索流程调用 [embeddings.py](../src/vector_rag/core/embeddings.py) 的 `EmbeddingClient.embed` 和 `SparseEncoder.query`。先在 Qdrant 按用户、`status=published`、`is_active=true` 过滤，再用 [visibility.py](../src/vector_rag/core/visibility.py) 的 `visible_chunk_ids` 核验 PG 中当前可见的 `doc_id/version/chunk_id`。
 - 血缘 API 返回数据源、原件哈希、版本、清洗报告、父子块记录及 Qdrant 集合。数据库文档另带连接 ID、连接配置修订号、表和行身份哈希。
 
 ## API 入口
