@@ -22,7 +22,6 @@ from vector_rag.models import Base, Document
 from vector_rag.platform import Platform
 from vector_rag.vectors import document_filter
 
-
 if sys.platform == "win32":
 
     def pytest_asyncio_loop_factories(config, item):
