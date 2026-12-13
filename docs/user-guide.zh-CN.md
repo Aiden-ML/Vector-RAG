@@ -18,4 +18,4 @@
 
 打开**评测看板**，查看轨迹、数据集、实验和评测器。评测助手可围绕当前 Phoenix 项目起草分析。发送前选择已配置的模型。
 
-看板可保存并验证外部 Langfuse 连接。选择签发项目密钥的区域。连接测试成功表示可以访问该 Langfuse 项目。运维人员启用 [Langfuse 中继](environment.zh-CN.md#启用可选的-langfuse-导出)后，新运行会把耗时、状态和计数发送到 Langfuse。包含问题和回答的完整轨迹可在 Phoenix 查看。
+有 Langfuse 配置权限的管理员可在看板保存并验证外部连接。选择签发项目密钥的区域。连接测试成功表示可以访问该 Langfuse 项目。运维人员启用 [Langfuse 中继](environment.zh-CN.md#启用可选的-langfuse-导出)后，新运行会把耗时、状态和计数发送到 Langfuse。包含问题和回答的完整轨迹可在 Phoenix 查看。
