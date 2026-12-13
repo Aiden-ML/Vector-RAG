@@ -29,6 +29,12 @@ Retrieval uses BEIR relevance labels. Verification uses SciFact development labe
 
 Run `python tests/system/scifact/pipeline_score.py` to recompute the metrics from [per-query results](scifact/pipeline.csv). The confusion matrices list support, contradiction and insufficient evidence in that order, with gold labels on rows.
 
+### Why contradiction scores vary
+
+For the 66 published contradictions, statement faithfulness averaged 50.76% on the first pass. [A separate diagnostic pass](scifact/contradiction_audit.csv) scored the same quotes at 54.17% and full abstracts at 64.02%. On 15 items the evaluator extracted only the original claim, dropping the negation. All 15 scored zero. Full abstracts also moved 12 scores from one to zero. These results combine evidence scope and judge variability.
+
+When asked to classify the original claim against just the quotes without seeing the pipeline verdict, the same model returned 52 contradictions, nine insufficient and five support decisions. This measures agreement. Use gold verdicts and citations to assess this task. Keep statement faithfulness separate for free-form answers.
+
 ### Earlier comparison on 60 claims
 
 
