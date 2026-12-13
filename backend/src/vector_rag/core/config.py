@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     lease_seconds: int = Field(default=90, ge=15, le=900)
     max_attempts: int = Field(default=4, ge=1, le=12)
     embedding_batch_size: int = Field(default=32, ge=1, le=100)
+
+    @field_validator("langfuse_relay_endpoint", mode="before")
+    @classmethod
+    def normalize_optional_relay(cls, value: str | None) -> str | None:
+        """Treat the empty Compose default as a disabled Langfuse relay."""
+        return value.strip() or None if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_contract(self):
