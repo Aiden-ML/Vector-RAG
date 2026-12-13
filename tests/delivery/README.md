@@ -8,6 +8,25 @@
 
 See [maintenance](../../docs/maintenance.md) for the release order and health checks.
 
+## Check production Compose
+
+Use a fresh checkout on an isolated Linux runner with Docker Compose,
+Python 3.12, and Node.js 24. Install the browser dependencies in
+`frontend/`. From the repository root, run the acceptance script.
+
+```sh
+cd frontend
+npm ci
+npx playwright install --with-deps chromium
+cd ..
+bash tests/delivery/check-compose.sh
+```
+
+The script generates demo settings and creates a temporary Compose project.
+It builds the production images and checks the gateway, Phoenix, the sample
+order query and sync, the SAP fixture, and the browser walkthrough. It
+removes the temporary project's containers and volumes when it exits.
+
 ## Browser check on a host installation
 
 Start an isolated gateway, Vector API, worker, and Phoenix with the
