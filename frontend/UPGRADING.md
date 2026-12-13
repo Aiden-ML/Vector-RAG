@@ -1,13 +1,13 @@
-# Upgrading LibreChat
+# Vector RAG gateway upgrades
 
 ## Native-only web search after v0.8.8-rc2
 
-Since v0.8.8-rc3 (#15875), `WEB_SEARCH.USE` authorizes both LibreChat's
+Since v0.8.8-rc3 (#15875), `WEB_SEARCH.USE` authorizes both the
 external search pipeline and provider-native search. `interface.webSearch: false`
 sets that permission to `false` for `USER` and `ADMIN`. Removing the YAML field
 preserves the stored denial; it does not restore the default grant.
 
-For native search without LibreChat's external pipeline:
+For native search without the external pipeline:
 
 1. Explicitly set `interface.webSearch: true` and restart the API to restore
    `USER` and `ADMIN` grants. This enables both roles, not just the affected user.
@@ -96,7 +96,7 @@ build:packages`).
 
    With Docker Compose, stop the API and run a one-off container from the updated
    image while MongoDB remains running. Use the same Compose file flags as your
-   deployment (for example, `docker compose -f deploy-compose.yml`). Set the
+   deployment, using the repository root Compose file. Set the
    working directory to `/app`, where the root npm scripts live; the production
    API image otherwise defaults to `/app/api`:
 

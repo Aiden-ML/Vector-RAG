@@ -52,14 +52,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/data-schemas"
   },
   "author": "",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "mdast-util-directive": "^3.0.0",
     "mdast-util-from-markdown": "^2.0.1",

@@ -19,15 +19,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LibreChat-AI/LibreChat.git"
+    "url": "git+https://github.com/Aiden-ML/Vector-RAG.git",
+    "directory": "frontend/client"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "@ariakit/react": "^0.4.29",
     "@ariakit/react-components": "^0.1.2",

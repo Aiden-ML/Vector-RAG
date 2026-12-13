@@ -2,7 +2,7 @@
 
 English · [简体中文](third-party.zh-CN.md)
 
-The web app is based on LibreChat. Its [license](../frontend/LICENSE) remains in the source tree.
+The Vector RAG web app and gateway are modified versions of LibreChat. The original copyright and [MIT license](../frontend/LICENSE) accompany the source.
 
 Vector uses Agno for agent execution, Haystack for asynchronous pipelines, dlt for incremental extraction, and Ragas for evaluation data types. Vector owns session and tool orchestration, document versioning and citations, source sync rules, and scoring. The [backend architecture](../backend/docs/ARCHITECTURE.en.md) links to those implementations.
 

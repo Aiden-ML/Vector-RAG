@@ -12,7 +12,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LibreChat-AI/LibreChat.git"
+    "url": "git+https://github.com/Aiden-ML/Vector-RAG.git",
+    "directory": "frontend/api"
   },
   "keywords": [],
   "author": "",
@@ -24,9 +25,9 @@
     "~/*": "./*"
   },
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "@anthropic-ai/vertex-sdk": "^0.16.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1013.0",

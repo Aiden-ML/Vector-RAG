@@ -33,12 +33,12 @@ const deprecatedVariables = [
   {
     key: 'CHECK_BALANCE',
     description:
-      'Please use the `balance` field in the `librechat.yaml` config file instead.\nMore info: https://librechat.ai/docs/configuration/librechat_yaml/object_structure/balance#overview',
+      'Please use the `balance` field in the `librechat.yaml` config file instead.\nMore info: https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml',
   },
   {
     key: 'START_BALANCE',
     description:
-      'Please use the `balance` field in the `librechat.yaml` config file instead.\nMore info: https://librechat.ai/docs/configuration/librechat_yaml/object_structure/balance#overview',
+      'Please use the `balance` field in the `librechat.yaml` config file instead.\nMore info: https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml',
   },
   {
     key: 'GOOGLE_API_KEY',
@@ -107,7 +107,7 @@ function checkPasswordReset() {
       
       Please configure email service for secure password reset functionality.
       
-      https://www.librechat.ai/docs/configuration/authentication/email
+      https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/.env.example
 
       ❗❗❗`,
     );
@@ -141,7 +141,7 @@ export function checkVariables(): void {
     openssl rand -hex 16 for CREDS_IV
 
     For more guidance, see:
-    https://www.librechat.ai/toolkit/creds_generator
+    https://github.com/Aiden-ML/Vector-RAG/blob/main/docs/environment.md
 
     \u200B`);
   }
@@ -390,12 +390,13 @@ Latest version: ${Constants.CONFIG_VERSION}
 
       Check out the Config changelogs for the latest options and features added.
 
-      https://www.librechat.ai/changelog\n\n`,
+      https://github.com/Aiden-ML/Vector-RAG/blob/main/CHANGELOG.md\n\n`,
     );
   }
 }
 
-const WEB_SEARCH_DOCS_URL = 'https://www.librechat.ai/docs/configuration/librechat_yaml/web_search';
+const WEB_SEARCH_DOCS_URL =
+  'https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml';
 
 /** Whether a service cannot run without `field`; a required URL has no provider default. */
 function isRequiredWebSearchField(field: TWebSearchKeys): boolean {

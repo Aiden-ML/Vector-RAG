@@ -27,10 +27,6 @@
     "update:docker": "node config/update.js -d",
     "update:single": "node config/update.js -s",
     "update:sudo": "node config/update.js --sudo",
-    "update:deployed": "node config/deployed-update.js",
-    "rebase:deployed": "node config/deployed-update.js --rebase",
-    "start:deployed": "docker compose -f ./deploy-compose.yml up -d || docker-compose -f ./deploy-compose.yml up -d",
-    "stop:deployed": "docker compose -f ./deploy-compose.yml down || docker-compose -f ./deploy-compose.yml down",
     "create-user": "node config/create-user.js",
     "invite-user": "node config/invite-user.js",
     "list-users": "node config/list-users.js",
@@ -102,7 +98,6 @@
     "e2e:record:local": "npm run e2e:prepare && node e2e/setup/record.js --profile=local",
     "e2e:codegen": "npx playwright codegen --target=playwright-test --test-id-attribute=data-testid --load-storage=e2e/storageState.json http://localhost:3080/c/new",
     "e2e:login": "npx playwright codegen --save-storage=e2e/storageState.json http://localhost:3080/login",
-    "e2e:github": "act -W .github/workflows/playwright.yml --secret-file my.secrets",
     "test:client": "cd client && npm run test:ci",
     "test:api": "cd api && npm run test:ci",
     "test:packages:api": "cd packages/api && npm run test:ci",
@@ -176,14 +171,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LibreChat-AI/LibreChat.git"
+    "url": "git+https://github.com/Aiden-ML/Vector-RAG.git",
+    "directory": "frontend"
   },
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai/",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "devDependencies": {
     "@antithesishq/bombadil": "0.6.1",
     "@axe-core/playwright": "^4.10.1",

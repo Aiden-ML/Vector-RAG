@@ -34,14 +34,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/data-provider"
   },
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "axios": "^1.21.0",
     "croner": "^10.0.1",

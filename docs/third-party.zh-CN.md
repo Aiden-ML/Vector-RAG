@@ -2,7 +2,7 @@
 
 [English](third-party.md) · 简体中文
 
-网页应用基于 LibreChat，其[许可证](../frontend/LICENSE)随源码保留。
+Vector RAG 的网页应用和网关基于 LibreChat 修改开发。原版权声明和 [MIT 许可证](../frontend/LICENSE)随源码保留。
 
 Vector 使用 Agno 的 Agent 执行框架、Haystack 的异步管线、dlt 的增量采集和 Ragas 的评测数据类型。会话和工具编排、文档版本与引用、数据源同步规则及评分流程由 Vector 自己实现，入口见[后端架构](../backend/docs/ARCHITECTURE.md)。
 

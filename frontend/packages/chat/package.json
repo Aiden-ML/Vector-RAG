@@ -5,7 +5,8 @@
   "description": "Chat state, transport and message components for LibreChat",
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/chat"
   },
   "sideEffects": [
     "**/*.css"

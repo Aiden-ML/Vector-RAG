@@ -111,7 +111,7 @@ describe('checkWebSearchConfig', () => {
       const [message] = (logger.warn as jest.Mock).mock.calls[0];
       expect(message).toContain('Web search serperApiKey holds a literal credential');
       expect(message).toContain(
-        'More info: https://www.librechat.ai/docs/configuration/librechat_yaml/web_search',
+        'More info: https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml',
       );
       expect(message).not.toContain('sk-123');
       expect(logger.debug).not.toHaveBeenCalled();
