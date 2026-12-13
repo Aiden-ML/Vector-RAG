@@ -50,7 +50,7 @@ done
 
 # 仅检测上游健康端点无法证明镜像带有 Vector 的助手扩展。
 curl --silent --show-error --fail --max-time 5 \
-  "http://127.0.0.1:${VECTOR_PHOENIX_PORT:-6006}/phoenix/vector-assistant/status" |
+  "${VECTOR_PUBLIC_URL}/phoenix/vector-assistant/status" |
   "$python" -c 'import json, sys; assert json.load(sys.stdin)["routing"] == "vector"'
 
 "${compose[@]}" exec -T api python - --url http://127.0.0.1:8000 < examples/check_orders.py

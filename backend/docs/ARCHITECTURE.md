@@ -11,9 +11,11 @@
 | 功能 | 入口 | 职责 |
 | --- | --- | --- |
 | 导入与发布 | [后台任务](../src/vector_rag/worker.py) | 领取任务、更新版本和处理失败重试 |
+| 数据库接入 | [同步](../src/vector_rag/db_sync.py) · [只读查询](../src/vector_rag/sql_gateway.py) | 读取外部数据、维护增量水位和行血缘，校验 SQL 后执行限行查询 |
 | 检索 | [检索模块](../src/vector_rag/rag/) | 召回、版本核验和排序 |
 | 对话 | [Agent 模块](../src/vector_rag/agent/) | 组装对话上下文、调用工具和保存结果 |
 | 评测 | [评测模块](../src/vector_rag/eval_center/) | 固定数据集版本、排队执行和记录评分 |
+| 评测服务 | [源码构建](../vendor/evaluation/Dockerfile) · [Vector 助手扩展](../vendor/evaluation/src/phoenix/server/vector_assistant.py) | 启动内部看板和评测 API，将助手调用接入同一份账户模型配置 |
 
 ## 启动
 
