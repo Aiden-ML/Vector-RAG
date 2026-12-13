@@ -191,9 +191,7 @@ async function checkDatabase(page, ordersPort) {
         name: /账号恢复设置提醒|Account recovery setup reminder/i,
       }),
     ).toBeVisible();
-    const history = page.getByRole('button', {
-      name: /对话历史|Conversation History/i,
-    });
+    const history = page.getByRole('button', { name: /对话历史|Chat History/i });
     await expect(history).toHaveAttribute('aria-pressed', 'true');
     await history.click();
     await expect(history).toHaveAttribute('aria-pressed', 'false');
