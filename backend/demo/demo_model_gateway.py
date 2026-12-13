@@ -391,27 +391,29 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
         k in user_q_lower
         for k in ("sql", "database", "order", "revenue", "sales", "数据库", "订单", "营收")
     )
-    wants_rag = (
-        any(
-            k in user_q_lower
-            for k in (
-                "architecture",
-                "qdrant",
-                "postgresql",
-                "sla",
-                "quota",
-                "billing",
-                "policy",
-                "redaction",
-                "rag",
-                "架构",
-                "配额",
-                "安全",
-                "plan",
-                "goal",
-            )
+    # 仅在问题涉及资料时检索，普通寒暄不应触发空知识库的拒答逻辑。
+    wants_rag = any(
+        k in user_q_lower
+        for k in (
+            "knowledge",
+            "document",
+            "知识库",
+            "文档",
+            "architecture",
+            "qdrant",
+            "postgresql",
+            "sla",
+            "quota",
+            "billing",
+            "policy",
+            "redaction",
+            "rag",
+            "架构",
+            "配额",
+            "安全",
+            "plan",
+            "goal",
         )
-        or not wants_sql
     )
 
     # 将指定任务委派给专家子智能体。
