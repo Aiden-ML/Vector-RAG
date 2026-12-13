@@ -1,5 +1,7 @@
 # 03 · Vector Agent 平台测试用例（Agno + 统一 PG 队列 + Skills + Subagents + MCP + Workspace）
 
+[English](03_agent_platform_cases.en.md) · 简体中文
+
 覆盖模块：`agent/service`、`agent/tools`、`agent/subagents`、`agent/workspace`、`agent/web_fetch`、`agent/tasks`、`agent/memory_queue`、`agent/mcp_server`、`agent/os_app`、`api_agent`。
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |

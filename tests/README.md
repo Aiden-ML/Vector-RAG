@@ -1,5 +1,7 @@
 # Test catalog
 
+English · [简体中文](README.zh-CN.md)
+
 Run commands from the directory specified below. The test catalog links to the suites where their build tools discover them.
 
 | Level | Entry | Evidence |

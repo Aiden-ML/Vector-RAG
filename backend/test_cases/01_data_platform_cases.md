@@ -1,5 +1,7 @@
 # 01 · 数据中台测试用例（Data Platform）
 
+[English](01_data_platform_cases.en.md) · 简体中文
+
 覆盖模块：`sources`、`documents`、`versions`、`cleaning`、`ingestion/worker`、`db-connections`、`sql_gateway`、`dashboard`。
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |

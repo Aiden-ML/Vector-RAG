@@ -1,5 +1,7 @@
 # 05 · 安全、鉴权与多租户隔离测试用例（Security & Isolation）
 
+[English](05_security_isolation_cases.en.md) · 简体中文
+
 覆盖模块：`core/auth`、`core/config`、`core/security`、`main`、`remediation`、`metrics`。
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |

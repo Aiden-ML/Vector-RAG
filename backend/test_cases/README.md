@@ -1,5 +1,7 @@
 # Vector 全链路测试用例集（Test Case Suite）
 
+[English](README.en.md) · 简体中文
+
 本文件夹为 **Vector AgenticRAG 后端平台** 的完整结构化测试用例规范与自动化测试数据集，覆盖全部四大核心中台及生产安全隔离，并与 `backend/tests/` 自动化测试套件、`backend/demo/run_full_demo.py` 全链路真实多进程演示一一映射。
 
 ## 测试覆盖总览矩阵
