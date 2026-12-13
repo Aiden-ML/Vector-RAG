@@ -1,4 +1,4 @@
-"""Connect to explicitly authorized PostgreSQL and MySQL databases."""
+"""建立显式授权的 PostgreSQL 和 MySQL 外部连接。"""
 
 import socket
 from ipaddress import ip_address, ip_network
@@ -49,7 +49,7 @@ SYSTEM_SCHEMAS = {"pg_catalog", "information_schema", "mysql", "sys", "performan
 
 
 def parse_dsn(dsn: SecretStr) -> tuple[URL, Dialect]:
-    """Validate external DSN structure and normalize the SQLAlchemy driver."""
+    """校验外部连接地址并统一 SQLAlchemy 驱动格式。"""
     try:
         url = make_url(dsn.get_secret_value())
         driver = DRIVERS[url.drivername]
@@ -65,7 +65,7 @@ def parse_dsn(dsn: SecretStr) -> tuple[URL, Dialect]:
 
 
 def validate_tables(url: URL, dialect: Dialect, tables: list[TableAccess]) -> None:
-    """Keep the allowlist in the connected database and outside system schemas."""
+    """只允许访问当前连接的数据库，排除系统 schema。"""
     for table in tables:
         schema = table.schema_name.lower()
         if (
@@ -106,7 +106,7 @@ def _resolve(host: str, port: int, settings: Settings) -> str:
 
 
 def read_engine(settings: Settings, dsn: SecretStr) -> tuple[Engine, Dialect]:
-    """Build a short-lived, pinned engine with a read-only transaction and timeouts."""
+    """创建短生命周期的只读引擎，将连接限制在经核验的地址并设置超时。"""
     url, dialect = parse_dsn(dsn)
     port = url.port or (5432 if dialect == "postgres" else 3306)
     address = _resolve(url.host, port, settings)
@@ -128,8 +128,8 @@ def read_engine(settings: Settings, dsn: SecretStr) -> tuple[Engine, Dialect]:
 
     @event.listens_for(engine, "begin")
     def enforce_read_only(connection):
-        # dlt sets yield_per before autobegin. Configure the transaction with a
-        # regular driver cursor before SQLAlchemy opens the streaming cursor.
+        # dlt 会在自动开启事务前设置 yield_per。先用普通驱动游标初始化事务，
+        # 避免 SQLAlchemy 在设置只读属性前打开流式游标。
         with connection.connection.driver_connection.cursor() as cursor:
             if dialect == "postgres":
                 cursor.execute("SET TRANSACTION READ ONLY")
@@ -143,7 +143,7 @@ def read_engine(settings: Settings, dsn: SecretStr) -> tuple[Engine, Dialect]:
 
 
 def inspect_schema(settings: Settings, dsn: SecretStr, tables: list[TableAccess]) -> list[dict]:
-    """Read only allowlisted base tables and return their column and key metadata."""
+    """仅查询白名单内的基础表，返回列及主键等结构信息。"""
     engine, _ = read_engine(settings, dsn)
     try:
         with engine.connect() as connection, connection.begin():

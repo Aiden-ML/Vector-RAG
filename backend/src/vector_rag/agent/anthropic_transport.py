@@ -1,4 +1,4 @@
-"""Lightweight native Anthropic Messages API adapter for httpx/AsyncOpenAI without extra SDK deps."""
+"""通过 httpx 将 OpenAI 请求转换为 Anthropic Messages API 请求。"""
 
 import json
 from collections.abc import AsyncIterator
@@ -187,7 +187,7 @@ def _anthropic_to_openai_json(data: dict[str, Any], model: str) -> dict[str, Any
 
 
 class _AnthropicSseTranslator:
-    """Stateful incremental line-by-line Anthropic SSE -> OpenAI SSE converter."""
+    """按行转换 Anthropic SSE 事件，保留跨事件状态并生成 OpenAI SSE。"""
 
     def __init__(self, model: str):
         self.model = model
@@ -316,7 +316,7 @@ class _AnthropicSseTranslator:
 
 
 class _AnthropicLiveSseStream(httpx.AsyncByteStream):
-    """Yields translated OpenAI SSE chunks incrementally as upstream Anthropic lines arrive."""
+    """随上游事件到达逐步输出转换后的 SSE 数据。"""
 
     def __init__(
         self,
@@ -357,7 +357,7 @@ class _AnthropicLiveSseStream(httpx.AsyncByteStream):
 
 
 class AnthropicMessagesTransport(httpx.AsyncBaseTransport):
-    """Translates OpenAI /chat/completions calls into native Anthropic /v1/messages calls."""
+    """将 OpenAI 的 /chat/completions 调用转换为 Anthropic 的 /v1/messages 调用。"""
 
     def __init__(self, *, base_url: str, api_key: str, inner_client: httpx.AsyncClient):
         self._base_url = base_url.rstrip("/")
@@ -430,7 +430,7 @@ class AnthropicMessagesTransport(httpx.AsyncBaseTransport):
                     request=request,
                 )
 
-            # Non-SSE JSON response to a stream=true request
+            # 上游收到流式请求时仍可能返回普通 JSON。
             raw_json_bytes = await resp.aread()
             await stream_ctx.__aexit__(None, None, None)
             anth_json = json.loads(raw_json_bytes.decode("utf-8"))

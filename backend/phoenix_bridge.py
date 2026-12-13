@@ -1,7 +1,7 @@
-"""Launch Phoenix 23 with Vector routing for embedded assistant turns.
+"""使用 Vector 的共享模型路由启动 Phoenix 23。
 
-The normal Phoenix API and standalone assistant retain their native behavior.
-The Vector proxy uses the reserved route prefix and supplies the signed actor.
+保留独立运行时的 API 和助手行为。
+通过保留路径接收网关签发的助手身份。
 """
 
 import re
@@ -39,7 +39,7 @@ native_build_model = agents.build_model
 
 
 class VectorAssistantRoutes:
-    """Scope the delegated actor to one native assistant turn, including its stream."""
+    """将委托账户限定在同一轮助手请求及其响应流中。"""
 
     def __init__(self, app):
         self.app = app
@@ -84,7 +84,7 @@ class VectorAssistantRoutes:
 
 
 async def build_vector_model(model, *, db, decrypt, tracer_provider=None):
-    """Use the authenticated Vector model for embedded turns and native routing elsewhere."""
+    """嵌入助手使用已验证账户选择的模型。独立页面继续走默认路由。"""
     actor = ACTOR.get()
     if actor is None:
         return await native_build_model(
@@ -116,11 +116,11 @@ async def build_vector_model(model, *, db, decrypt, tracer_provider=None):
 
 
 def create_vector_app(*args, **kwargs):
-    """Use Phoenix's normal CLI and startup hooks with the reserved routes installed."""
+    """安装内部路由后，用 Phoenix 自带命令行完成启动。"""
 
     async def inherit_model_for_existing_sessions():
-        # Phoenix checks credentials against the stored model in the browser.
-        # This routing alias has no native credential requirements.
+        # 页面按浏览器保存的模型检查凭据。内部路由别名不需要原生凭据。
+
         async with kwargs["db"]() as session:
             await session.execute(
                 update(AgentSession)

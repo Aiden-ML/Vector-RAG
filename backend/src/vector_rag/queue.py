@@ -1,4 +1,4 @@
-"""PostgreSQL job claims, retries and fencing tokens."""
+"""在 PostgreSQL 中领取、重试任务并验证租约令牌。"""
 
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -11,7 +11,7 @@ from .models import DocVersion, ProcessingJob, VectorEvalRun
 
 
 class LeaseLost(Exception):
-    """The job no longer belongs to this worker."""
+    """当前 Worker 已失去这条任务的租约。"""
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ async def cancel_jobs(
     scope: ColumnElement[bool],
     *conditions: ColumnElement[bool],
 ) -> None:
-    """Cancel pending work and invalidate running leases in the caller's transaction."""
+    """在调用方事务内取消待处理任务，使运行中的租约失效。"""
     await session.execute(
         update(ProcessingJob)
         .where(
@@ -49,7 +49,7 @@ async def cancel_jobs(
 
 
 async def claim(session: AsyncSession, seconds: int, max_attempts: int) -> Lease | None:
-    """Take one available or expired job and increment its fencing token."""
+    """领取一条可运行或租约已过期的任务，并增加其租约令牌。"""
     clock = func.clock_timestamp()
     job = await session.scalar(
         select(ProcessingJob)
@@ -90,7 +90,7 @@ async def claim(session: AsyncSession, seconds: int, max_attempts: int) -> Lease
 
 
 async def fenced(session: AsyncSession, lease: Lease, *, renew_seconds: int = 0) -> ProcessingJob:
-    """Lock the job and verify token and expiration against the PostgreSQL clock."""
+    """锁定任务记录，按 PostgreSQL 时钟核验令牌和过期时间。"""
     job = await session.get(
         ProcessingJob, (lease.job_id, lease.user_id), with_for_update=True, populate_existing=True
     )
@@ -112,7 +112,7 @@ async def fenced(session: AsyncSession, lease: Lease, *, renew_seconds: int = 0)
 async def complete_failure(
     session: AsyncSession, job: ProcessingJob, code: str, now, *, clean_partial_index: bool = True
 ) -> None:
-    """End retries and record the failure without overwriting a tombstone."""
+    """结束重试并保存失败原因，保留先前提交的删除状态。"""
     job.status = "failed"
     job.error_code = code
     job.finished_at = now
@@ -122,7 +122,7 @@ async def complete_failure(
         if version and version.status in {"pending", "processing", "evaluating"}:
             version.status = "failed"
             if job.kind == "index" and clean_partial_index:
-                # Qdrant may have applied earlier batches. Cleanup retries independently.
+                # Qdrant 可能已经写入前面的批次，清理任务独立重试。
                 session.add(
                     ProcessingJob(
                         user_id=job.user_id, doc_id=job.doc_id, version=job.version, kind="delete"
@@ -144,7 +144,7 @@ async def complete_failure(
 
 
 async def finish(session: AsyncSession, job: ProcessingJob) -> None:
-    """Complete the current lease in the caller's transaction."""
+    """在调用方事务内提交当前租约的完成状态。"""
     job.status = "succeeded"
     job.finished_at = await session.scalar(select(func.clock_timestamp()))
     job.lease_expires_at = None

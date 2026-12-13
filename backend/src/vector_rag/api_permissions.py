@@ -1,4 +1,4 @@
-"""Owner-scoped peripheral asset permission matrix endpoints."""
+"""提供当前账户的项目、子智能体等资源权限设置。"""
 
 from datetime import datetime, timezone
 from typing import Any, Literal

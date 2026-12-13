@@ -1,4 +1,4 @@
-"""Use dlt's SQL source and incremental extractor with Vector's PostgreSQL queue."""
+"""使用 dlt 增量读取外部数据库，并通过 Vector 的 PostgreSQL 队列发布结果。"""
 
 import asyncio
 import json
@@ -26,14 +26,14 @@ MAX_RECONCILE_KEYS = 200_000
 
 
 def table_key(table: TableAccess) -> str:
-    """Return the allowlist identity used for staging and scheduling."""
+    """返回用于暂存数据和安排任务的白名单表标识。"""
     return f"{table.schema_name}.{table.table_name}"
 
 
 def configured_table(connection: DBConnection, key: str) -> TableAccess:
-    """Resolve an enabled incremental table from the current connection revision."""
+    """根据连接当前的配置版本读取已启用的增量同步表。"""
     for item in connection.tables:
-        # Connections registered before batch indexing keep their existing document identities.
+        # 旧连接沿用原来的文档标识，避免产生重复文档。
         table = TableAccess.model_validate({"index_mode": "rows", **item})
         if table_key(table) == key:
             if not table.watermark:
@@ -45,7 +45,7 @@ def configured_table(connection: DBConnection, key: str) -> TableAccess:
 async def owned_connection(
     session, user: str, conn_id: UUID, *, write=False, share=False
 ) -> DBConnection:
-    """Load a live connection for this user with optional access serialization."""
+    """查找当前账户可用的连接，需要时加锁保护访问。"""
     query = select(DBConnection).where(
         DBConnection.user_id == user, DBConnection.id == conn_id, DBConnection.is_deleted.is_(False)
     )
@@ -70,7 +70,7 @@ def _primary_key(connection, spec: TableAccess) -> list[str]:
 
 
 def _snapshot_keys(platform: Platform, dsn, spec: TableAccess) -> set[str]:
-    """Read a bounded primary-key snapshot using the same read-only source connection."""
+    """用同一个只读源连接读取数量受限的主键快照。"""
     engine, _ = read_engine(platform.settings, dsn)
     try:
         with engine.begin() as connection:
@@ -105,7 +105,7 @@ def _extract(platform: Platform, dsn, spec: TableAccess, checkpoint: str | None)
             columns = [watermark, *(table.c[column] for column in primary)]
             query = query.where(watermark.is_not(None))
             if cursor:
-                # Compare by watermark and primary key so a page can end inside a tie.
+                # 水位相同时再比较主键，允许一页在相同水位的多行之间结束。
                 clauses = [
                     and_(
                         *(columns[before] == cursor[before] for before in range(index)),
@@ -166,7 +166,7 @@ def _prepare_rows(platform: Platform, user: str, rows: list) -> list:
 
 
 async def sync_table(platform: Platform, lease: Lease) -> None:
-    """Extract a bounded dlt page and commit its watermark, staging and queue together."""
+    """读取一页数量受限的增量数据，把水位、暂存行和任务一并提交。"""
     user = lease.user_id
     identity = (user, lease.connection_id, lease.table_name, lease.source_id)
     async with platform.sessions() as session:
@@ -283,7 +283,7 @@ async def sync_table(platform: Platform, lease: Lease) -> None:
 async def _sync_legacy_rows(
     platform, session, source, identity, provenance, prepared, missing, lease
 ):
-    """Preserve row document identities for connections created before batch indexing."""
+    """批量索引启用前创建的连接仍使用原有的行文档标识。"""
     base = f"{lease.connection_id}/{provenance['schema_name']}/{provenance['table_name']}"
     row_updates = [*prepared, *((key, None, 0, None) for key in sorted(missing))]
     for position, (key, digest, length, data) in enumerate(row_updates):

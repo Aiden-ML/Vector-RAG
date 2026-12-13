@@ -1,4 +1,4 @@
-"""Owner-isolated workspace tree preview and safe file read/write for Vector Agent."""
+"""按账户隔离工作区，提供目录预览和受限的文件读写。"""
 
 import hashlib
 import mimetypes
@@ -122,7 +122,7 @@ async def build_workspace_tree(
     scope: Literal["all", "knowledge", "artifacts"] = "all",
     prefix: str = "",
 ) -> dict[str, Any]:
-    """Return nested folder tree for the user's knowledge documents and sandbox artifacts."""
+    """返回当前账户的知识文件和产物目录树。"""
     norm_prefix = _sanitize_rel_path(prefix) if prefix.strip() else ""
     sections: list[dict[str, Any]] = []
     total_files = 0
@@ -240,7 +240,7 @@ async def read_workspace_file(
     start_line: int = 1,
     end_line: int = 200,
 ) -> dict[str, Any]:
-    """Read a bounded line range from an owned knowledge document or sandbox artifact."""
+    """读取当前账户的知识文件或产物，最多返回所选行范围。"""
     norm = _sanitize_rel_path(path)
     safe_start = max(1, int(start_line))
     safe_end = max(safe_start, min(int(end_line), safe_start + 500))
@@ -342,7 +342,7 @@ def write_workspace_artifact(
     path: str,
     content: str,
 ) -> dict[str, Any]:
-    """Write a UTF-8 file strictly inside the authenticated user's artifact sandbox."""
+    """只允许在当前账户的产物目录中写入 UTF-8 文件。"""
     target, norm = _resolve_artifact_path(platform, user_id, path)
     encoded = content.encode("utf-8")
     if len(encoded) > MAX_ARTIFACT_BYTES:
@@ -369,7 +369,7 @@ def delete_workspace_artifact(
     *,
     path: str,
 ) -> dict[str, Any]:
-    """Delete an owned file from the user's artifact sandbox."""
+    """从当前账户的产物目录删除文件。"""
     target, norm = _resolve_artifact_path(platform, user_id, path)
     if not target.is_file():
         raise not_found()

@@ -1,4 +1,4 @@
-"""FastAPI application for the Vector data platform."""
+"""Vector 后端 FastAPI 应用入口。"""
 
 import asyncio
 import logging
@@ -33,7 +33,7 @@ def error_response(request_id: str, status: int, code: str, message: str) -> JSO
 
 
 class RequestEnvelope:
-    """Bound streamed request bodies and attach a safe, consistent response ID."""
+    """限制流式请求体大小，为响应分配统一且安全的请求 ID。"""
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -81,7 +81,7 @@ class RequestEnvelope:
 
 
 def create_app(platform: Platform | None = None) -> FastAPI:
-    """Construct the app. An injected platform belongs to the caller."""
+    """创建应用。外部传入的运行环境由调用方负责关闭。"""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -196,7 +196,7 @@ app = create_app()
 
 
 def main() -> None:
-    """Serve the API with a psycopg-compatible event loop."""
+    """用兼容 psycopg 的事件循环启动 API。"""
     import uvicorn
 
     settings = get_settings()

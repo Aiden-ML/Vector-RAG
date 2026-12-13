@@ -1,4 +1,4 @@
-"""Vector Agent capability layer powered by Agno, Skills, MCP, Subagents, and PG queues."""
+"""Vector Agent 能力层，提供技能、MCP、子智能体和后台任务。"""
 
 from .contracts import (
     VectorAgentBranchRequest,

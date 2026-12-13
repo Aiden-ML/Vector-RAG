@@ -1,4 +1,4 @@
-"""Verify the order database through the running Vector data API."""
+"""通过运行中的 Vector 数据接口验证订单样例。"""
 
 import argparse
 import time
@@ -9,7 +9,7 @@ import httpx
 
 
 def check(response: httpx.Response, status: int, action: str) -> dict:
-    """Report the outcome without exposing account or connection credentials."""
+    """记录检查结果，避免输出账户和连接凭据。"""
     if response.status_code != status:
         raise RuntimeError(
             f"{action}: expected HTTP {status}, received {response.status_code}"
@@ -19,7 +19,7 @@ def check(response: httpx.Response, status: int, action: str) -> dict:
 
 
 def main() -> None:
-    """Create disposable demo assets, query the fixture, and wait for sync to finish."""
+    """创建临时演示资产，检查样例查询并等待同步结束。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--url", default="http://127.0.0.1:3080", help="Demo gateway or API URL"

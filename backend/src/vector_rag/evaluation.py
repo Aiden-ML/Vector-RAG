@@ -1,4 +1,4 @@
-"""Receive authenticated evaluation decisions for staged versions."""
+"""接收经授权的文档版本评测决定。"""
 
 from hmac import compare_digest
 from typing import Annotated
@@ -30,7 +30,7 @@ async def record_evaluation(
     runtime: Runtime,
     evaluator_token: Annotated[str | None, Header(alias="X-Evaluation-Token")] = None,
 ):
-    """Accept one decision per version and enqueue publication or staged-vector cleanup."""
+    """每个版本只接受一次决定，并安排发布或清理暂存向量。"""
     configured = runtime.settings.evaluation_token
     if not configured:
         raise not_found()

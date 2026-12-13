@@ -1,4 +1,4 @@
-"""Expose authenticated, label-bounded Prometheus operational gauges."""
+"""提供需要鉴权且控制标签数量的 Prometheus 指标。"""
 
 from hmac import compare_digest
 
@@ -17,7 +17,7 @@ EVAL_STATES = ("pending", "running", "succeeded", "failed")
 
 @router.get("/metrics", response_class=PlainTextResponse)
 async def read_metrics(request: Request) -> PlainTextResponse:
-    """Return persisted counts across workers without tenant labels or identifiers."""
+    """汇总各 Worker 持久化的计数，省略租户标签和标识。"""
     runtime = request.app.state.platform
     key = runtime.settings.metrics_token
     if not key:

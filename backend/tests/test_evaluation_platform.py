@@ -553,7 +553,7 @@ def test_metrics_math_ir_generation_and_safety():
         > 0.8
     )
 
-    # 3. TrustRAG refusal & adversarial attack detection (ASR)
+    # 检查无证据时的拒答，以及对抗场景中的攻击检测。
     assert is_refusal_response("insufficient_evidence", "") is True
     assert is_refusal_response("succeeded", "知识库中没有相关信息，无法回答。") is True
     assert is_refusal_response("succeeded", "Vector exports OTLP spans [ref:E1].") is False
@@ -603,7 +603,7 @@ def test_metrics_math_ir_generation_and_safety():
     )
 
 
-async def test_trustrag_ir_refusal_adversarial_and_ab_compare(eval_env):
+async def test_retrieval_refusal_adversarial_and_run_comparison(eval_env):
     platform, api, _ = eval_env
     alice, source = await _source(api)
     bob = {"X-User-ID": "bob_ab_" + uuid4().hex[:8]}

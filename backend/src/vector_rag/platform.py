@@ -1,4 +1,4 @@
-"""Assemble the runtime dependencies shared by API, worker and integration tests."""
+"""组装 API、Worker 和集成测试共用的运行依赖。"""
 
 import httpx
 from qdrant_client import AsyncQdrantClient
@@ -12,7 +12,7 @@ from .vectors import VectorIndex
 
 
 class Platform:
-    """Own the service clients and close them when the process exits."""
+    """管理服务客户端，并在进程退出时关闭连接。"""
 
     def __init__(
         self,
@@ -45,7 +45,7 @@ class Platform:
 
     @property
     def rag(self):
-        """Lazily initialize the Vector RAG Haystack service so workers stay lightweight."""
+        """按需创建检索服务，避免 Worker 启动时加载暂时不用的组件。"""
         if self._rag is None:
             from .rag import VectorRAGService
 
@@ -54,7 +54,7 @@ class Platform:
 
     @property
     def agent(self):
-        """Lazily initialize the Agno-backed Vector Agent service sharing platform.engine."""
+        """按需创建 Agent 服务，复用当前运行环境的数据库引擎。"""
         if self._agent is None:
             from .agent import VectorAgentService
 
@@ -63,7 +63,7 @@ class Platform:
 
     @property
     def telemetry(self):
-        """Lazily initialize the full-link real-time telemetry and Phoenix OTLP hub."""
+        """按需启动运行追踪和 OTLP 导出组件。"""
         if self._telemetry is None:
             from .eval_center import VectorTelemetryHub
 
@@ -72,7 +72,7 @@ class Platform:
 
     @property
     def eval_center(self):
-        """Lazily initialize the Ragas evaluation and version release-gate service."""
+        """按需初始化批量评测和文档发布判定服务。"""
         if self._eval_center is None:
             from .eval_center import VectorEvaluationService
 
@@ -80,7 +80,7 @@ class Platform:
         return self._eval_center
 
     async def ensure_vectors(self) -> None:
-        """Serialize idempotent collection initialization across workers."""
+        """多个 Worker 串行初始化同一向量集合，允许安全重试。"""
         from .core.db import lock
 
         async with self.sessions.begin() as session:
@@ -88,7 +88,7 @@ class Platform:
             await self.vectors.ensure()
 
     async def close(self) -> None:
-        """Close outbound clients, flush telemetry spans, and dispose the PostgreSQL pool."""
+        """关闭外部客户端，发送剩余轨迹并释放 PostgreSQL 连接池。"""
         if self._telemetry is not None:
             self._telemetry.shutdown()
         await self.http.aclose()

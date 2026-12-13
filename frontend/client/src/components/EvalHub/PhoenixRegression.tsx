@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { vectorApi, VectorApiError } from '~/services/vectorApi';
 
-/** Queues an internal evaluation and links its results to the matching Phoenix experiment. */
+/** 将内部评测加入队列，并提供对应实验结果入口。 */
 export default function PhoenixRegression() {
   const { user } = useAuthContext();
   const { i18n } = useTranslation();

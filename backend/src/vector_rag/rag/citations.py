@@ -1,4 +1,4 @@
-"""Grounded prompt construction and strict citation verification for Vector RAG."""
+"""构造基于证据的模型输入，并严格核验回答引用。"""
 
 import re
 
@@ -21,7 +21,7 @@ DEFAULT_VECTOR_SYSTEM_PROMPT = (
 
 
 class VectorPromptBuilder:
-    """Assemble bounded, citation-labeled LLM messages from Vector evidences."""
+    """按预算构造模型消息，为每条证据标注引用。"""
 
     @staticmethod
     def _format_locator(evidence: VectorEvidence) -> str:
@@ -44,7 +44,7 @@ class VectorPromptBuilder:
         *,
         system_prompt: str | None = None,
     ) -> list[dict[str, str]]:
-        """Build system + user messages while respecting per-block and total context budgets."""
+        """在单条证据和总长度限制内生成系统消息与用户消息。"""
         blocks: list[str] = []
         used_chars = 0
         for item in evidences:
@@ -77,7 +77,7 @@ class VectorPromptBuilder:
 
 
 class VectorCitationVerifier:
-    """Verify that every inline citation in a Vector RAG answer maps to a real retrieved chunk."""
+    """核验回答的每条内联引用是否指向实际召回的文本块。"""
 
     @staticmethod
     def verify(
@@ -86,7 +86,7 @@ class VectorCitationVerifier:
         *,
         strict_citations: bool = True,
     ) -> tuple[VectorAnswerStatus, list[VectorCitation], list[str], list[str]]:
-        """Return (status, verified_citations, invalid_citations, warnings)."""
+        """返回回答状态、有效引用、无效引用和警告。"""
         if not evidences:
             return "insufficient_evidence", [], [], ["no_visible_evidence"]
 

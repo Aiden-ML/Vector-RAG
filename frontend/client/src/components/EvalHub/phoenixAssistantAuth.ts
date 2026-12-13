@@ -4,7 +4,7 @@ const assistantTurn = /^\/phoenix\/v1\/agent_sessions\/[^/]+\/(chat|compact)$/;
 const installedFrames = new WeakSet<Document>();
 export const EVAL_ASSISTANT_MODEL_STORAGE_KEY = 'vector_eval_assistant_active_model_v1';
 
-/** Use the same signed-in Vector identity for the embedded assistant and model catalog. */
+/** 嵌入助手和模型目录共用当前已登录账户的 Vector 身份。 */
 export function installPhoenixAssistantAuth(
   iframe: HTMLIFrameElement,
   getModelConfiguration: () => string | undefined,
