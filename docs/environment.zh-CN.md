@@ -14,6 +14,12 @@
 
 1. 根据环境变量示例分别创建 `frontend/.env` 和 `backend/.env`。
 2. 为网页应用分别设置签名和加密密钥。将 `VRAG_JWT_SECRET` 保存在根目录 `.env`，Compose 会把同一个值提供给网关和 Vector API。
+   用下方命令生成独立的 Fernet 密钥，把输出填入 `backend/.env` 的 `VRAG_FERNET_KEY`。服务重启时继续使用原密钥，以便读取已保存的凭据。
+
+   ```sh
+   python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+   ```
+
 3. 在 `backend/.env` 配置嵌入服务地址、密钥和模型。登录后在应用设置中配置对话模型。
 4. 设置 `VRAG_ENVIRONMENT=production` 和 `VRAG_ALLOW_DEBUG_HEADER=false`。
 5. 如采用自定义数据库密码，在根目录 `.env` 设置 `VRAG_CONTAINER_DATABASE_URL` 和 `VRAG_POSTGRES_PASSWORD`。连接 URL 中的密码需进行 URL 编码。
@@ -23,7 +29,7 @@
 
 ## 从源码运行
 
-在宿主机回环地址启动 PostgreSQL 16、Qdrant 1.16.3 和 MongoDB。创建空的 `vector_rag` 数据库及可执行迁移的数据库用户。在 `backend/.env` 中把 `VRAG_DATABASE_URL` 和 `VRAG_QDRANT_URL` 指向宿主机，同时配置 Vector 签名密钥、加密密钥和嵌入服务。
+在宿主机回环地址启动 PostgreSQL 16、Qdrant 1.16.3 和 MongoDB。创建空的 `vector_rag` 数据库及可执行迁移的数据库用户。在 `backend/.env` 中把 `VRAG_DATABASE_URL` 和 `VRAG_QDRANT_URL` 指向宿主机，同时配置 Vector 签名密钥、加密密钥和嵌入服务。新部署可使用上方命令生成 Fernet 密钥。
 
 从 `backend/` 安装锁定依赖并执行迁移：
 

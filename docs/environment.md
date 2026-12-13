@@ -14,6 +14,12 @@ Run the [demo quick start](../README.md#run-the-local-demo) on a new checkout. T
 
 1. Create `frontend/.env` and `backend/.env` from their respective example files.
 2. Set distinct web signing keys and encryption keys. Keep `VRAG_JWT_SECRET` in the root `.env` so Compose supplies the same key to the gateway and Vector API.
+   Generate a separate Fernet key with the command below and put its output in `VRAG_FERNET_KEY` in `backend/.env`. Keep this key stable across restarts so the API can read stored credentials.
+
+   ```sh
+   python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+   ```
+
 3. Set the embedding endpoint, key, and model in `backend/.env`. Configure the chat model in the application settings after signing in.
 4. Set `VRAG_ENVIRONMENT=production` and `VRAG_ALLOW_DEBUG_HEADER=false`.
 5. Set `VRAG_CONTAINER_DATABASE_URL` and `VRAG_POSTGRES_PASSWORD` in the root `.env` if you use a custom database password. Use an encoded password in the URL.
@@ -27,7 +33,7 @@ On the host, start PostgreSQL 16, Qdrant 1.16.3, and MongoDB on loopback.
 Create an empty `vector_rag` database and a database user that can run its
 migrations. Set `VRAG_DATABASE_URL` and `VRAG_QDRANT_URL` in `backend/.env`
 to the host addresses. Also set the Vector signing key, encryption key,
-and embedding provider in that file.
+and embedding provider in that file. Use the same Fernet key generation command above for a new host deployment.
 
 From `backend/`, install the locked dependencies and run the database migrations.
 
