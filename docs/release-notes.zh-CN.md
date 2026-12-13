@@ -2,7 +2,7 @@
 
 [English](release-notes.md) · 简体中文
 
-该版本提供可本地登录的 Vector RAG 工作台，包含分步账户恢复、统一模型列表、数据中台和 Phoenix 评测看板。
+该版本提供可本地登录的 Vector RAG 工作台，包含分步账户恢复、统一模型列表、数据中台和基于 Arize Phoenix 开发的评测中台。
 
 - 按照[快速开始](../README.zh-CN.md#启动本地演示)启动容器版演示。
 - 按照[演示场景](../examples/README.zh-CN.md)体验模拟数据库、知识库、SAP MCP 和订单审批 Skill。
