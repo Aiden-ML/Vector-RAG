@@ -23,10 +23,11 @@ from vector_rag.platform import Platform
 from vector_rag.vectors import document_filter
 
 
-def pytest_asyncio_loop_factories(config, item):
-    if sys.platform == "win32":
+if sys.platform == "win32":
+
+    def pytest_asyncio_loop_factories(config, item):
+        """Windows 的异步 PostgreSQL 客户端使用 Selector 事件循环。"""
         return {"selector": asyncio.SelectorEventLoop}
-    return {}
 
 
 @pytest.fixture
