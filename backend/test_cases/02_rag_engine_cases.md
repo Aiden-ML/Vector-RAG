@@ -1,4 +1,4 @@
-# 02 · Vector RAG 引擎测试用例（Haystack + Qdrant）
+# 02 · Vector RAG 引擎测试用例（检索引擎 + Qdrant）
 
 [English](02_rag_engine_cases.en.md) · 简体中文
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `TC-RAG-001` | 半残缺 LLM / Rerank 配置启动期 Fail-Closed 校验 | P0 | 仅配置 `base_url` 缺 `api_key` 或 `model` | 构造 `Settings` | 立即抛出配置校验错误，禁止半残缺状态带病上线 | `test_rag.py::test_rag_config_rejects_partial_llm_or_rerank_settings` |
 | `TC-RAG-002` | 引用核验器与 Prompt 构建器单元测试 | P0 | 召回 2 条证据 `E1`/`E2` | 测试合法 `[ref:E1]`、编造 `[ref:E99]`、缺失引用三种回答 | 合法回答保持 `succeeded`；编造/缺失引用自动降级 `partial` 并列出 `invalid_citations` | `test_rag.py::test_citation_verifier_and_prompt_builder` |
-| `TC-RAG-003` | RAG 能力探针接口（脱敏不泄露密钥） | P1 | 已初始化 Platform | 调用 `GET /v1/rag/capabilities` | 返回引擎版本、支持模式、Haystack 节点、模型开关，不含任何 API Key | `test_rag.py::test_rag_capabilities_and_search_modes_with_parent_hydration` |
+| `TC-RAG-003` | RAG 能力探针接口（脱敏不泄露密钥） | P1 | 已初始化 Platform | 调用 `GET /v1/rag/capabilities` | 返回引擎版本、支持模式、检索引擎 节点、模型开关，不含任何 API Key | `test_rag.py::test_rag_capabilities_and_search_modes_with_parent_hydration` |
 | `TC-RAG-004` | Hybrid (RRF) / Dense / Sparse 三种检索模式与父块回填 | P0 | 已发布 Markdown 与代码文档 | 分别以 `hybrid`/`dense`/`sparse` 调用 `POST /v1/rag/search` | 返回带 `ref_id`、完整父块正文 `parent_content`、精确 `locator` 与 `trace` 耗时 | `test_rag.py::test_rag_capabilities_and_search_modes_with_parent_hydration` |
 | `TC-RAG-005` | 元数据过滤（`source_ids`/`source_types`/`doc_ids`） | P1 | 用户拥有 `file` 与 `code` 两类文档 | 检索时指定 `filters.source_types=["code"]` | 结果严格限定在 `code` 源文档，不混入 Markdown 文档 | `test_rag.py::test_rag_capabilities_and_search_modes_with_parent_hydration` |
 | `TC-RAG-006` | PG 可见性二次核验防软删除/切换脏读 | P0 | 文档刚完成 v1→v2 切换或软删除 | 立即触发 `POST /v1/rag/search` | 即使 Qdrant 存在在途旧版本点，PG `visible_chunk_ids` 核验后绝不返回已删或非活动版本 | `test_rag.py::test_rag_user_isolation_version_switch_and_tombstone_double_check` |
