@@ -6,7 +6,7 @@
 
 ## 评测服务
 
-评测中台基于 Arize Phoenix 开发，许可条款见 [Phoenix LICENSE](https://github.com/Arize-ai/phoenix/blob/main/LICENSE)。从源码启动时，在评测服务的独立 Python 环境中安装 `arize-phoenix==23.0.0`。
+评测中台基于 Arize Phoenix 23.0.0 开发，对应[上游提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)。仓库内的[服务源码](../backend/vendor/evaluation)包含 Vector 对评测助手的路由扩展，并保留上游的 [Elastic License 2.0 许可](../backend/vendor/evaluation/LICENSE)和[权利声明](../backend/vendor/evaluation/IP_NOTICE)。Compose 从这份源码构建 Python 服务，看板静态文件从同版本发布包提取并校验哈希。宿主机安装使用同一份源码，详见[环境指南](environment.zh-CN.md)。
 
 Langfuse 是可选的外部指标接收服务。其余依赖及对应版本见 Python 和 Node 锁文件。
 

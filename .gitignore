@@ -4,7 +4,8 @@ haystack/
 cocoindex/
 dlt/
 ragas/
-phoenix/
+/phoenix/
+/backend/vendor/evaluation/src/phoenix/server/static/
 
 # Python
 __pycache__/

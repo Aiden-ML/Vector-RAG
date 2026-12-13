@@ -4,7 +4,7 @@ on:
   push:
     branches: [test/-compose-acceptance]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
 
 permissions:

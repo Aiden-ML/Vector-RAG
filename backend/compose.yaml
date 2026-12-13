@@ -42,8 +42,8 @@ services:
     volumes:
       - qdrantdata:/qdrant/storage
   phoenix:
-    image: arizephoenix/phoenix:version-23.0.0
-    command: ["/opt/vector/phoenix_bridge.py", "serve"]
+    build: ./vendor/evaluation
+    image: vector-rag-evaluation:local
     restart: unless-stopped
     environment:
       # Local development instance. The published port is loopback-only.
@@ -55,7 +55,6 @@ services:
       - "127.0.0.1:${VECTOR_PHOENIX_PORT:-6006}:6006"
     volumes:
       - phoenixdata:/home/nonroot
-      - ./phoenix_bridge.py:/opt/vector/phoenix_bridge.py:ro
     healthcheck:
       test: ["CMD", "/usr/bin/python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=2)"]
       interval: 5s

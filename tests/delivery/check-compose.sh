@@ -33,8 +33,9 @@ printf 'VRAG_EXTERNAL_DB_CIDRS=%s\n' "$network_subnet" >> backend/.env
 
 "${compose[@]}" config --quiet
 # API, worker, migration, and both server fixtures share the backend image.
-# Build each image once and keep the two builds separate on smaller hosts.
+# 分开构建各镜像，限制并行构建带来的资源开销。
 "${compose[@]}" build api
+"${compose[@]}" build phoenix
 "${compose[@]}" build web
 "${compose[@]}" up --no-build --wait --wait-timeout 180
 
@@ -46,6 +47,11 @@ urls=(
 for url in "${urls[@]}"; do
   curl --silent --show-error --fail --max-time 5 --retry 30 --retry-delay 2 --retry-all-errors "$url" >/dev/null
 done
+
+# 仅检测上游健康端点无法证明镜像带有 Vector 的助手扩展。
+curl --silent --show-error --fail --max-time 5 \
+  "http://127.0.0.1:${VECTOR_PHOENIX_PORT:-6006}/phoenix/vector-assistant/status" |
+  "$python" -c 'import json, sys; assert json.load(sys.stdin)["routing"] == "vector"'
 
 "${compose[@]}" exec -T api python - --url http://127.0.0.1:8000 < examples/check_orders.py
 "${compose[@]}" exec -T demo-sap python - < examples/check_sap_mcp.py
