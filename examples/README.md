@@ -1,5 +1,7 @@
 # Guided Vector RAG demo
 
+English · [简体中文](README.zh-CN.md)
+
 Start the demo with the [root quick start](../README.md#run-the-local-demo). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
 
 | Step | Action | Expected result |
@@ -51,7 +53,7 @@ In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/
 
 ## Run the automated backend walkthrough
 
-The existing [backend demo](../backend/demo/README.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, agent turns, evaluation and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
+The [backend demo](../backend/demo/README.en.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, Agent turns, evaluation, and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
 
 ## Run a Phoenix regression through Vector
 

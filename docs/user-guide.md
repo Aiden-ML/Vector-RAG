@@ -1,5 +1,7 @@
 # Vector RAG user guide
 
+English · [简体中文](user-guide.zh-CN.md)
+
 ## Sign in and configure a model
 
 Register a local account if registration is enabled. After sign-in, open **Settings → Models** to add a provider, model, endpoint, and credential. Select a default. The chat and evaluation assistant use the same configured model list.

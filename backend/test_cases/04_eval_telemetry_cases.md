@@ -1,5 +1,7 @@
 # 04 · 评测中台与全链路实时监控测试用例（Ragas + TrustRAG + OTel/Phoenix + SSE）
 
+[English](04_eval_telemetry_cases.en.md) · 简体中文
+
 覆盖模块：`eval_center/telemetry`、`eval_center/evaluator`、`eval_center/metrics_math`、`eval_center/contracts`、`api_eval`。
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |
