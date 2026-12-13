@@ -203,100 +203,52 @@ const resetPasswordRequestController = async (req, res) => {
   }
 };
 
+/** Synchronize the new password for a Vector account using the verified email. */
+async function syncVectorPassword(email, password) {
+  const vectorBaseUrl = (process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+  const secret =
+    process.env.VRAG_JWT_SECRET ||
+    process.env.JWT_SECRET ||
+    'vector-rag-local-dev-jwt-secret-change-me-32b';
+  try {
+    const response = await fetch(`${vectorBaseUrl}/v1/auth/internal-reset-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Sync-Secret': secret,
+      },
+      body: JSON.stringify({ email, new_password: password }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      logger.warn('[resetPasswordController] Vector API password sync failed', {
+        status: response.status,
+      });
+    }
+  } catch (error) {
+    logger.warn(
+      '[resetPasswordController] Vector API password sync error',
+      getSafeErrorMetadata(error),
+    );
+  }
+}
+
 const resetDependencies = {
   deleteAllUserSessions,
   deletePasskeysByUser,
   awaitAuthUserDocEviction,
   updateUser,
+  syncPassword: syncVectorPassword,
 };
 
-const baseResetPasswordController = createResetPasswordController({
+const resetPasswordController = createResetPasswordController({
   ...resetDependencies,
   resetPassword,
 });
 
-const sendPasswordResetResult = async (req, res, controller) => {
-  const originalStatus = res.status.bind(res);
-  const originalJson = res.json.bind(res);
-  let capturedStatus = 200;
-  let capturedBody = null;
-  let intercepted = false;
-
-  res.status = (code) => {
-    capturedStatus = code;
-    return originalStatus(code);
-  };
-  res.json = (body) => {
-    capturedBody = body;
-    intercepted = true;
-    return res;
-  };
-
-  await controller(req, res);
-
-  res.status = originalStatus;
-  res.json = originalJson;
-
-  if (!intercepted) {
-    return;
-  }
-
-  if (capturedStatus >= 200 && capturedStatus < 300 && req.body?.userId && req.body?.password) {
-    try {
-      const user = await getUserById(req.body.userId, 'email');
-      if (user?.email) {
-        try {
-          const { ensureServiceAwake } = require('~/server/middleware/onDemandServiceManager');
-          await ensureServiceAwake('vector');
-        } catch {
-          // ignore if service manager unavailable
-        }
-        const vectorBaseUrl = (process.env.VECTOR_API_URL || 'http://127.0.0.1:8000').replace(
-          /\/$/,
-          '',
-        );
-        const secret =
-          process.env.VRAG_JWT_SECRET ||
-          process.env.JWT_SECRET ||
-          'vector-rag-local-dev-jwt-secret-change-me-32b';
-        const syncRes = await fetch(`${vectorBaseUrl}/v1/auth/internal-reset-password`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Internal-Sync-Secret': secret,
-          },
-          body: JSON.stringify({
-            email: user.email,
-            new_password: req.body.password,
-          }),
-        });
-        if (!syncRes.ok) {
-          logger.warn('[resetPasswordController] Vector API password sync failed', {
-            status: syncRes.status,
-          });
-        }
-      }
-    } catch (syncErr) {
-      logger.warn(
-        '[resetPasswordController] Vector API password sync error',
-        syncErr?.message || syncErr,
-      );
-    }
-  }
-
-  return originalStatus(capturedStatus).json(capturedBody);
-};
-
-const resetPasswordController = (req, res) =>
-  sendPasswordResetResult(req, res, baseResetPasswordController);
-
 /** Reuses session retirement and Vector password synchronization after a verified recovery. */
 const finishPasswordRecovery = (req, res, recoverPassword) =>
-  sendPasswordResetResult(
-    req,
-    res,
-    createResetPasswordController({ ...resetDependencies, resetPassword: recoverPassword }),
-  );
+  createResetPasswordController({ ...resetDependencies, resetPassword: recoverPassword })(req, res);
 
 const refreshLocalSession = createLocalRefreshHandler({
   getAppConfig,

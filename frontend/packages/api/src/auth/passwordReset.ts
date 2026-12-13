@@ -48,6 +48,8 @@ export interface PasswordResetInput {
 
 export interface PasswordResetControllerDeps {
   resetPassword: (userId: string, token: string, password: string) => Promise<PasswordResetResult>;
+  /** Runs after credential retirement and before the response for a verified account. */
+  syncPassword?: (email: string, password: string) => Promise<void>;
   deleteAllUserSessions: (query: { userId: string }) => Promise<{ deletedCount?: number }>;
   deletePasskeysByUser: (userId: string) => Promise<{ deletedCount?: number }>;
   /** Resolves once no cached auth document from before the reset can be served. */
@@ -158,6 +160,9 @@ export function createResetPasswordController(deps: PasswordResetControllerDeps)
         message: 'Your password was changed, but other sessions may stay signed in.',
       });
     }
+    if (result.email) {
+      await deps.syncPassword?.(result.email, password);
+    }
     return res.status(200).json({ message: 'Password reset was successful' });
   };
 }
@@ -167,6 +172,8 @@ export type PasswordResetResult =
   | {
       ok: true;
       tokenConsumed: boolean;
+      /** Verified address from the committed account, for internal synchronization only. */
+      email?: string;
       /** The cutoff the committed write stamped, read back from that write. */
       credentialsChangedAt: PasswordResetUser['credentialsChangedAt'];
     };
@@ -209,7 +216,12 @@ export async function resetPasswordWithToken(
     logger.error(`[resetPassword] Failed to send the reset notice for user ${input.userId}`, error);
   }
   logger.info(`[resetPassword] Password reset successful. [User ID: ${input.userId}]`);
-  return { ok: true, tokenConsumed, credentialsChangedAt: outcome.user.credentialsChangedAt };
+  return {
+    ok: true,
+    tokenConsumed,
+    email: outcome.user.email,
+    credentialsChangedAt: outcome.user.credentialsChangedAt,
+  };
 }
 
 /**

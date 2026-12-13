@@ -9,6 +9,7 @@ x-vector-app: &vector-app
   environment:
     VRAG_DATABASE_URL: ${VRAG_CONTAINER_DATABASE_URL:-postgresql+psycopg://vector:vector-local@postgres:5432/vector_rag}
     VRAG_QDRANT_URL: ${VRAG_CONTAINER_QDRANT_URL:-http://qdrant:6333}
+    VRAG_LANGFUSE_RELAY_ENDPOINT: ${VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT:-}
     VRAG_PHOENIX_COLLECTOR_ENDPOINT: ${VRAG_CONTAINER_PHOENIX_COLLECTOR_ENDPOINT:-http://phoenix:6006/v1/traces}
     VRAG_PHOENIX_API_URL: ${VRAG_CONTAINER_PHOENIX_API_URL:-http://phoenix:6006}
     VRAG_ORIGINALS_PATH: /var/lib/vector/originals
@@ -17,6 +18,7 @@ x-vector-app: &vector-app
     VRAG_JWT_SECRET: ${VRAG_JWT_SECRET:-}
   volumes:
     - originals:/var/lib/vector/originals
+    - ./external-db-certs:/etc/vector/external-db-certs:ro
 services:
   postgres:
     image: postgres:16

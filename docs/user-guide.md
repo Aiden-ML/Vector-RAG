@@ -14,4 +14,11 @@ Open **Data Workspace** to create a knowledge base or database connection. Uploa
 
 Use the tool picker to select a skill or Model Context Protocol (MCP) server. Use permissions to control tool execution. Check the requested operation before approving it.
 
-Open the **Evaluation Dashboard** to review traces, datasets, experiments, and evaluators. Use the evaluation assistant to draft an analysis scoped to the current Phoenix project. Select a configured model before sending. Langfuse is an optional external integration in the dashboard. Enter the credentials for the matching Langfuse region through the application settings.
+Open the **Evaluation Dashboard** to review traces, datasets, experiments, and evaluators. Use the evaluation assistant to draft an analysis scoped to the current Phoenix project. Select a configured model before sending.
+
+The dashboard can save and verify an external Langfuse connection. Select the
+region that issued the project keys. A successful connection test confirms
+access to the Langfuse project. When the operator enables the
+[Langfuse relay](environment.md#enable-optional-langfuse-export), new runs
+send timing, status, and counts to Langfuse. Open Phoenix to inspect
+the full traces, including the query and answer.

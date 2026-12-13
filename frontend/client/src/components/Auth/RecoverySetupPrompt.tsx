@@ -5,17 +5,19 @@ import { SettingsTabValues } from 'librechat-data-provider';
 import { openSettingsAtom } from '~/components/Nav/Settings';
 import useRecoverySettings from '~/hooks/useRecoverySettings';
 
-/** Guides local accounts to the authenticator and recovery question settings after login. */
-export default function RecoverySetupPrompt() {
+/** Offers recovery setup on chat pages when the local account has no recovery method. */
+export default function RecoverySetupPrompt({ isVisible }: { isVisible: boolean }) {
   const { i18n } = useTranslation();
   const isZh = i18n.language.startsWith('zh');
   const { data } = useRecoverySettings();
   const openSettings = useSetAtom(openSettingsAtom);
   const [isDismissed, setIsDismissed] = useState(false);
   if (
+    !isVisible ||
     isDismissed ||
     !data?.eligible ||
-    (data.authenticatorEnabled && data.questionIds.length === 3)
+    data.authenticatorEnabled ||
+    data.questionIds.length === 3
   ) {
     return null;
   }
@@ -26,8 +28,8 @@ export default function RecoverySetupPrompt() {
     >
       <p className="text-text-primary flex-1 text-sm">
         {isZh
-          ? '设置身份验证器和密保题，以便之后找回密码。'
-          : 'Set up an authenticator and recovery questions to reset your password later.'}
+          ? '设置身份验证器或三道密保题，以便之后找回密码。'
+          : 'Set up an authenticator or three recovery questions to reset your password later.'}
       </p>
       <button
         type="button"

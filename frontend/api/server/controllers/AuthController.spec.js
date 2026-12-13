@@ -3416,6 +3416,26 @@ describe('resetPasswordController', () => {
     );
   });
 
+  it('synchronizes the password for the verified account after credential retirement', async () => {
+    const email = 'verified@example.test';
+    resetPassword.mockResolvedValue({ ...serviceResult, email });
+    const sync = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    try {
+      await resetPasswordController(req, res);
+      expect(sync).toHaveBeenCalledTimes(1);
+      const [url, options] = sync.mock.calls[0];
+      expect(url).toMatch(/\/v1\/auth\/internal-reset-password$/);
+      expect(JSON.parse(options.body)).toEqual({ email, new_password: req.body.password });
+      expect(awaitAuthUserDocEviction.mock.invocationCallOrder[0]).toBeLessThan(
+        sync.mock.invocationCallOrder[0],
+      );
+      expect(sync.mock.invocationCallOrder[0]).toBeLessThan(res.status.mock.invocationCallOrder[0]);
+      expect(res.json).toHaveBeenCalledWith(successBody);
+    } finally {
+      sync.mockRestore();
+    }
+  });
+
   it('does not revoke sessions or passkeys when the reset service throws', async () => {
     const resetError = new Error('Password update failed');
     resetPassword.mockRejectedValue(resetError);

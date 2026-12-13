@@ -7,7 +7,7 @@ import store from '~/store';
 
 /** Starts routed history before sidebar and tool queries; ChatRoute shares its cache. */
 export default function ChatRecord() {
-  const match = useMatch('/c/:conversationId');
+  const match = useMatch('/chat/:conversationId');
   const id = match?.params.conversationId ?? '';
   const currentId = useRecoilValue(store.conversationIdByIndex(0));
   const { isAuthenticated } = useAuthContext();

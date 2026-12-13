@@ -12,40 +12,32 @@ const timeout = Number(process.env.E2E_AUTH_TIMEOUT ?? 15000);
 const chromiumChannel = process.env.E2E_CHROMIUM_CHANNEL || undefined;
 
 export async function submitRegistration(page: Page, user: User) {
-  await page.getByLabel('Full name').click();
-  await page.getByLabel('Full name').fill(user.name);
-  await page.getByLabel('Email').click();
-  await page.getByLabel('Email').fill(user.email);
-  await page.getByLabel('Email').press('Tab');
-  await page.getByTestId('password').click();
-  await page.getByTestId('password').fill(user.password);
-  await page.getByTestId('confirm_password').click();
-  await page.getByTestId('confirm_password').fill(user.password);
-  await page.getByLabel('Submit registration').click();
+  await page.locator('#reg-name').fill(user.name);
+  await page.locator('#reg-email').fill(user.email);
+  await page.locator('#reg-password').fill(user.password);
+  await page.getByTestId('register-button').click();
 }
 
 export async function register(page: Page, user: User) {
-  await page.getByRole('link', { name: 'Sign up' }).click();
+  await page.getByTestId('auth-tab-register').click();
   await submitRegistration(page, user);
 }
 
 async function registrationErrorIsVisible(page: Page) {
   return page
-    .getByTestId('registration-error')
+    .locator('form [role="alert"].error-alert-small')
     .isVisible({ timeout: 500 })
     .catch(() => false);
 }
 
 export async function login(page: Page, user: User) {
-  await page.getByLabel('Email').fill(user.email);
-  await page.getByLabel('Password').fill(user.password);
+  await page.locator('#email').fill(user.email);
+  await page.locator('#password').fill(user.password);
   await page.getByTestId('login-button').click();
 }
 
 /**
- * Opens a setup page in the project's locale, `en-US` unless configured, matching the test
- * fixtures. A bare `browser.newPage()` follows the host locale, so the app renders translated
- * labels and the English locators above never match.
+ * Opens a setup page in the project's locale so the saved state matches the test fixtures.
  */
 export function newSetupPage(browser: Browser, config: FullConfig) {
   return browser.newPage({ locale: config.projects[0].use.locale ?? 'en-US' });
@@ -76,7 +68,7 @@ async function authenticate(config: FullConfig, user: User) {
     if (typeof baseURL !== 'string') {
       throw new Error('🤖: baseURL is not defined');
     }
-    const conversationURL = appURL(baseURL, 'c/new');
+    const conversationURL = appURL(baseURL, 'chat');
     const loginURL = appURL(baseURL, 'login');
 
     // Set localStorage before navigating to the page
@@ -183,7 +175,7 @@ export async function authenticateWorker(config: FullConfig, index: number) {
     });
     await page.goto(appURL(baseURL, 'login'), { timeout });
     await login(page, user);
-    await page.waitForURL(appURL(baseURL, 'c/new'), { timeout });
+    await page.waitForURL(appURL(baseURL, 'chat'), { timeout });
     await page.context().storageState({ path: storageStatePath(index) });
     console.log(`🤖: ✔️  worker ${index} state saved in`, storageStatePath(index));
   } finally {

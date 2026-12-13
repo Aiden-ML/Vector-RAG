@@ -34,7 +34,7 @@ function staticCache(staticPath, options = {}) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       return;
     }
-    if (filePath && filePath.includes('/dist/images/')) {
+    if (filePath && filePath.split(path.sep).join('/').includes('/dist/images/')) {
       return;
     }
     const fileName = filePath ? path.basename(filePath) : '';
@@ -58,12 +58,28 @@ function staticCache(staticPath, options = {}) {
       index: false,
     });
   } else {
-    return expressStaticGzip(staticPath, {
+    const serveCompressed = expressStaticGzip(staticPath, {
       enableBrotli,
       orderPreference: enableBrotli ? ['br', 'gz'] : ['gz'],
       setHeaders,
       index: false,
     });
+    return (req, res, next) => {
+      const url = req.url;
+      const contentType = res.getHeader('Content-Type');
+      const contentEncoding = res.getHeader('Content-Encoding');
+      serveCompressed(req, res, (error) => {
+        if (req.url !== url && !res.headersSent) {
+          // The compressed file can disappear after the middleware indexes it.
+          req.url = url;
+          if (contentType === undefined) res.removeHeader('Content-Type');
+          else res.setHeader('Content-Type', contentType);
+          if (contentEncoding === undefined) res.removeHeader('Content-Encoding');
+          else res.setHeader('Content-Encoding', contentEncoding);
+        }
+        next(error);
+      });
+    };
   }
 }
 

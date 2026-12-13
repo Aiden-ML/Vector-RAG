@@ -5,9 +5,11 @@
 **/.DS_Store
 **/.vscode
 **/node_modules
+**/dist
 
 # Specific patterns to ignore
 data-node
+logs
 meili_data*
 librechat*
 Dockerfile*
