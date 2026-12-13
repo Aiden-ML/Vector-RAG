@@ -102,6 +102,8 @@ Vector Agent 位于 `src/vector_rag/agent/`，基于成熟的 **Agno 2.9** 异�
 
 ## 评测中台与全链路实时监控（Vector Eval & Observability · Ragas + OpenTelemetry + Arize Phoenix）
 
+Vector RAG 的评测中台基于 Arize Phoenix 开发。Vector 实现数据集版本选择、自身 Agent 链路的排队执行和项目评分。Phoenix 提供轨迹、数据集和实验界面。
+
 评测与可观测层位于 `src/vector_rag/eval_center/`，参考 TrustRAG 全链路组件级监控与可信度评估理念，不额外引入第二套数据库，直接沉淀在同一 PostgreSQL `vector_rag`（`vector_traces` 与 `vector_eval_runs`）并支持实时 SSE 推送与标准 OpenTelemetry / Arize Phoenix 导出：
 
 - **全链路自动埋点与实时数据流**：所有 `/v1/rag/*`（检索、同步问答、SSE 流式）与 `/v1/agent/*`（对话、工具调用、Subagent、Plan/Goal、SSE 流式）请求均自动生成父子 Span 瀑布图（`query_rewrite` → `embed` → `qdrant_retrieve` → `pg_visibility_hydrate` → `rerank` → `llm_generate` → `tool_calls` → `citation_verify`），实时计算零延迟 TrustRAG 接地指标（`citation_accuracy` / `context_coverage` / `retrieval_hit` / `overall_score`），落库 `vector_traces` 并通过 **`GET /v1/eval/telemetry/stream`（SSE）** 毫秒级推送至前端监控看板。

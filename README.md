@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Vector RAG is a self-hosted workspace for conversations that use documents, business databases, and tools. The data workspace manages those sources. The evaluation workspace uses Phoenix to inspect and evaluate this application's own runs.
+Vector RAG is a self-hosted workspace for conversations that use documents, business databases, and tools. The data workspace manages those sources. Vector RAG's evaluation platform is built on Arize Phoenix and provides tracing, dataset regression, and scoring for its own Agent and RAG workflows.
 
 ## Run the local demo
 
