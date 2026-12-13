@@ -35,4 +35,6 @@ jobs:
           npx --yes npm@11.13.0 ci --no-audit --no-fund
           npx --no-install playwright install --with-deps chromium
       - name: Build and verify production Compose
+        env:
+          VECTOR_DELIVERY_CHECK_PUBLIC_WEB: '1'
         run: bash tests/delivery/check-compose.sh

@@ -26,6 +26,9 @@ The script generates demo settings and creates a temporary Compose project.
 It builds the production images and checks the gateway, Phoenix, the sample
 order query and sync, the SAP fixture, and the browser walkthrough. It
 removes the temporary project's containers and volumes when it exits.
+Set `VECTOR_DELIVERY_CHECK_PUBLIC_WEB=1` to also verify a real Agent tool
+call to the public IANA reference page. This check requires public DNS
+resolution and HTTPS access from the API container.
 
 ## Browser check on a host installation
 
