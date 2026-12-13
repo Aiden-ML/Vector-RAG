@@ -40,7 +40,16 @@ uv run alembic upgrade head
 
 在两个终端中，从 `backend/` 分别执行 `uv run vector-api` 和 `uv run vector-worker`。两个进程共用同一份环境配置。
 
-在独立 Python 环境安装[第三方许可说明](third-party.zh-CN.md#评测服务)中列出的评测服务依赖。使用该环境从 `backend/` 执行 `python phoenix_bridge.py serve`。本地回环实例设置 `PHOENIX_HOST=127.0.0.1`、`PHOENIX_HOST_ROOT_PATH=/phoenix`、`PHOENIX_PORT=6006` 和 `PHOENIX_ENABLE_AUTH=false`。把 `VECTOR_ASSISTANT_MODEL_URL` 指向 Vector API 的 `/v1/eval/assistant-model`。在 `backend/.env` 中设置 `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` 和 `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`。如果 API 和 Worker 已运行，请重启它们。
+从 `backend/vendor/evaluation` 构建评测服务，先为它创建独立的 Python 环境。
+
+```sh
+python -m venv .venv
+# 先激活 .venv，再运行以下命令。
+python fetch_dashboard.py src/phoenix/server/static
+python -m pip install ".[pg]"
+```
+
+本地回环实例设置 `PHOENIX_HOST=127.0.0.1`、`PHOENIX_HOST_ROOT_PATH=/phoenix`、`PHOENIX_PORT=6006` 和 `PHOENIX_ENABLE_AUTH=false`。把 `VECTOR_ASSISTANT_MODEL_URL` 指向 Vector API 的 `/v1/eval/assistant-model`，然后运行 `python -m phoenix.server.main serve`。在 `backend/.env` 中设置 `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` 和 `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`。如果 API 和 Worker 已运行，请重启它们。
 
 在 `frontend/.env` 中设置 `MONGO_URI`、`VECTOR_API_URL` 和 `PHOENIX_URL`，使用与 Vector API 相同的 `VRAG_JWT_SECRET`，并配置下表中的网页签名与加密密钥。从 `frontend/` 构建并启动网关：
 
