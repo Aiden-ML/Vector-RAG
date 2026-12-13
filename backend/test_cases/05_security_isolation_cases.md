@@ -6,7 +6,7 @@
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `TC-SEC-001` | 生产环境启动期禁止开启调试头或缺失 JWT 签名密钥 | P0 | `environment="production"` | 尝试配置 `allow_debug_header=true` 或缺失 `jwt_secret` | 应用初始化直接拒绝启动，防止配置失误导致无鉴权裸奔 | `test_contracts.py::test_production_refuses_debug_or_missing_signing_secret` |
+| `TC-SEC-001` | 生产环境启动期拒绝开启调试头或缺失 JWT 签名密钥 | P0 | `environment="production"` | 尝试配置 `allow_debug_header=true` 或缺失 `jwt_secret` | 应用初始化直接抛出校验异常并中止启动 | `test_contracts.py::test_production_refuses_debug_or_missing_signing_secret` |
 | `TC-SEC-002` | 生产环境拒绝错误签发者和调试头 | P0 | 禁用调试头并配置 HS256 密钥 | 分别使用错误签发者的 JWT、仅有 `X-User-ID` 的请求和合法 Bearer JWT 请求受保护接口 | 前两种请求返回 HTTP 401，合法令牌放行 | `test_contracts.py::test_production_jwt_rejects_bad_issuer_and_debug_header` |
 | `TC-SEC-003` | 分块传输请求体大小上限防护（Chunked Body Limit） | P1 | 配置最大上传字节限制 | 以无 `Content-Length` 的流式分块方式发送超限请求体 | 中间件实时累加字节并提前返回 `413`，防止 OOM 拒绝服务 | `test_contracts.py::test_request_limit_applies_to_chunked_bodies` |
 | `TC-SEC-004` | 健康检查存活（`/health/live`）与就绪（`/health/ready`）分离 | P1 | 模拟 Qdrant 不可达 | 分别调用 `/health/live` 与 `/health/ready` | `/health/live` 返回 `200`；`/health/ready` 返回 `503` | `test_contracts.py::test_health_separates_liveness_from_qdrant_readiness` |

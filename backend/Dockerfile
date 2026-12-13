@@ -16,7 +16,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 WORKDIR /app
 RUN groupadd --gid 10001 vector \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/vector vector \
-    && mkdir -p /var/lib/vector/originals /home/vector/.haystack \
+    && mkdir -p /var/lib/vector/originals \
     && chown -R 10001:10001 /var/lib/vector /home/vector
 COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./
