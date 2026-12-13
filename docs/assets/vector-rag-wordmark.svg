@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 514 90" role="img" aria-labelledby="title">
+  <title id="title">Vector RAG</title>
+  <defs>
+    <linearGradient id="violet" x1="0" y1="0" x2="514" y2="90" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7849DA"/>
+      <stop offset=".58" stop-color="#975CF5"/>
+      <stop offset="1" stop-color="#B148E5"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#violet)" transform="matrix(1 0 -.24 1 24 0)">
+    <path opacity=".48" d="M10 25h19l2 7H8zm-6 14h23l2 6H2zm2 13h23l2 5H5z"/>
+    <g fill-rule="evenodd">
+      <path d="M31 18h14l12 36 13-36h14L63 71H50z"/>
+      <path d="M90 18h39l-4 11h-22v9h22v11h-22v11h26l-4 11H90z"/>
+      <path d="M144 18h30l-4 11h-21l-3 3v25l3 3h25l-4 11h-26l-11-10V28z"/>
+      <path d="M178 18h46l-4 11h-13v42h-13V29h-16z"/>
+      <path d="M234 18h26l10 10v33l-10 10h-26l-10-10V28zm6 11-3 3v25l3 3h14l3-3V32l-3-3z"/>
+      <path d="M279 18h35l10 10v15l-9 9 13 19h-15l-12-18h-9v18h-13zm13 11v13h17l2-2v-9l-2-2z"/>
+      <path d="M342 18h35l10 10v15l-9 9 13 19h-15l-12-18h-9v18h-13zm13 11v13h17l2-2v-9l-2-2z"/>
+      <path d="M409 18h13l21 53h-14l-4-11h-20l-4 11h-14zm6 15-6 16h12z"/>
+      <path transform="translate(-1 0)" d="M454 18h29l-4 11h-20l-3 3v25l3 3h13V50h-10l4-10h19v21l-10 10h-21l-11-10V28z"/>
+    </g>
+  </g>
+</svg>

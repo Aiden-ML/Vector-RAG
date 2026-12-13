@@ -2,21 +2,22 @@
 
 English · [简体中文](ARCHITECTURE.md)
 
-Vector turns documents, source code, and authorized database rows into versioned retrieval assets with provenance and quality reports. Haystack uses the same encoders and visibility rules as the Agent, whose tools include hybrid retrieval, read-only SQL, workspace files, skills, subagents, and MCP. Evaluation uses the stored lineage and traces.
+A document moves through ingestion, indexing, publication, retrieval, and citation checks before it appears in an answer. The data platform keeps its version and provenance. The retrieval pipeline ranks the documents, and Vector Agent combines retrieved evidence with tool results. The evaluation platform records each turn and can replay the same set of questions.
 
-## Upstream components
+If you are investigating an answer, start with [Retrieval and answers](#retrieval-and-answers) and [Agent](#agent). To compare the results of a change, start with [internal regression](#internal-regression-and-external-metrics).
 
-| Area | Upstream interface | Vector integration |
+## Code entry points
+
+| Area | Entry point | Responsibility |
 | --- | --- | --- |
-| Files and code | CocoIndex 1.4 `RecursiveSplitter` | Adapts Markdown, Tree-sitter, and PDF locators and sends children through the same publishing pipeline |
-| External databases | dlt 1.33 `sql_table` and `sources.incremental` | Reuses reflection, streaming, and cursors. Each page, original reference, document job, and watermark are committed together in PostgreSQL |
-| SQL gateway | SQLGlot parsing and scope checks | Applies per-user table access, a read-only source session, result limits, and auditing |
-
-The application imports public package interfaces from dependencies pinned by `uv.lock`. Upstream packages retain their names and license terms.
+| Ingestion and publication | [Worker](../src/vector_rag/worker.py) | Claim jobs, publish versions, and retry failures |
+| Retrieval | [Retrieval module](../src/vector_rag/rag/) | Retrieve candidates, verify versions, and rank results |
+| Conversation | [Agent module](../src/vector_rag/agent/) | Prepare context, invoke tools, and persist results |
+| Evaluation | [Evaluation module](../src/vector_rag/eval_center/) | Pin dataset versions, queue runs, and record scores |
 
 ## Startup
 
-From `backend/`, start the developer dependencies with `docker compose up -d --wait`. PostgreSQL, Qdrant, and Phoenix use loopback ports 55432, 56333, and 6006. Copy `.env.example` to `.env`, install with `uv sync --locked`, and supply the OpenAI-compatible 1024-dimensional embedding settings in `VRAG_EMBEDDING_*`.
+From `backend/`, start the developer dependencies with `docker compose up -d --wait`. PostgreSQL, Qdrant, and the evaluation service use loopback ports 55432, 56333, and 6006. Copy `.env.example` to `.env`, install with `uv sync --locked`, and supply the OpenAI-compatible 1024-dimensional embedding settings in `VRAG_EMBEDDING_*`.
 
 ```sh
 uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -25,9 +26,9 @@ uv run alembic upgrade head
 
 Store the generated key in `VRAG_FERNET_KEY`. Start `uv run vector-api` and `uv run vector-worker` separately. They share PostgreSQL, Qdrant, and the originals directory. The API defaults to `127.0.0.1:8000` with OpenAPI at `/docs`. With `docker compose --profile app up -d --build`, migrations complete before the non-root API and Worker start.
 
-The evaluation dashboard embeds native Phoenix 23 pages and checks readiness when opened. Phoenix migrates its database on startup. Back up the `phoenixdata` volume before upgrading, test migrations on a copy, and use the pre-upgrade backup when rolling back. See the [environment guide](../../docs/environment.md) for host routing, collector configuration, authenticated deployment, and assistant model routing. The assistant keeps its conversation in Phoenix and selects from the account's shared Vector model list. The Vector API accesses provider credentials.
+The gateway checks evaluation service readiness when the dashboard opens. The service migrates its database on startup. Back up the `phoenixdata` volume before upgrading, test migrations on a copy, and use the pre-upgrade backup when rolling back. See the [environment guide](../../docs/environment.md) for host routing, collector configuration, authenticated deployment, and assistant model routing. The assistant keeps its conversation in the evaluation service and selects from the account's shared Vector model list. The Vector API accesses provider credentials.
 
-External database probes, queries, and sync jobs open connections for each operation. Agent turns open the explicitly selected MCP sessions and close them at the end. The external host manages the MCP process. LibreChat deployment MCP configuration supports `startup: false` to skip startup probing.
+External database probes, queries, and sync jobs open connections for each operation. Agent turns open the explicitly selected MCP sessions and close them at the end. The external host manages the MCP process. The web gateway MCP configuration supports `startup: false` to skip startup probing.
 
 `/health/live` checks the API process. `/health/ready` and `/health` check PostgreSQL and Qdrant, returning HTTP 503 when unavailable. Prometheus can read unlabeled counts from `/metrics` using the Bearer token configured in `VRAG_METRICS_TOKEN`. Container connections use `VRAG_CONTAINER_DATABASE_URL` and `VRAG_CONTAINER_QDRANT_URL`.
 
@@ -51,7 +52,7 @@ Batch writes check the lease and document state. A session-level document lock p
 
 ## Retrieval and answers
 
-The Haystack `AsyncPipeline` in `src/vector_rag/rag/` exposes Vector response contracts and has four stages:
+The retrieval pipeline in `src/vector_rag/rag/` exposes Vector response contracts and has four stages:
 
 1. `VectorQueryRewriter` uses the optional OpenAI-compatible LLM and retains the original query with a warning on failure.
 2. `VectorQdrantHybridRetriever` uses [EmbeddingClient and SparseEncoder](../src/vector_rag/core/embeddings.py). It pushes user, published, active and requested source filters to Qdrant. It supports hybrid reciprocal rank fusion (RRF), dense, and sparse modes.
@@ -69,13 +70,13 @@ The answer layer returns `insufficient_evidence` when there are no visible resul
 
 ## Agent
 
-Vector Agent uses Agno 2.9 and the MCP SDK. Sessions, memory, and approvals live in the `vector_agent` schema. The main PostgreSQL queue handles both asynchronous memory extraction and long-running Agent tasks. It provides lease renewal, fencing, status polling, and cancellation.
+Sessions, memory, and approvals live in the `vector_agent` schema. The main PostgreSQL queue handles both asynchronous memory extraction and long-running Agent tasks. It provides lease renewal, fencing, status polling, and cancellation.
 
 Tools include retrieval, schema lookup, read-only SQL, workspace tree and file operations, public webpage reading, and delegation to knowledge, data, and report subagents. Delegates share the turn's evidence ledger. Knowledge files are read-only and generated artifacts remain within the account's workspace. Modes are `auto`, `rag_first`, `sql_first`, `plan`, and `goal`. Plan can save read-only findings and request approval before execution. Goal runs iterative checks.
 
-Permission modes are `ask_every`, `default`, `auto`, and `full_auto`. Agno supplies approval state and continuation, prompt-injection and PII safeguards, and optional tool-result compression through `VRAG_AGENT_COMPRESS_TOOL_RESULTS`. SQL, ownership, workspace, and network checks apply in all modes.
+Permission modes are `ask_every`, `default`, `auto`, and `full_auto`. The Agent runtime supplies approval state and continuation, prompt-injection and PII safeguards, and optional tool-result compression through `VRAG_AGENT_COMPRESS_TOOL_RESULTS`. SQL, ownership, workspace, and network checks apply in all modes.
 
-Agno loads local skills, opens configured external MCP sessions on demand, and exposes Vector tools through `uv run vector-mcp`. An optional `uv run vector-agent-os` on port 7777 exposes `vector-assistant` and `vector-team`.
+Vector Agent loads local skills, opens configured external MCP sessions on demand, and exposes Vector tools through `uv run vector-mcp`. An optional `uv run vector-agent-os` on port 7777 exposes `vector-assistant` and `vector-team`.
 
 | Route | Purpose |
 | --- | --- |
@@ -89,11 +90,11 @@ Agno loads local skills, opens configured external MCP sessions on demand, and e
 
 ## Evaluation and observability
 
-Vector RAG builds its evaluation platform on Arize Phoenix. Vector implements dataset version selection, queued execution of its own Agent workflows, and Vector-specific scoring. Phoenix provides the trace, dataset, and experiment surfaces.
+Vector implements dataset version selection, queued execution of its own Agent workflows, and Vector-specific scoring. The evaluation service provides the trace, dataset, and experiment surfaces.
 
-The evaluation layer in `src/vector_rag/eval_center/` records traces and evaluation runs in PostgreSQL. It captures child spans from query rewriting through embedding, retrieval, visibility hydration, reranking, generation, and tool and citation checks. It computes citation accuracy, context coverage, retrieval hits, and aggregate scores. Configure `VRAG_PHOENIX_COLLECTOR_ENDPOINT` to export OpenInference spans using OTLP.
+The evaluation layer in `src/vector_rag/eval_center/` records traces and evaluation runs in PostgreSQL. It captures child spans from query rewriting through embedding, retrieval, visibility hydration, reranking, generation, and tool and citation checks. It computes citation accuracy, context coverage, retrieval hits, and aggregate scores. Configure `VRAG_PHOENIX_COLLECTOR_ENDPOINT` to export trace spans using OTLP.
 
-Batch evaluation uses Ragas, retrieval rank metrics (Recall@K, MRR, NDCG@K), generation metrics (EM, token F1, ROUGE-L), refusal and safety metrics, and optional model judging for faithfulness, relevancy, precision, and recall. Runs can execute synchronously or through the PostgreSQL queue. A quality gate can publish a candidate or schedule cleanup.
+Batch evaluation scores retrieval rank, answer similarity, refusal behavior, and safety. It can also use a model to judge faithfulness, relevance, context precision, and context recall. Runs can execute synchronously or through the PostgreSQL queue. A quality gate can publish a candidate or schedule cleanup.
 
 | Route | Purpose |
 | --- | --- |
@@ -104,13 +105,13 @@ Batch evaluation uses Ragas, retrieval rank metrics (Recall@K, MRR, NDCG@K), gen
 | `GET /v1/eval/compare?run_a=...&run_b=...` | Compare metrics and latency |
 | `POST /v1/eval/versions/{doc_id}/{version}/gate` | Evaluate a document version awaiting publication |
 
-### Phoenix regression and Langfuse
+### Internal regression and external metrics
 
-Share Phoenix settings across the API and Worker. Configure `VRAG_PHOENIX_API_URL`, the optional `VRAG_PHOENIX_API_KEY`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and `VRAG_PHOENIX_EVAL_OWNER`. Apply migrations before upgrading. Shared deployments need Phoenix access controls because experiments contain answers.
+Share the evaluation service settings across the API and Worker. Configure `VRAG_PHOENIX_API_URL`, the optional `VRAG_PHOENIX_API_KEY`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and `VRAG_PHOENIX_EVAL_OWNER`. Apply migrations before upgrading. Shared deployments need access controls on the evaluation service because experiments contain answers.
 
-A Phoenix example stores `input.question` and `output.expected_answer`. Refusal tests use `metadata.expect_refusal=true`. An authorized request pins the dataset version, the Worker runs the Agent, and Phoenix stores outputs and scores. Vector stores job state and the experiment ID for retries. See the [regression walkthrough](../../examples/README.md#run-a-phoenix-regression-through-vector).
+A dataset example stores `input.question` and `output.expected_answer`. Refusal tests use `metadata.expect_refusal=true`. An authorized request pins the dataset version, the Worker runs the Agent, and the evaluation service stores outputs and scores. Vector stores job state and the experiment ID for retries. See the [regression walkthrough](../../examples/README.md#run-a-regression-through-vector).
 
-The [optional Langfuse relay](../../docs/environment.md#enable-optional-langfuse-export) uses the dashboard's saved connection to send run timing, status, and counts. Phoenix continues to provide full traces and internal regression experiments.
+The [optional metrics relay](../../docs/environment.md#enable-external-metrics-export) uses the dashboard's saved connection to send run timing, status, and counts. The evaluation service continues to provide full traces and internal regression experiments.
 
 ## Data-to-retrieval contract
 
