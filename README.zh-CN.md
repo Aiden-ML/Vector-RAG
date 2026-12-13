@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-Vector RAG 是一个自托管工作台。你可以在对话中使用文档、业务数据库和工具，在数据中台管理这些资源，在评测看板中通过 Phoenix 检查和评测 Vector RAG 自身的运行。
+Vector RAG 是一个自托管工作台。你可以在对话中使用文档、业务数据库和工具，并在数据中台管理这些资源。评测中台基于 Arize Phoenix 开发，为 Vector RAG 自身的 Agent 和 RAG 链路提供追踪、数据集回归和评分。
 
 ## 启动本地演示
 

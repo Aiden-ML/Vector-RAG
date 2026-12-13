@@ -89,6 +89,8 @@ Agno loads local skills, opens configured external MCP sessions on demand, and e
 
 ## Evaluation and observability
 
+Vector RAG builds its evaluation platform on Arize Phoenix. Vector implements dataset version selection, queued execution of its own Agent workflows, and Vector-specific scoring. Phoenix provides the trace, dataset, and experiment surfaces.
+
 The evaluation layer in `src/vector_rag/eval_center/` records traces and evaluation runs in PostgreSQL. It captures child spans from query rewriting through embedding, retrieval, visibility hydration, reranking, generation, and tool and citation checks. It computes citation accuracy, context coverage, retrieval hits, and aggregate scores. Configure `VRAG_PHOENIX_COLLECTOR_ENDPOINT` to export OpenInference spans using OTLP.
 
 Batch evaluation uses Ragas, retrieval rank metrics (Recall@K, MRR, NDCG@K), generation metrics (EM, token F1, ROUGE-L), refusal and safety metrics, and optional model judging for faithfulness, relevancy, precision, and recall. Runs can execute synchronously or through the PostgreSQL queue. A quality gate can publish a candidate or schedule cleanup.
