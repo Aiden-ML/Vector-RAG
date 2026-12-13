@@ -32,7 +32,11 @@ network_subnet="$(docker network inspect "${COMPOSE_PROJECT_NAME}_default" --for
 printf 'VRAG_EXTERNAL_DB_CIDRS=%s\n' "$network_subnet" >> backend/.env
 
 "${compose[@]}" config --quiet
-"${compose[@]}" up --build --wait --wait-timeout 180
+# API, worker, migration, and both server fixtures share the backend image.
+# Build each image once and keep the two builds separate on smaller hosts.
+"${compose[@]}" build api
+"${compose[@]}" build web
+"${compose[@]}" up --no-build --wait --wait-timeout 180
 
 urls=(
   "${VECTOR_PUBLIC_URL}/readyz"
