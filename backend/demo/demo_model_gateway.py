@@ -1,13 +1,13 @@
-"""Context-aware local OpenAI-compatible + Rerank + OTLP gateway for the Vector full backend demo.
+"""为后端演示提供确定性的模型服务和轨迹接收端。
 
-Provides:
-- GET  /v1/models           (model discovery for Vector settings)
-- POST /v1/embeddings       (1024-dim semantic token/trigram feature-hash vectors + redaction leak sensor)
-- POST /v1/rerank           (deterministic query-document lexical + phrase reranker)
-- POST /v1/chat/completions (supports RAG QA, query rewrite, Agno tool-calling loops, SSE streaming,
-                             Subagent delegation, Plan/Goal modes, MemoryManager, and Ragas LLM Judge)
-- POST /v1/traces           (OTLP/HTTP trace sink verifying Arize Phoenix OpenInference export)
-- GET  /__demo/stats        (live telemetry counters for automated demo verification)
+支持的接口：
+- GET  /v1/models           列出设置页可选择的演示模型。
+- POST /v1/embeddings       生成 1024 维特征向量并检查输入中的敏感标记。
+- POST /v1/rerank           按查询与文档的词语和短语匹配度排序。
+- POST /v1/chat/completions 提供问答、工具调用、流式输出和评测评分的演示响应。
+
+- POST /v1/traces           接收 OTLP HTTP 导出的轨迹。
+- GET  /__demo/stats        返回用于验收的调用计数。
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _tokens(text: str) -> list[str]:
 
 
 def _semantic_embed(text: str, dims: int = 1024) -> list[float]:
-    """Deterministic 1024-dim normalized bag-of-tokens + char-trigram vector."""
+    """用词元和字符三元组生成确定性的 1024 维归一化向量。"""
     vec = [0.0] * dims
     toks = _tokens(text)
     if not toks:
@@ -262,7 +262,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
     tool_results = _collect_tool_results(messages)
     called_names = _called_tool_names(messages)
 
-    # 1. Ragas LLM-as-a-Judge
+    # 模拟 Ragas 的模型评分。
     if "strict Ragas evaluation judge" in full_prompt:
         has_ref = "[ref:E" in full_prompt
         return (
@@ -277,14 +277,14 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
             None,
         )
 
-    # 2. Vector Query Rewriter
+    # 模拟检索查询改写。
     if "rewrite the user question into a concise search query" in full_prompt.lower() or (
         "search query rewriter" in full_prompt.lower()
     ):
         clean_q = re.sub(r"[^\w\u4e00-\u9fff\s-]+", " ", user_q).strip()
         return clean_q[:180] or "Vector architecture PostgreSQL Qdrant", None
 
-    # 3. Agno MemoryManager (uses memory tools like add_memory / update_memory)
+    # 模拟 Agno MemoryManager 对长期记忆的新增和更新。
     if "add_memory" in available_tools:
         if not tool_results:
             return (
@@ -308,7 +308,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
             )
         return "Memory updated.", None
 
-    # 4. Direct Vector RAG PromptBuilder (no tools, evidence blocks embedded in prompt)
+    # 在提示中直接收到证据时，按引用格式生成回答。
     if "enterprise knowledge and code retrieval assistant" in full_prompt and not available_tools:
         if "[simulate_bad_citation]" in user_q_lower:
             return "Simulated ungrounded response citing a nonexistent source [ref:E99].", None
@@ -318,7 +318,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
                 "No verified Vector knowledge-base evidence was found to answer this question.",
                 None,
             )
-        # Extract snippet from E1 section in user prompt
+        # 从提示中的 E1 段落提取原文。
         snippet = "Vector runs on PostgreSQL 16 and Qdrant with hybrid retrieval, SQLGlot read-only SQL gateway, Agno Agent, and Ragas/TrustRAG evaluation."
         m = re.search(r"\[ref:E1\][^\n]*\n(.+?)(?:\n\n|\Z)", user_q, re.DOTALL)
         if m:
@@ -327,7 +327,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
                 snippet = " ".join(first_lines)[:320]
         return f"Based on verified Vector evidence: {snippet} [ref:E1].", None
 
-    # 5. Agent Tool-Calling Flows (Agno VectorAgentService)
+    # 按请求触发演示 Agent 的工具调用。
     if "[simulate_bad_citation]" in user_q_lower:
         if (
             "vector_search_knowledge" in available_tools
@@ -414,7 +414,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
         or not wants_sql
     )
 
-    # Step 5a: Subagent delegation
+    # 将指定任务委派给专家子智能体。
     if (
         wants_subagent
         and "vector_delegate_subagent" in available_tools
@@ -439,7 +439,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
             ],
         )
 
-    # Step 5b: Initial discovery calls (RAG and/or DB list)
+    # 先检索知识库或列出可用数据库。
     pending_calls: list[dict[str, Any]] = []
     if (
         wants_rag
@@ -472,7 +472,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
     if pending_calls:
         return None, pending_calls
 
-    # Step 5c: Execute read-only SQL query once connection_id & table are discovered
+    # 确定连接及表之后，运行只读查询。
     if (
         wants_sql
         and "vector_query_database" in available_tools
@@ -507,7 +507,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
                 ],
             )
 
-    # Step 5d: In PLAN mode, persist structured execution plan artifact if tool available
+    # 规划模式在工具可用时将结构化计划保存为产物。
     if (
         is_plan_mode
         and "vector_write_workspace_file" in available_tools
@@ -537,7 +537,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
             ],
         )
 
-    # Step 5e: Synthesize final grounded answer citing real [ref:E#] and [sql:Q#] from tool outputs
+    # 根据工具结果生成回答，并引用实际的文档和 SQL 凭证。
     has_rag_ev = any("E1" in r["raw"] for r in tool_results)
     has_sql_ev = any("Q1" in r["raw"] for r in tool_results)
     parts: list[str] = []
@@ -567,7 +567,7 @@ def _decide_response(body: dict[str, Any]) -> tuple[str | None, list[dict[str, A
 
 @app.get("/v1/models")
 async def list_models() -> dict[str, Any]:
-    """Advertise the fixture chat model through OpenAI-compatible discovery."""
+    """通过 OpenAI 兼容的模型列表公布演示模型。"""
     return {
         "object": "list",
         "data": [

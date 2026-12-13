@@ -1,4 +1,4 @@
-"""Build clean versions and project their availability into Qdrant."""
+"""清洗并索引文档版本，将可见状态投影到 Qdrant。"""
 
 import asyncio
 import json
@@ -19,7 +19,7 @@ from .queue import Lease, LeaseLost, complete_failure, fenced, finish
 
 
 def chunk_id(user_id: str, doc_id: UUID, version: int, chunk_index: int) -> UUID:
-    """Return the stable UUIDv5 of a child position in a document version."""
+    """按文档版本和子块位置生成稳定的 UUIDv5。"""
     return uuid5(
         NAMESPACE_URL,
         json.dumps(["vector", user_id, str(doc_id), version, chunk_index], separators=(",", ":")),
@@ -27,7 +27,7 @@ def chunk_id(user_id: str, doc_id: UUID, version: int, chunk_index: int) -> UUID
 
 
 async def index_document(platform: Platform, lease: Lease) -> None:
-    """Parse and embed a version, stage vectors, then atomically enqueue publication."""
+    """解析文档并写入暂存向量，再在同一事务内安排发布。"""
     identity = (lease.user_id, lease.doc_id, lease.version)
     settings = platform.settings
     async with platform.sessions.begin() as session:
@@ -227,7 +227,7 @@ async def _build_points(
 
 
 async def project_document(platform: Platform, lease: Lease) -> None:
-    """Commit the new searchable version before retiring older Qdrant points."""
+    """提交新版的可检索状态后，再清理 Qdrant 中的旧版标记。"""
     async with locked_session(platform.engine, "document", lease.user_id, lease.doc_id) as session:
         async with session.begin():
             await fenced(session, lease, renew_seconds=platform.settings.lease_seconds)
@@ -257,8 +257,8 @@ async def project_document(platform: Platform, lease: Lease) -> None:
                 await finish(session, job)
                 return
 
-    # The committed pointer now protects the new version if retirement fails.
-    # Reacquire both locks because another publication or deletion can run here.
+    # 活动版本已提交。即使旧版清理失败，新版仍可检索。
+    # 此时可能有其他发布或删除操作，需要重新获取两把锁。
     async with locked_session(platform.engine, "document", lease.user_id, lease.doc_id) as session:
         async with session.begin():
             await fenced(session, lease, renew_seconds=platform.settings.lease_seconds)
@@ -273,7 +273,7 @@ async def project_document(platform: Platform, lease: Lease) -> None:
 
 
 async def delete_points(platform: Platform, lease: Lease) -> None:
-    """Clear points for a tombstone or remove partial points from a failed index."""
+    """清理已删除文档的向量，或移除索引失败留下的部分向量。"""
     async with locked_session(platform.engine, "document", lease.user_id, lease.doc_id) as session:
         async with session.begin():
             await fenced(session, lease, renew_seconds=platform.settings.lease_seconds)

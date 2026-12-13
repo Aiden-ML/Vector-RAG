@@ -88,10 +88,10 @@ const DatabaseManageView = memo(function DatabaseManageView({
   onDeleteTable,
   onOpenCreateDb,
 }: DatabaseManageViewProps) {
-  // Clean 3-level drill-down (zero lopsided empty left sidebar, zero invented KPI charts):
-  // Level 1: Database Connections List (`activeSourceId === ''`)
-  // Level 2: Database Workspace (`tables` | `sql` [DB-wide SQL console!] | `settings` [auth/mask/sync])
-  // Level 3: Table Detail (`← 返回表列表` -> read-first Schema + dark MaskSelect + Live Masked Data)
+  // 界面依次为连接列表、数据库工作区和单表详情。
+  // activeSourceId 为空时显示连接列表。
+  // 工作区包含表管理、只读 SQL 和连接设置。
+  // 单表详情展示结构、脱敏设置和脱敏后的预览。
   const [activeSourceId, setActiveSourceId] = useState<string>(() => {
     if (selectedTableId) {
       const owner = databases.find((s) => s.tables.some((t) => t.id === selectedTableId));
@@ -108,7 +108,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
   const [tableFilter, setTableFilter] = useState<'all' | 'whitelist' | 'masked' | 'alert'>('all');
   const [selectedTableIds, setSelectedTableIds] = useState<string[]>([]);
 
-  // Connection, sync & SQL console state
+  // 连接、同步和 SQL 控制台状态
   const [hostDraft, setHostDraft] = useState('');
   const [syncingSourceId, setSyncingSourceId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -187,7 +187,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
     });
   }, [activeSource, tableSearch, tableFilter]);
 
-  // Hydrate real table columns from backend schema when opening a table with empty columns (DATA-03)
+  // 打开缺少列信息的表时，从后端补齐结构。
   useEffect(() => {
     if (!activeSource || !activeTable || activeTable.columns.length > 0) return;
     let cancelled = false;
@@ -313,16 +313,14 @@ const DatabaseManageView = memo(function DatabaseManageView({
     setSelectedTableIds([]);
   };
 
-  // =========================================================================
-  // LEVEL 1: CLEAN DATABASE CONNECTIONS LIST (Bytebase / Metabase pattern)
-  // =========================================================================
+  // 数据库连接列表
   if (!activeSource) {
     const onlineCount = databases.filter((s) => s.status === 'online').length;
     const totalTables = databases.reduce((s, d) => s + d.tables.length, 0);
 
     return (
       <div data-testid="db-connections-wall" className="space-y-5">
-        {/* Top Action & Real Connection Summary Bar */}
+        {/* 管理操作和连接概要 */}
         <div className="border-border-light bg-surface-secondary/55 flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4">
           <div className="flex flex-wrap items-center gap-8">
             <div>
@@ -369,7 +367,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
           </div>
         </div>
 
-        {/* Clean Database Connection Table (Distinct from KB card grid — native to DB tools!) */}
+        {/* 数据库连接表 */}
         <div className="border-border-light bg-surface-secondary/55 rounded-2xl border p-5">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -490,7 +488,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
     );
   }
 
-  // SQL Console defaults for activeSource
+  // 根据当前数据源设置 SQL 控制台的初始值。
   const allSourceTemplates = activeSource.tables.flatMap((t) =>
     t.sqlTemplates.map((tpl) => ({ ...tpl, tableId: t.id, tableName: t.name })),
   );
@@ -521,12 +519,10 @@ const DatabaseManageView = memo(function DatabaseManageView({
     }
   };
 
-  // =========================================================================
-  // LEVEL 2 & 3: FULL-WIDTH DATABASE WORKSPACE (Tables / DB-Wide SQL / Auth)
-  // =========================================================================
+  // 数据库工作区与单表详情
   return (
     <div data-testid="db-management-view" className="space-y-4">
-      {/* Unified Database Header + Clean 3 Tabs */}
+      {/* 数据库标题和工作区切换入口 */}
       <div className="border-border-light bg-surface-secondary/55 rounded-2xl border">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -601,7 +597,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
         </div>
       </div>
 
-      {/* Inline Feedback or Disconnect Recovery */}
+      {/* 操作提示或断开后的恢复入口 */}
       {feedback && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-300">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -641,13 +637,11 @@ const DatabaseManageView = memo(function DatabaseManageView({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 1: TABLES MANAGER OR SINGLE-TABLE SCHEMA & MASKED PREVIEW     */}
-      {/* ================================================================= */}
+      {/* 表管理与单表预览 */}
       {wsTab === 'tables' &&
         (activeTable ? (
           <div data-testid="db-table-detail" className="space-y-4">
-            {/* Table Detail Breadcrumb + Read-First Schema Table */}
+            {/* 单表导航与结构概览 */}
             <div className="border-border-light bg-surface-secondary/55 rounded-2xl border p-5">
               <div className="border-border-light mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3.5">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -706,7 +700,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
                 </div>
               )}
 
-              {/* Read-First Enterprise Schema Grid (Clean plain text; click to edit; dark-native MaskSelect!) */}
+              {/* 列信息和脱敏设置 */}
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -800,7 +794,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
               </div>
             </div>
 
-            {/* Live Masked Business Data Preview */}
+            {/* 脱敏后的实时预览 */}
             <div className="border-border-light bg-surface-secondary/55 rounded-2xl border p-5">
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-text-primary text-xs font-semibold">业务数据预览（脱敏生效）</span>
@@ -842,7 +836,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
             data-testid="db-table-manager"
             className="border-border-light bg-surface-secondary/55 rounded-2xl border p-5"
           >
-            {/* Filter + Batch Governance Bar + Search */}
+            {/* 筛选、批量操作与搜索 */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
@@ -934,7 +928,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
               </div>
             </div>
 
-            {/* Full-Width Scalable Business Tables Grid */}
+            {/* 业务表列表 */}
             <div className="max-h-[540px] overflow-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-surface-secondary/95 sticky top-0 z-10 backdrop-blur-sm">
@@ -1067,9 +1061,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
           </div>
         ))}
 
-      {/* ================================================================= */}
-      {/* TAB 2: DATABASE-WIDE READ-ONLY SQL CONSOLE (Snowsight pattern)    */}
-      {/* ================================================================= */}
+      {/* 数据库级只读 SQL 控制台 */}
       {wsTab === 'sql' && (
         <div
           data-testid="db-sql-sandbox"
@@ -1237,9 +1229,7 @@ const DatabaseManageView = memo(function DatabaseManageView({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 3: DATABASE AUTHORIZATION, AUTO-MASKING & CONNECTION SETTINGS */}
-      {/* ================================================================= */}
+      {/* 授权、自动脱敏和连接设置 */}
       {wsTab === 'settings' && (
         <div
           data-testid="db-settings-panel"

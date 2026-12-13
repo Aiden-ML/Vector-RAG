@@ -1,4 +1,4 @@
-"""Project changed staged rows into bounded, stable database documents."""
+"""将已暂存的变更行合并成大小受限、标识稳定的文档。"""
 
 import asyncio
 import json
@@ -14,7 +14,7 @@ MAX_BATCH_ROWS = 200
 
 
 def staged_table(identity):
-    """Select rows for one owner, connection, allowlisted table and source."""
+    """按所有者、连接、白名单表和数据源读取暂存行。"""
     return select(StagedRow).where(
         StagedRow.user_id == identity[0],
         StagedRow.connection_id == identity[1],
@@ -24,7 +24,7 @@ def staged_table(identity):
 
 
 async def tombstone_path(session, source, path):
-    """Remove an indexed logical document when its entire group disappears."""
+    """整组行都被删除时，移除对应的逻辑文档索引。"""
     doc_id = await session.scalar(
         select(Document.id).where(
             Document.user_id == source.user_id,
@@ -37,7 +37,7 @@ async def tombstone_path(session, source, path):
 
 
 def _pack(rows, limit):
-    """Pack records with a maximum count and serialized byte size per document."""
+    """按行数和序列化大小上限将记录分组为文档。"""
     packed = []
     pending = []
     size = 0
@@ -66,7 +66,7 @@ def _pack(rows, limit):
 
 
 async def sync_batches(platform, session, source, identity, provenance, incoming, missing, lease):
-    """Update affected batches and enqueue one version per changed batch."""
+    """更新受影响的批次，每个变更批次生成一个版本并入队。"""
     from .queue import fenced
 
     clock = platform.settings.lease_seconds
@@ -111,7 +111,7 @@ async def sync_batches(platform, session, source, identity, provenance, incoming
             row.row_key: row
             for row in await session.scalars(statement.where(StagedRow.index_batch == batch))
         }
-        # New rows are attached to the session only after their original is recorded.
+        # 原件记录写入后才将新行加入当前会话。
         for key, data in mutations.items():
             row = members.get(key)
             if data is None:

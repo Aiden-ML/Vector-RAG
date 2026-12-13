@@ -5,7 +5,7 @@ import { SettingsTabValues } from 'librechat-data-provider';
 import { openSettingsAtom } from '~/components/Nav/Settings';
 import useRecoverySettings from '~/hooks/useRecoverySettings';
 
-/** Offers recovery setup on chat pages when the local account has no recovery method. */
+/** 本地账户尚未配置恢复方式时，在对话页提醒设置。 */
 export default function RecoverySetupPrompt({ isVisible }: { isVisible: boolean }) {
   const { i18n } = useTranslation();
   const isZh = i18n.language.startsWith('zh');

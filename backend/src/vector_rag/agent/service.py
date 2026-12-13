@@ -1,4 +1,4 @@
-"""Agno-backed Vector Agent service with Skills, MCP, Subagents, Plan/Goal modes, and PG queues."""
+"""管理 Agent 对话、技能、MCP、子智能体、规划和后台任务。"""
 
 import asyncio
 import copy
@@ -87,12 +87,12 @@ _active_user_model: ContextVar[tuple[str, str, str, str] | None] = ContextVar(
 
 
 class _TurnBudgetExceeded(VectorError):
-    """Raised when an Agent turn exceeds its configured model-call or wall-clock budget."""
+    """当前回合超出模型调用次数或运行时限时抛出。"""
 
 
 @dataclass
 class _TurnBudget:
-    """Mutable per-turn model iteration and timeout budget shared across retries/deepcopies."""
+    """保存当前回合的调用次数与时限，多次重试和复制时共用。"""
 
     max_calls: int
     deadline: float
@@ -138,7 +138,7 @@ class _TurnBudget:
 
 
 class _VectorOpenAILike(OpenAILike):
-    """Preserve Vector's shared AsyncOpenAI/httpx pool and enforce per-turn model call budgets."""
+    """复用 Vector 的异步 HTTP 连接池，并限制单轮调用模型的次数。"""
 
     turn_budget: _TurnBudget | None = None
 
@@ -224,7 +224,7 @@ def _merge_usage(a: VectorTokenUsage, b: VectorTokenUsage) -> VectorTokenUsage:
 
 
 def _guardrail_error_message(obj: object) -> str | None:
-    """Detect Agno RunOutput/RunErrorEvent produced by InputCheckError guardrails."""
+    """从 Agno 的输出或错误事件中识别输入防护拒绝。"""
     status = getattr(obj, "status", None)
     ev_name = getattr(obj, "event", None)
     if status != RunStatus.error and ev_name != RunEvent.run_error.value:
@@ -244,7 +244,7 @@ def _guardrail_error_message(obj: object) -> str | None:
 
 
 def _parse_plan_steps(plan_text: str) -> list[VectorPlanStep]:
-    """Extract structured checklist steps from a numbered/bulleted plan response."""
+    """从有序或无序列表形式的计划文本中提取步骤。"""
     steps: list[VectorPlanStep] = []
     for line in plan_text.splitlines():
         match = PLAN_LINE_PATTERN.match(line)
@@ -291,7 +291,7 @@ def _verify_turn_citations(
     *,
     strict_citations: bool,
 ):
-    """Verify both RAG [ref:E#] and SQL [sql:Q#] citations against the turn ledger."""
+    """用本轮账本核对知识库引用 [ref:E#] 和 SQL 引用 [sql:Q#]。"""
     valid_sql_ids = {item.ref_id.upper() for item in ledger.sql_receipts}
     sql_cited: list[str] = []
     invalid_sql: list[str] = []
@@ -336,7 +336,7 @@ def _verify_turn_citations(
 
 
 class VectorAgentService:
-    """Manage stateful Vector Agent turns, Skills, MCP, Subagents, Plan/Goal loops, and PG queues."""
+    """负责 Agent 会话和各执行模式的编排，统一处理工具与后台任务。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -366,7 +366,7 @@ class VectorAgentService:
     async def resolve_user_model(
         self, user_id: str, *, configuration_id: UUID | None = None
     ) -> tuple[str, str, str, str] | None:
-        """Resolve an owner's default model or an explicitly pinned configuration."""
+        """查询当前账户指定的模型配置，未指定时查询默认模型。"""
         selection = (
             UserModel.is_default.is_(True)
             if configuration_id is None
@@ -479,7 +479,7 @@ class VectorAgentService:
         )
 
     def permissions_schema(self) -> VectorAgentPermissionsResponse:
-        """Return Agno-backed 4-tier permission modes, approval types, tool risks, and guardrails."""
+        """返回四档权限、审批类型、工具风险和固定限制。"""
         return VectorAgentPermissionsResponse(
             modes=[VectorPermissionModeSpec(**spec) for spec in PERMISSION_MODE_SPECS],
             agno_approval_types=[item.value for item in ApprovalType],
@@ -528,7 +528,7 @@ class VectorAgentService:
         ]
 
     async def list_invocations(self, user_id: str) -> VectorAgentInvocationsResponse:
-        """Return owner-scoped '@' mentions (subagent/db/kb) and '/' commands (skill/mcp)."""
+        """按账户返回前端可用的资源引用与技能、MCP 命令。"""
         async with self._platform.sessions() as session:
             db_rows = (
                 await session.scalars(
@@ -640,7 +640,7 @@ class VectorAgentService:
         VectorSearchFilters | None,
         set[UUID] | None,
     ]:
-        """Merge inline @mentions / /commands with explicit request fields and build runtime constraints."""
+        """合并消息里的引用、命令和显式请求参数，确定本轮资源范围。"""
         known_skills = {s.name for s in self.list_skills()}
         known_mcps = {m["name"] for m in summarize_mcp_servers(self._platform.settings)}
         parsed = parse_inline_invocations(
@@ -809,7 +809,7 @@ class VectorAgentService:
         use_rerank: bool = False,
         rewrite_query: bool = False,
     ) -> None:
-        """Persist paused run scope, workflow phase, retrieval params & ledger for /continue."""
+        """保存暂停回合的资源范围、工作流阶段、检索参数和账本，供 /continue 恢复。"""
         if not run_id:
             return
         session = await self.db.get_session(
@@ -863,7 +863,7 @@ class VectorAgentService:
         str | None,
         list[VectorPendingApproval],
     ]:
-        """Run a read-only planning pass and persist the plan Markdown artifact."""
+        """执行只读规划，将生成的 Markdown 计划写入产物目录。"""
         ro_tools = build_vector_tools(
             self._platform,
             user_id,
@@ -1076,7 +1076,7 @@ class VectorAgentService:
         )
 
     async def chat(self, user_id: str, request: VectorAgentChatRequest) -> VectorAgentChatResponse:
-        """Execute one synchronous Vector Agent turn (auto / rag_first / sql_first / plan / goal)."""
+        """同步执行一轮 Agent 对话，并按指定模式处理工具和引用。"""
         started = perf_counter()
         model_override = await self.resolve_user_model(user_id)
         model_token = _active_user_model.set(model_override)
@@ -1255,7 +1255,7 @@ class VectorAgentService:
                         warnings=warnings,
                     )
 
-                # Execute approved plan
+                # 执行已经批准的计划。
                 exec_tools = build_vector_tools(
                     self._platform,
                     user_id,
@@ -1580,7 +1580,7 @@ class VectorAgentService:
                     warnings=warnings,
                 )
 
-            # Standard auto / rag_first / sql_first
+            # 在标准对话模式中使用自动、优先检索或优先 SQL 的策略。
             agent, ledger, session_id, prompt = await self._prepare_turn(
                 user_id,
                 request,
@@ -1717,7 +1717,7 @@ class VectorAgentService:
     async def stream_chat(
         self, user_id: str, request: VectorAgentChatRequest
     ) -> AsyncIterator[str]:
-        """Stream Vector Agent tool steps, answer deltas, and final verified citations over SSE."""
+        """通过 SSE 发送工具步骤、回答增量和最终核验的引用。"""
         model_override = await self.resolve_user_model(user_id)
         if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
@@ -1848,8 +1848,7 @@ class VectorAgentService:
                                     chunks.append(event.content)
                                     yield _sse("delta", {"text": event.content})
                             elif ev_name == RunEvent.run_paused.value:
-                                # Do NOT return inside async for: let Agno's generator finish
-                                # normally so it persists RunStatus.paused instead of cancelled.
+                                # 让 Agno 的异步生成器自然结束，否则暂停的运行会被保存为已取消。
                                 paused_event = event
                             elif ev_name == RunEvent.run_error.value:
                                 turn_budget.raise_if_exceeded()
@@ -2059,7 +2058,7 @@ class VectorAgentService:
     async def continue_run(
         self, user_id: str, run_id: str, request: VectorAgentContinueRequest
     ) -> VectorAgentChatResponse:
-        """Resume a paused Agno run after user confirms or rejects pending tool requirements."""
+        """用用户提交的工具审批决定恢复暂停的 Agno 运行。"""
         model_override = await self.resolve_user_model(user_id)
         if not self.llm_enabled and model_override is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
@@ -2182,7 +2181,7 @@ class VectorAgentService:
                 mcp_warnings,
             ):
                 ledger = VectorTurnLedger(warnings=list(mcp_warnings))
-                # Pre-hydrate prior artifacts, steps, evidences, and SQL receipts from earlier rounds
+                # 恢复之前已记录的产物、工具步骤、检索证据和 SQL 凭证。
                 for art in saved_ctx.get("artifacts_written") or []:
                     ledger.record_artifact(str(art))
                 for raw_step in saved_ctx.get("steps") or []:
@@ -2304,7 +2303,7 @@ class VectorAgentService:
                 )
                 usage = _extract_usage(getattr(output, "metrics", None))
 
-                # Q5-01: Resumed Plan Phase 1 completed -> persist plan artifact & optionally execute Phase 2
+                # 恢复后的规划阶段完成。保存计划，再决定是否进入执行阶段。
                 if saved_phase == "plan_planning":
                     plan_text = raw_text
                     plan_steps = _parse_plan_steps(plan_text)
@@ -2347,7 +2346,7 @@ class VectorAgentService:
                         )
                         return res
 
-                    # Proceed directly to Phase 2 (execute approved plan) under effective_permission_mode
+                    # 按本轮实际生效的权限执行已经批准的计划。
                     exec_tools = build_vector_tools(
                         self._platform,
                         user_id,
@@ -2462,7 +2461,7 @@ class VectorAgentService:
                     saved_plan_steps = plan_steps
                     saved_phase = "plan_execution"
 
-                # Q5-08: Goal mode completion cleanup & plan status update
+                # 目标模式结束后，完成清理并更新计划状态。
                 if saved_mode == "goal":
                     marked_done = GOAL_COMPLETE_MARKER in raw_text
                     answer_text = raw_text.replace(GOAL_COMPLETE_MARKER, "").strip()
@@ -2759,7 +2758,7 @@ class VectorAgentService:
     async def branch_session(
         self, user_id: str, session_id: str, request: VectorAgentBranchRequest
     ) -> VectorAgentSessionDetail:
-        """Fork an owned conversation at a specific run_id / run_index into a new persisted branch."""
+        """在当前账户的指定运行位置创建并保存一个会话分支。"""
         source = await self.db.get_session(
             session_id=session_id,
             session_type=SessionType.AGENT,
@@ -2834,7 +2833,7 @@ class VectorAgentService:
     async def list_branches(
         self, user_id: str, session_id: str, *, limit: int = 500, offset: int = 0
     ) -> list[VectorAgentSessionSummary]:
-        """List all child conversation branches forked from an owned parent session via SQL."""
+        """查询当前账户指定会话派生的全部直接分支。"""
         parent = await self.db.get_session(
             session_id=session_id,
             session_type=SessionType.AGENT,

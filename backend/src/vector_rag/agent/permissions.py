@@ -1,4 +1,4 @@
-"""Agno-native 4-tier permission policies, HITL tool confirmation, and guardrails for Vector Agent."""
+"""定义 Agent 的四档权限、人工工具审批和输入防护。"""
 
 from typing import Any, Literal
 
@@ -69,12 +69,12 @@ HARD_LOCKED_BOUNDARIES: list[str] = [
 
 
 def tool_risk_level(tool_name: str) -> ToolRiskLevel:
-    """Classify a tool by risk level; unknown / external MCP tools default to write_or_delegate."""
+    """按风险给工具分级。未知工具和外部 MCP 工具默认归入写入或委派。"""
     return TOOL_RISK_LEVELS.get(tool_name, "write_or_delegate")
 
 
 def requires_tool_confirmation(tool_name: str, permission_mode: VectorPermissionMode) -> bool:
-    """Determine whether Agno should pause for HITL confirmation before running this tool."""
+    """判断运行工具之前是否需要暂停并等待人工确认。"""
     if permission_mode == "full_auto":
         return False
     if permission_mode == "ask_every":
@@ -87,7 +87,7 @@ def requires_tool_confirmation(tool_name: str, permission_mode: VectorPermission
 
 
 def apply_permission_policy(tools: list[Any], permission_mode: VectorPermissionMode) -> list[Any]:
-    """Wrap Vector callables as Agno Function objects with native requires_confirmation/approval_type."""
+    """把 Vector 工具包装成 Agno 函数，并设置原生确认与审批类型。"""
     wrapped: list[Any] = []
     for item in tools:
         if callable(item) and not isinstance(item, Function):
@@ -106,7 +106,7 @@ def apply_permission_policy(tools: list[Any], permission_mode: VectorPermissionM
             )
             wrapped.append(item)
         else:
-            # Toolkit / MCPTools instances: propagate native requires_confirmation to every exposed Function
+            # 对工具集内实际暴露的每个函数应用原生确认策略。
             for attr in ("functions", "async_functions"):
                 fn_map = getattr(item, attr, None)
                 if isinstance(fn_map, dict):
@@ -124,7 +124,7 @@ def apply_permission_policy(tools: list[Any], permission_mode: VectorPermissionM
 
 
 def build_agent_guardrails(settings: Settings, *, enabled: bool = True) -> list[Any]:
-    """Construct Agno native input guardrails (PromptInjection + PII masking)."""
+    """创建提示注入检测及个人信息遮盖规则。"""
     if not (settings.agent_guardrails_enabled and enabled):
         return []
     return [

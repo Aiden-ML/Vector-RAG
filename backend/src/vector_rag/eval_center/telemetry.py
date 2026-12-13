@@ -1,4 +1,4 @@
-"""Real-time full-link telemetry hub: PostgreSQL traces + Live SSE + OpenTelemetry/Arize Phoenix."""
+"""保存运行轨迹，通过 SSE 推送，并支持 OTLP 导出。"""
 
 import asyncio
 import json
@@ -44,7 +44,7 @@ def compute_grounding_scores(
     invalid_citations: int,
     sql_citations: int = 0,
 ) -> dict[str, float]:
-    """Compute real-time zero-latency TrustRAG grounding & citation quality scores."""
+    """计算引用准确率和答案依据的覆盖指标。"""
     total_valid = valid_citations + sql_citations
     total_cited = total_valid + invalid_citations
     if total_cited > 0:
@@ -109,7 +109,7 @@ def _row_to_summary(row: VectorTrace) -> VectorTraceSummary:
 
 
 class VectorTelemetryHub:
-    """Persist full-link traces to PostgreSQL, push live SSE updates, and export OTLP to Phoenix."""
+    """将轨迹保存到 PostgreSQL、向订阅者推送，并导出 OTLP。"""
 
     def __init__(self, platform: Platform):
         self._platform = platform
@@ -163,7 +163,7 @@ class VectorTelemetryHub:
         spans: list[VectorSpanRecord],
         scores: dict[str, float],
     ) -> str:
-        """Emit OpenInference-formatted parent and child spans to Arize Phoenix / OTLP."""
+        """按 OpenInference 语义生成父子步骤并交给已配置的 OTLP 导出器。"""
         if self._otel_tracer is None:
             return uuid4().hex
         try:
@@ -236,7 +236,7 @@ class VectorTelemetryHub:
         scores: dict[str, float] | None = None,
         warnings: list[str] | None = None,
     ) -> VectorTraceSummary | None:
-        """Persist one full-link trace to PostgreSQL, emit OTLP, and broadcast over live SSE."""
+        """保存一条完整轨迹，导出后向 SSE 订阅者推送。"""
         if not self._platform.settings.telemetry_enabled:
             return None
         span_list = spans or []
@@ -293,7 +293,7 @@ class VectorTelemetryHub:
         poll_interval_seconds: float = 0.4,
         heartbeat_seconds: float = 15.0,
     ) -> AsyncIterator[str]:
-        """Real-time SSE stream pushing live Vector traces across both API and Worker processes."""
+        """通过 SSE 推送由 API 或 Worker 完成的轨迹。"""
         queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=200)
         self._subscribers.setdefault(user_id, set()).add(queue)
         seen_ids: dict[str, None] = {}
@@ -359,9 +359,8 @@ class VectorTelemetryHub:
                 except TimeoutError:
                     pass
 
-                # Poll PostgreSQL with a lookback window + strict (created_at, id) keyset pagination
-                # so same-timestamp batches > page_size and late-committing earlier-timestamp txns
-                # are each delivered exactly once without replaying pre-subscription history.
+                # 在回看窗口内按创建时间和 ID 翻页，避免同一时间的记录超过一页时漏读。
+                # 同时接收提交较晚的旧时间记录，过滤已推送项和订阅前历史。
                 scan_ts = watermark_ts - lookback
                 scan_id: UUID | None = None
                 while True:
@@ -447,7 +446,7 @@ class VectorTelemetryHub:
     async def summary(
         self, user_id: str, *, window_hours: int = 24
     ) -> VectorTelemetrySummaryResponse:
-        """Compute exact window-wide operational and semantic KPIs directly in PostgreSQL."""
+        """在 PostgreSQL 中汇总给定时间范围内的运行指标和质量指标。"""
         async with self._platform.sessions.begin() as session:
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             now = await session.scalar(select(func.clock_timestamp()))
@@ -541,7 +540,7 @@ class VectorTelemetryHub:
 
 
 def build_rag_spans(trace) -> list[VectorSpanRecord]:
-    """Translate a VectorRetrievalTrace into OpenInference child spans."""
+    """将检索步骤转换成符合 OpenInference 约定的子步骤。"""
     spans: list[VectorSpanRecord] = []
     offset = 0
     for name, comp, oi_kind, ms, attrs in (

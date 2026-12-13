@@ -1,4 +1,4 @@
-"""Check the synthetic SAP MCP endpoint through the real MCP client."""
+"""用真实 MCP 客户端检查模拟 SAP 服务。"""
 
 import asyncio
 import json
@@ -11,7 +11,7 @@ from mcp.types import TextContent
 
 
 async def main() -> None:
-    """List the fixture tool and verify the status of a sample order."""
+    """检查服务提供的工具，并验证样例订单状态。"""
     url = "http://127.0.0.1:18991/mcp"
     token = os.environ.get("VECTOR_DEMO_SAP_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}

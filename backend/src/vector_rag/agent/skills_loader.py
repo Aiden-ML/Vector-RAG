@@ -1,4 +1,4 @@
-"""Load progressive-disclosure Agno Skills from local Vector skill directories."""
+"""从本地目录按需加载 Vector 技能及其指令。"""
 
 from pathlib import Path
 from typing import Any
@@ -21,7 +21,7 @@ def resolve_skills_dir(settings: Settings) -> Path | None:
 
 
 def load_vector_skills(settings: Settings) -> Skills | None:
-    """Build an Agno Skills registry if a valid skills directory exists."""
+    """找到有效的技能目录时创建 Agno 技能注册表。"""
     skills_dir = resolve_skills_dir(settings)
     if skills_dir is None:
         return None
@@ -30,7 +30,7 @@ def load_vector_skills(settings: Settings) -> Skills | None:
 
 
 def list_vector_skills_metadata(settings: Settings) -> list[dict[str, Any]]:
-    """Return public metadata for loaded Vector Skills."""
+    """返回已加载技能的公开信息。"""
     registry = load_vector_skills(settings)
     if registry is None:
         return []
@@ -48,7 +48,7 @@ def list_vector_skills_metadata(settings: Settings) -> list[dict[str, Any]]:
 def load_skill_instructions(
     settings: Settings, skill_names: list[str]
 ) -> tuple[list[tuple[str, str]], list[str]]:
-    """Load full SKILL.md instruction bodies for explicitly selected skill names."""
+    """仅为当前显式选择的技能读取完整 SKILL.md 指令。"""
     if not skill_names:
         return [], []
     registry = load_vector_skills(settings)

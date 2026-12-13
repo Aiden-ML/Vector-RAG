@@ -1,4 +1,4 @@
-"""Validate scoped SELECT statements and enforce bounded read-only execution."""
+"""校验 SELECT 的访问范围，并限制只读语句执行。"""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -71,7 +71,7 @@ class CheckedSQL:
 
 
 def blocked_sql(sql: str) -> str:
-    """Represent disallowed statements in the audit without retaining untrusted text."""
+    """在审计记录中表示被拒绝的语句，省略不受信任的原始文本。"""
     return "BLOCKED sha256=" + sha256(sql.encode()).hexdigest()
 
 
@@ -82,7 +82,7 @@ def _reject() -> VectorError:
 
 
 def check_select(sql: str, dialect: str, allowlist: list[TableAccess]) -> CheckedSQL:
-    """Compile a single SELECT and cap its result at 200 rows."""
+    """编译单条 SELECT，将结果限制在 200 行内。"""
     try:
         parsed = sqlglot.parse(sql, read=dialect)
         if len(parsed) != 1 or not isinstance(parsed[0], exp.Select):
@@ -183,7 +183,7 @@ def check_select(sql: str, dialect: str, allowlist: list[TableAccess]) -> Checke
 
 
 def run_read_query(settings: Settings, dsn: SecretStr, sql: CheckedSQL) -> dict:
-    """Execute a validated SELECT in a read-only session with a five-second timeout."""
+    """在只读会话执行已校验的 SELECT，超时为 5 秒。"""
     engine, _ = read_engine(settings, dsn)
     try:
         with engine.connect() as connection, connection.begin():

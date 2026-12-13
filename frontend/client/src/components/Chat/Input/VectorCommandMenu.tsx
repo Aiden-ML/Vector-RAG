@@ -50,7 +50,7 @@ function useVectorResources(enabled: boolean) {
         request.get('/api/prompts/groups?pageSize=100').catch(() => null) as Promise<Record<string, unknown> | null>,
       ]);
 
-      // Merge Vector built-in skills + user-enabled LibreChat skills (TOOL-04)
+      // 合并内置技能与当前账户启用的技能。
       const builtInSkills = (inv?.commands?.skills || inv?.commands?.skill || []).map((item) => ({
         _id: item.id,
         name: item.id,
@@ -75,7 +75,7 @@ function useVectorResources(enabled: boolean) {
         }))
         .filter((s: { name: string }) => s.name && !seenSkillNames.has(s.name));
 
-      // Saved LibreChat slash prompts (TOOL-02)
+      // 加入当前账户已保存的斜杠提示。
       const rawGroups = Array.isArray(promptsRes?.promptGroups)
         ? promptsRes.promptGroups
         : Array.isArray(promptsRes?.data)
@@ -314,7 +314,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
     [textAreaRef, triggerChar, onClose],
   );
 
-  // Position anchored cleanly above the composer textarea
+  // 以输入框为锚点，将菜单放在其上方。
   const updatePosition = useCallback(() => {
     const ta = textAreaRef.current;
     if (!ta) return;
@@ -336,7 +336,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
     };
   }, [updatePosition]);
 
-  // Sync query as the user keeps typing in the textarea, and auto-close if trigger is deleted
+  // 随输入更新搜索词，触发字符删掉后关闭菜单。
   useEffect(() => {
     const ta = textAreaRef.current;
     if (!ta) return;
@@ -359,7 +359,7 @@ const VectorCommandMenu = memo(function VectorCommandMenu({
     };
   }, [textAreaRef, triggerChar, onClose]);
 
-  // Keyboard navigation while focus remains in the textarea
+  // 焦点留在输入框，支持用键盘在菜单中选择。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

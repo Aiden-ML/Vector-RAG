@@ -134,7 +134,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   const [docFilter, setDocFilter] = useState<'all' | 'failed'>('all');
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
 
-  // Chunk Inspector (for ready docs) vs Task/Recovery Drawer (for processing/failed docs)
+  // 已发布文档打开切片详情，处理中或失败的文档打开任务抽屉。
   const [inspectDocId, setInspectDocId] = useState<string | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [taskDrawerDocId, setTaskDrawerDocId] = useState<string | null>(null);
@@ -150,7 +150,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   const [uploadType, setUploadType] = useState<KnowledgeDocument['fileType']>('pdf');
   const [uploadSimulateError, setUploadSimulateError] = useState(false);
 
-  // Real recall sandbox state (KB-04)
+  // 检索验证请求的状态
   const [recallLoading, setRecallLoading] = useState(false);
   const [recallError, setRecallError] = useState<string | null>(null);
   const [realRecallHits, setRealRecallHits] = useState<
@@ -158,12 +158,12 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   >([]);
   const [reindexing, setReindexing] = useState(false);
 
-  // Error recovery state inside slide-over drawer
+  // 任务失败后的恢复状态
   const [fixDraftText, setFixDraftText] = useState('');
   const [fixSkipFailedPage, setFixSkipFailedPage] = useState(true);
   const [fixAutoSplitLong, setFixAutoSplitLong] = useState(true);
 
-  // KB settings & permissions state
+  // 知识库设置与权限
   const [editKbName, setEditKbName] = useState('');
   const [editKbDomain, setEditKbDomain] = useState('');
   const [newMetaKey, setNewMetaKey] = useState('');
@@ -171,7 +171,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   const [visibility, setVisibility] = useState<'private' | 'projects' | 'org'>('projects');
   const [roleMatrix, setRoleMatrix] = useState(ROLE_PERMISSIONS_DEFAULT);
 
-  // Recall sandbox state
+  // 展示检索结果的状态
   const [recallQuery, setRecallQuery] = useState('RRF 融合重排的 k 参数以及灰度停用怎么工作？');
   const [recallMode, setRecallMode] = useState<RetrievalMode>('hybrid_rerank');
   const [recallRan, setRecallRan] = useState(true);
@@ -194,7 +194,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     [knowledgeBases, selectedKbId],
   );
 
-  // Route initialInspectDocId smartly: failed/parsing opens Task Recovery Drawer; ready opens Chunk Editor
+  // 根据文档状态，将外部传入的文档 ID 路由到任务或切片详情。
   useEffect(() => {
     if (!initialInspectDocId || !activeKb) return;
     const hit = activeKb.documents.find((d) => d.id === initialInspectDocId);
@@ -239,7 +239,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   );
   const hasInspectedChunks = Boolean(inspectedDoc?.chunks.length);
 
-  // Lineage lists the indexed children. Load each distinct parent to display its stored text.
+  // 血缘只列出已入索引的子块。按去重后的父块 ID 加载正文。
   useEffect(() => {
     setInspectError(null);
     if (!inspectedKbId || !inspectedId || !inspectedVersion || hasInspectedChunks) return;
@@ -708,13 +708,11 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     }));
   };
 
-  // =========================================================================
-  // LEVEL 1: KNOWLEDGE BASE CARD WALL (Dify / RAGFlow pattern — Zero empty left column!)
-  // =========================================================================
+  // 知识库卡片列表
   if (!activeKb) {
     return (
       <div data-testid="kb-catalog-wall" className="space-y-5">
-        {/* Clean Compact Overview Strip */}
+        {/* 知识库概况 */}
         <div className="border-border-light bg-surface-secondary/55 flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4">
           <div className="flex flex-wrap items-center gap-8">
             <div>
@@ -769,7 +767,6 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
           </div>
         </div>
 
-        {/* Scalable Full-Width Card Grid */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredKbs.map((kb) => {
             const failedCount = kb.documents.filter((d) => d.status === 'failed').length;
@@ -857,12 +854,10 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     );
   }
 
-  // =========================================================================
-  // LEVEL 2: FULL-WIDTH KNOWLEDGE BASE WORKSPACE (Dify Classic Clean Layout)
-  // =========================================================================
+  // 单个知识库的管理工作区
   return (
     <div data-testid="kb-management-view" className="space-y-4">
-      {/* Unified Full-Width KB Header + 4 Clean Tabs */}
+      {/* 知识库标题与工作区导航 */}
       <div className="border-border-light bg-surface-secondary/55 rounded-2xl border">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -947,7 +942,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
         </div>
       </div>
 
-      {/* TAB 1: DOCUMENTS TABLE OR CHUNK INSPECTOR */}
+      {/* 文档列表或切片详情 */}
       {subTab === 'docs' &&
         (inspectedDoc ? (
           <div
@@ -1076,7 +1071,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
           </div>
         ) : (
           <div className="border-border-light bg-surface-secondary/55 rounded-2xl border p-5">
-            {/* Clean Filter + Batch Bar + Search */}
+            {/* 筛选、批量操作和搜索 */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <button
@@ -1140,7 +1135,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
               </div>
             </div>
 
-            {/* Ultra-Clean 4-Column Dify-Style Document Table (NO enable switch, NO noisy stepper rows!) */}
+            {/* 文档列表 */}
             <div className="max-h-[540px] overflow-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-surface-secondary/95 sticky top-0 z-10 backdrop-blur-sm">
@@ -1321,7 +1316,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
           </div>
         ))}
 
-      {/* TAB 2: RECALL SANDBOX */}
+      {/* 检索验证 */}
       {subTab === 'recall' && (
         <div
           data-testid="kb-recall-sandbox"
@@ -1411,7 +1406,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
         </div>
       )}
 
-      {/* TAB 3: CHUNKING, METADATA & KB SETTINGS */}
+      {/* 切分、元数据与知识库设置 */}
       {subTab === 'chunking' && (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <section className="border-border-light bg-surface-secondary/55 space-y-5 rounded-2xl border p-5">
@@ -1630,7 +1625,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
         </div>
       )}
 
-      {/* TAB 4: PERMISSIONS */}
+      {/* 访问权限 */}
       {subTab === 'permissions' && (
         <div
           data-testid="kb-permissions-panel"
@@ -1765,7 +1760,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
         </div>
       )}
 
-      {/* SLIDE-OVER TASK PROGRESS & ERROR RECOVERY DRAWER (Clean vertical pipeline!) */}
+      {/* 处理进度和失败恢复抽屉 */}
       {taskDrawerDoc && (
         <div className="fixed inset-0 z-[100000] flex justify-end">
           <div
@@ -1802,7 +1797,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-              {/* Crisp Vertical 4-Stage Pipeline */}
+              {/* 处理流程的四个阶段 */}
               <div className="space-y-3">
                 {getDocumentStages(taskDrawerDoc).map((st, idx, arr) => (
                   <div key={st.key} className="flex gap-3">
@@ -1860,7 +1855,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                 ))}
               </div>
 
-              {/* Inline Fix Controls when Failed */}
+              {/* 可恢复错误的操作入口 */}
               {taskDrawerDoc.status === 'failed' && (
                 <div
                   data-testid="doc-error-recovery-panel"
@@ -1895,7 +1890,6 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
               )}
             </div>
 
-            {/* Drawer Footer */}
             <div className="border-border-light flex items-center justify-between gap-2 border-t px-5 py-3.5">
               {taskDrawerDoc.status === 'failed' ? (
                 <>
@@ -1941,7 +1935,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
         </div>
       )}
 
-      {/* Upload Document Modal */}
+      {/* 上传文档弹窗 */}
       {showUploadModal && (
         <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="border-border-light bg-[rgb(var(--surface-popover))] w-full max-w-md rounded-2xl border p-5 shadow-2xl">

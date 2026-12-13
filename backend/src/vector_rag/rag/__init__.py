@@ -1,4 +1,4 @@
-"""Vector RAG capability package powered by Haystack and Qdrant."""
+"""Vector RAG 检索与问答模块。"""
 
 from .contracts import (
     VectorAnswerRequest,

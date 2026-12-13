@@ -12,7 +12,7 @@ import { useLocalize } from '~/hooks';
 
 type RecoveryGrant = { email: string; grant: string; expiresAt: number };
 
-/** Sets a new password using the short-lived credential issued by the identity screen. */
+/** 使用身份验证阶段签发的短期凭据提交新密码。 */
 export default function RecoveryNewPassword() {
   const localize = useLocalize();
   const navigate = useNavigate();
@@ -100,7 +100,7 @@ export default function RecoveryNewPassword() {
     invalid: 'com_auth_recovery_invalid_password',
     retry: 'com_auth_recovery_retry_password',
   } as const;
-  // Reuse the Vector sign-in form styles defined in VectorAuthPage.css.
+  // 复用登录页的表单样式。
   // eslint-disable-next-line shadcn/no-unknown-classes
   const fieldClass = 'halo-input w-full rounded-lg px-3 py-2.5 text-sm text-white';
   const submitClass =

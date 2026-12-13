@@ -1,4 +1,4 @@
-"""Aggregate user-owned data assets, pipeline health and SQL activity."""
+"""汇总当前账户的数据资产、处理状态和 SQL 查询活动。"""
 
 from typing import Annotated, Literal
 
@@ -18,7 +18,7 @@ async def _count(session, model, *conditions) -> int:
 
 @router.get("/overview")
 async def overview(user: User, runtime: Runtime):
-    """Return tenant-only totals, including active chunks and the last 24 hours of SQL."""
+    """返回当前租户的汇总数据，包括活动块和最近 24 小时的 SQL 活动。"""
     async with runtime.sessions.begin() as session:
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         source_count = await _count(
@@ -159,7 +159,7 @@ async def overview_jobs(
         Query(),
     ] = None,
 ):
-    """Filter the owner-scoped queue and return a page with its total count."""
+    """按当前账户筛选任务队列，返回指定页和总数。"""
     conditions = [ProcessingJob.user_id == user]
     if status:
         conditions.append(ProcessingJob.status == status)

@@ -1,4 +1,4 @@
-"""Sanitized HTTP clients for Vector RAG reranking and LLM generation."""
+"""负责重排和答案生成的 HTTP 客户端，返回脱敏错误。"""
 
 import json
 import math
@@ -12,7 +12,7 @@ from .contracts import VectorTokenUsage
 
 
 class VectorRerankClient:
-    """Call an OpenAI/SiliconFlow/Jina-compatible /rerank HTTP endpoint."""
+    """调用兼容 OpenAI、SiliconFlow 或 Jina 的重排接口。"""
 
     def __init__(self, settings: Settings, http: httpx.AsyncClient):
         self._http = http
@@ -35,7 +35,7 @@ class VectorRerankClient:
     async def rerank(
         self, query: str, documents: list[str], *, top_n: int
     ) -> list[tuple[int, float]]:
-        """Return ordered (original_index, relevance_score) pairs for the input documents."""
+        """返回每个输入文档的原始序号和相关度分数。"""
         if not self._enabled or self._key is None:
             raise VectorError("rerank_unconfigured", "Vector rerank service is not configured", 503)
         if not documents:
@@ -84,7 +84,7 @@ class VectorRerankClient:
 
 
 class VectorLLMClient:
-    """Call an OpenAI-compatible /chat/completions endpoint for Vector RAG."""
+    """调用兼容 OpenAI 的对话补全接口。"""
 
     def __init__(self, settings: Settings, http: httpx.AsyncClient):
         self._http = http
@@ -111,7 +111,7 @@ class VectorLLMClient:
         return {"Authorization": f"Bearer {self._key.get_secret_value()}"}
 
     async def rewrite_query(self, query: str) -> str:
-        """Rewrite a user question into a concise, retrieval-optimized search query."""
+        """将用户问题改写成适合检索的简短查询。"""
         messages = [
             {
                 "role": "system",
@@ -137,7 +137,7 @@ class VectorLLMClient:
         max_tokens: int | None = None,
         temperature: float = 0.1,
     ) -> tuple[str, VectorTokenUsage]:
-        """Execute a non-streaming chat completion and return text plus observed token usage."""
+        """执行非流式对话补全，返回文本及上游报告的用量。"""
         headers = self._headers()
         try:
             response = await self._http.post(
@@ -181,7 +181,7 @@ class VectorLLMClient:
         max_tokens: int | None = None,
         temperature: float = 0.1,
     ) -> AsyncIterator[tuple[str | None, VectorTokenUsage | None]]:
-        """Yield (text_delta, usage) tuples from an OpenAI-compatible SSE stream."""
+        """从 OpenAI 兼容的 SSE 流返回文本增量和用量。"""
         headers = self._headers()
         try:
             async with self._http.stream(

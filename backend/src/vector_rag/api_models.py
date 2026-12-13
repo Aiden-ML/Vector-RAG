@@ -1,4 +1,4 @@
-"""Owner-scoped custom LLM model configuration and server-side connectivity probing."""
+"""管理账户的模型配置，由服务端检查模型连接。"""
 
 from time import perf_counter
 from typing import Any, Literal

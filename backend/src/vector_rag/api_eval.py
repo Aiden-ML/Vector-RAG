@@ -1,4 +1,4 @@
-"""Authenticated HTTP and live SSE endpoints for Vector Evaluation & Full-Link Telemetry."""
+"""提供评测和运行追踪所需的鉴权 HTTP 与 SSE 接口。"""
 
 from typing import Literal
 from uuid import UUID
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/v1/eval", tags=["Vector Evaluation & Observability"]
 
 @router.get("/capabilities", response_model=VectorEvalCapabilitiesResponse)
 async def eval_capabilities(user: User, runtime: Runtime) -> VectorEvalCapabilitiesResponse:
-    """Return active Ragas version, OpenTelemetry/Phoenix status, and evaluation targets."""
+    """返回评测引擎版本、轨迹导出状态和可用的评测目标。"""
     _ = user
     return runtime.eval_center.capabilities()
 
@@ -36,7 +36,7 @@ async def telemetry_summary(
     runtime: Runtime,
     window_hours: int = Query(default=24, ge=1, le=720),
 ) -> VectorTelemetrySummaryResponse:
-    """Return real-time full-link operational & semantic KPIs for the authenticated user."""
+    """返回当前账户的实时运行指标和回答质量指标。"""
     return await runtime.telemetry.summary(user, window_hours=window_hours)
 
 
@@ -57,13 +57,13 @@ async def telemetry_list_traces(
     status: str | None = Query(default=None, max_length=32),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[VectorTraceSummary]:
-    """List persisted full-link execution traces owned by the authenticated user."""
+    """列出当前账户已保存的运行轨迹。"""
     return await runtime.telemetry.list_traces(user, kind=kind, status=status, limit=limit)
 
 
 @router.get("/telemetry/traces/{trace_id}", response_model=VectorTraceDetail)
 async def telemetry_get_trace(trace_id: UUID, user: User, runtime: Runtime) -> VectorTraceDetail:
-    """Inspect complete child span waterfall and scores for one execution trace."""
+    """返回一条轨迹的完整步骤和各项评分。"""
     return await runtime.telemetry.get_trace(user, trace_id)
 
 
@@ -73,7 +73,7 @@ async def telemetry_live_stream(
     runtime: Runtime,
     include_recent: int = Query(default=5, ge=0, le=50),
 ):
-    """Real-time SSE stream pushing live Vector traces immediately as requests finish."""
+    """运行完成后，通过 SSE 向当前账户推送轨迹。"""
     return StreamingResponse(
         runtime.telemetry.stream_live(user, include_recent=include_recent),
         media_type="text/event-stream",
@@ -88,7 +88,7 @@ async def telemetry_live_stream(
 async def create_eval_run(
     body: VectorEvalRunRequest | PhoenixEvalRunRequest, user: User, runtime: Runtime
 ):
-    """Run a local evaluation or queue a versioned Phoenix experiment."""
+    """运行本地评测，或为指定版本的数据集提交后台实验。"""
     if isinstance(body, PhoenixEvalRunRequest):
         run = await runtime.eval_center.enqueue_phoenix_evaluation(user, body)
         return JSONResponse(run.model_dump(mode="json"), status_code=202)
@@ -101,7 +101,7 @@ async def create_eval_run(
 
 @router.get("/phoenix/dataset", response_model=PhoenixEvalDataset)
 async def phoenix_eval_dataset(user: User, runtime: Runtime):
-    """Show the authenticated evaluation account the dataset eligible for regression."""
+    """返回当前获授权评测账户可运行回归的配置数据集。"""
     return await runtime.eval_center.phoenix.dataset(user)
 
 
@@ -111,13 +111,13 @@ async def list_eval_runs(
     runtime: Runtime,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[VectorEvalRunSummary]:
-    """List persisted Vector evaluation runs owned by the authenticated user."""
+    """列出当前账户已保存的评测记录。"""
     return await runtime.eval_center.list_runs(user, limit=limit)
 
 
 @router.get("/runs/{eval_id}", response_model=VectorEvalRunDetail)
 async def get_eval_run(eval_id: UUID, user: User, runtime: Runtime) -> VectorEvalRunDetail:
-    """Inspect aggregate metrics, gate decision, and per-sample diagnostics of an eval run."""
+    """返回一轮评测的汇总指标、发布决定和逐样本结果。"""
     return await runtime.eval_center.get_run(user, eval_id)
 
 
@@ -128,7 +128,7 @@ async def compare_eval_runs(
     run_a: UUID = Query(..., description="Baseline evaluation run ID"),
     run_b: UUID = Query(..., description="Candidate evaluation run ID"),
 ) -> VectorEvalCompareResponse:
-    """Compare two owned evaluation runs (e.g. dense vs hybrid vs rerank) with deltas."""
+    """比较当前账户的两轮评测，返回各项差值。"""
     return await runtime.eval_center.compare_runs(user, run_a, run_b)
 
 
@@ -140,5 +140,5 @@ async def evaluate_version_release_gate(
     user: User,
     runtime: Runtime,
 ) -> VectorEvalRunDetail:
-    """Evaluate a staged 'evaluating' document version and trigger publish/reject transition."""
+    """评测处于 evaluating 状态的文档版本，随后发布或拒绝该版本。"""
     return await runtime.eval_center.evaluate_version_gate(user, doc_id, version, body)

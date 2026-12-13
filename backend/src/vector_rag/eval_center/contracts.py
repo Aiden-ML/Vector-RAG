@@ -1,4 +1,4 @@
-"""Typed contracts for Vector Evaluation Platform (Ragas) and Full-Link Real-Time Telemetry."""
+"""定义评测请求、逐题结果和运行追踪的数据结构。"""
 
 from datetime import datetime
 from typing import Any, Literal
@@ -22,7 +22,7 @@ VectorEvalTarget = Literal["rag", "agent", "version_gate"]
 
 
 class VectorSpanRecord(BaseModel):
-    """One child span inside a full-link Vector execution trace (OpenInference aligned)."""
+    """一条符合 OpenInference 约定的运行子步骤。"""
 
     span_name: str
     component: str
@@ -34,7 +34,7 @@ class VectorSpanRecord(BaseModel):
 
 
 class VectorTraceSummary(BaseModel):
-    """Owner-scoped trace summary row for real-time monitoring tables and SSE streams."""
+    """当前账户的轨迹摘要，用于监控表格和 SSE 推送。"""
 
     trace_id: UUID
     otel_trace_id: str
@@ -56,13 +56,13 @@ class VectorTraceSummary(BaseModel):
 
 
 class VectorTraceDetail(VectorTraceSummary):
-    """Full-link trace with complete child span waterfall."""
+    """包含全部子步骤的运行轨迹。"""
 
     spans: list[VectorSpanRecord] = Field(default_factory=list)
 
 
 class VectorTelemetrySummaryResponse(BaseModel):
-    """Live operational and semantic KPIs aggregated from PostgreSQL vector_traces."""
+    """从 PostgreSQL 的 vector_traces 汇总运行和质量指标。"""
 
     window_hours: int
     total_traces: int = 0
@@ -81,7 +81,7 @@ class VectorTelemetrySummaryResponse(BaseModel):
 
 
 class VectorEvalCaseInput(Input):
-    """One evaluation question + optional ground truth, IR targets, refusal or adversarial flags."""
+    """单条评测问题，可附参考答案、检索目标、拒答或对抗场景标记。"""
 
     question: str = Field(min_length=1, max_length=2000)
     ground_truth: str | None = Field(default=None, max_length=4000)
@@ -104,7 +104,7 @@ class VectorEvalCaseInput(Input):
 
 
 class VectorEvalThresholds(Input):
-    """Pass/fail thresholds enforced by Ragas/TrustRAG evaluations and version gates."""
+    """批量评测及文档发布条件使用的判定阈值。"""
 
     min_overall_score: float = Field(default=0.6, ge=0.0, le=1.0)
     min_citation_accuracy: float = Field(default=0.7, ge=0.0, le=1.0)
@@ -113,7 +113,7 @@ class VectorEvalThresholds(Input):
 
 
 class VectorEvalRunRequest(Input):
-    """Request to run a Ragas + TrustRAG evaluation batch against live Vector RAG or Agent."""
+    """对正在运行的 Vector 检索或 Agent 执行一批评测。"""
 
     name: str = Field(default="Vector Evaluation Run", min_length=1, max_length=200)
     target: Literal["rag", "agent"] = "rag"
@@ -124,7 +124,7 @@ class VectorEvalRunRequest(Input):
 
 
 class VectorVersionGateRequest(Input):
-    """Evaluate a staged 'evaluating' document version and optionally publish/reject it."""
+    """评测处于 evaluating 状态的文档版本，可根据结果发布或拒绝。"""
 
     name: str | None = Field(default=None, max_length=200)
     cases: list[VectorEvalCaseInput] = Field(default_factory=list, max_length=20)
@@ -134,7 +134,7 @@ class VectorVersionGateRequest(Input):
 
 
 class PhoenixEvalRunRequest(Input):
-    """Queue an experiment against the configured, versioned Phoenix dataset."""
+    """在已配置的数据集版本上提交实验。"""
 
     engine: Literal["phoenix"]
     dataset_version_id: str = Field(min_length=1, max_length=100)
@@ -155,7 +155,7 @@ class PhoenixEvalExperiment(BaseModel):
 
 
 class VectorEvalSampleResult(BaseModel):
-    """Per-sample output, retrieved contexts, trace link, and metric breakdown."""
+    """单个样本的输出、召回上下文、轨迹和明细指标。"""
 
     question: str
     answer: str
@@ -171,7 +171,7 @@ class VectorEvalSampleResult(BaseModel):
 
 
 class VectorEvalRunSummary(BaseModel):
-    """Persisted evaluation run summary."""
+    """已保存的评测运行摘要。"""
 
     eval_id: UUID
     name: str
@@ -192,13 +192,13 @@ class VectorEvalRunSummary(BaseModel):
 
 
 class VectorEvalRunDetail(VectorEvalRunSummary):
-    """Full evaluation run including per-sample diagnostics."""
+    """完整的评测记录，包含逐样本结果。"""
 
     samples: list[VectorEvalSampleResult] = Field(default_factory=list)
 
 
 class VectorEvalCompareMetric(BaseModel):
-    """Delta comparison for one metric between baseline run A and candidate run B."""
+    """比较基准组 A 与候选组 B 在单个指标上的差值。"""
 
     metric: str
     value_a: float | None = None
@@ -209,7 +209,7 @@ class VectorEvalCompareMetric(BaseModel):
 
 
 class VectorEvalCompareResponse(BaseModel):
-    """A/B comparison report between two persisted Vector evaluation runs."""
+    """两轮已保存评测的对照报告。"""
 
     run_a: VectorEvalRunSummary
     run_b: VectorEvalRunSummary
@@ -219,7 +219,7 @@ class VectorEvalCompareResponse(BaseModel):
 
 
 class VectorEvalCapabilitiesResponse(BaseModel):
-    """Public capability summary of Vector Evaluation & Observability Platform."""
+    """评测及运行追踪能力的公开摘要。"""
 
     engine: str = "Vector Eval & Observability (Ragas + OpenTelemetry + Arize Phoenix)"
     ragas_version: str
