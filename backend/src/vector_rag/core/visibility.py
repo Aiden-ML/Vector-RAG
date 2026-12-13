@@ -1,4 +1,4 @@
-"""PostgreSQL visibility check for candidate chunks returned by Haystack/Qdrant."""
+"""在 PostgreSQL 核验检索候选块当前是否可见。"""
 
 from uuid import UUID
 
@@ -11,10 +11,10 @@ from vector_rag.models import ChildChunk, Document, DocVersion
 async def visible_chunk_ids(
     session: AsyncSession, user_id: str, candidates: list[tuple[UUID, int, UUID]]
 ) -> set[UUID]:
-    """Return candidate IDs still owned by the user and in an active published version.
+    """返回仍属于当前账户且位于活动发布版本的候选块 ID。
 
-    Each candidate is (doc_id, version, chunk_id). Apply this check to Qdrant results
-    before returning content, because a remote index and PostgreSQL commit independently.
+    每个候选包含 doc_id、version 和 chunk_id。远端索引和 PostgreSQL 独立提交，
+    因此返回文本前要重新校验。
     """
     if not candidates:
         return set()

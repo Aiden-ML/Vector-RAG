@@ -1,4 +1,4 @@
-"""Server-bound Vector tools (RAG, SQL, Workspace, Web, Subagents) exposed to Agno."""
+"""提供由服务端绑定账户的检索、SQL、工作区、网页和子智能体工具。"""
 
 import asyncio
 import json
@@ -35,7 +35,7 @@ SpecialistName = Literal["knowledge_researcher", "data_analyst", "report_writer"
 
 @dataclass
 class VectorTurnLedger:
-    """Per-request evidence, SQL receipt, artifact, and step ledger isolated to one turn."""
+    """保存本轮检索证据、SQL 凭证、产物和执行步骤。"""
 
     evidences: list[VectorEvidence] = field(default_factory=list)
     sql_receipts: list[VectorSQLReceipt] = field(default_factory=list)
@@ -45,7 +45,7 @@ class VectorTurnLedger:
     max_items: int | None = None
 
     def register_evidences(self, items: list[VectorEvidence]) -> list[VectorEvidence]:
-        """Assign collision-free sequential ref_ids (E1, E2, ...) across multiple searches."""
+        """为同一回合多次检索产生的证据顺序分配唯一编号，如 E1、E2。"""
         registered: list[VectorEvidence] = []
         existing_by_chunk = {ev.chunk_id: ev for ev in self.evidences}
         for item in items:
@@ -87,7 +87,7 @@ class VectorTurnLedger:
 
 
 def format_evidence_blocks(evidences: list[VectorEvidence]) -> str:
-    """Format Vector evidences with exact [ref:E#] tags and bounded excerpts."""
+    """限制证据摘录长度，并按 [ref:E#] 格式输出引用。"""
     if not evidences:
         return (
             "No matching Vector knowledge-base chunks were found. "
@@ -123,11 +123,7 @@ def build_vector_tools(
     turn_budget: Any = None,
     allowed_db_connection_ids: set[UUID] | None = None,
 ) -> list:
-    """Create owner-bound async tool callables for one Vector Agent turn.
-
-    The authenticated user_id is captured strictly on the server side and never
-    accepted from LLM tool arguments.
-    """
+    """创建限于当前账户的异步工具。账户身份由服务端绑定，模型传参无法更改。"""
     groups = include_groups or {"rag", "sql", "workspace", "web"}
 
     async def vector_search_knowledge(

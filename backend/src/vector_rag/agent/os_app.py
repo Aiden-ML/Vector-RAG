@@ -1,4 +1,4 @@
-"""Standalone Agno AgentOS app factory exposing Vector Assistant + Multi-Agent Team for agent-ui."""
+"""创建独立的 AgentOS 应用，提供 Vector Assistant 和专家团队。"""
 
 import os
 import sys
@@ -17,7 +17,7 @@ TEAM_ID = "vector-team"
 
 
 def create_agent_os_app(default_user_id: str | None = None):
-    """Create a Vector-branded Agno AgentOS FastAPI app with Agent + Specialist Team."""
+    """创建提供单智能体和专家团队的 AgentOS FastAPI 应用。"""
     settings = get_settings()
     platform = Platform(settings)
     owner = default_user_id or os.getenv("VRAG_AGENT_UI_USER_ID", "demo-user")
@@ -93,7 +93,7 @@ def create_agent_os_app(default_user_id: str | None = None):
 
 
 def main() -> None:
-    """Run Vector AgentOS on port 7777 for agno-agi/agent-ui."""
+    """在 7777 端口启动 AgentOS，供兼容前端连接。"""
     import uvicorn
 
     port = int(os.getenv("VRAG_AGENT_OS_PORT", "7777"))

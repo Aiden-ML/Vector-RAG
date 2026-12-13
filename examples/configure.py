@@ -1,4 +1,4 @@
-"""Create ignored local configuration files for the Vector RAG demo."""
+"""生成本地演示配置。生成的文件由 Git 忽略。"""
 
 import base64
 import secrets
@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def write_env(path: Path, settings: dict[str, str]) -> None:
-    """Create the file once and preserve existing operator settings."""
+    """只创建新文件，保留已经存在的配置。"""
     with path.open("x", encoding="utf-8") as config:
         for name, value in settings.items():
             config.write(f"{name}={value}\n")

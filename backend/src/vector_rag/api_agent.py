@@ -1,4 +1,4 @@
-"""Authenticated HTTP and SSE endpoints for Vector Agent, Workspace, Skills, and Task Queue."""
+"""提供 Agent 对话、工作区、技能和后台任务的鉴权 HTTP 与 SSE 接口。"""
 
 from typing import Literal
 from uuid import UUID
@@ -43,27 +43,27 @@ router = APIRouter(prefix="/v1/agent", tags=["Vector Agent"])
 
 @router.get("/capabilities", response_model=VectorAgentCapabilitiesResponse)
 async def agent_capabilities(user: User, runtime: Runtime) -> VectorAgentCapabilitiesResponse:
-    """Return active Vector Agent capabilities, tools, subagents, skills, and MCP servers."""
+    """返回当前可用的 Agent 能力、工具、子智能体、技能和 MCP 服务。"""
     return await runtime.agent.capabilities_for_user(user)
 
 
 @router.get("/skills", response_model=list[VectorAgentSkillItem])
 async def agent_skills(user: User, runtime: Runtime) -> list[VectorAgentSkillItem]:
-    """List progressive-disclosure Vector Skills loaded for the Agent runtime."""
+    """列出 Agent 已加载的技能，具体指令按需读取。"""
     _ = user
     return runtime.agent.list_skills()
 
 
 @router.get("/permissions", response_model=VectorAgentPermissionsResponse)
 async def agent_permissions(user: User, runtime: Runtime) -> VectorAgentPermissionsResponse:
-    """Return Agno-native 4-tier permission modes, approval/pause types, tool risks, and guardrails."""
+    """返回四档权限、审批规则、工具风险和固定限制。"""
     _ = user
     return runtime.agent.permissions_schema()
 
 
 @router.get("/invocations", response_model=VectorAgentInvocationsResponse)
 async def agent_invocations(user: User, runtime: Runtime) -> VectorAgentInvocationsResponse:
-    """Return owner-scoped '@' mentions (subagent/database/knowledge_base) and '/' commands (skill/mcp)."""
+    """返回当前账户可用的资源引用和命令。"""
     return await runtime.agent.list_invocations(user)
 
 
@@ -71,7 +71,7 @@ async def agent_invocations(user: User, runtime: Runtime) -> VectorAgentInvocati
 async def agent_chat(
     body: VectorAgentChatRequest, user: User, runtime: Runtime
 ) -> VectorAgentChatResponse:
-    """Execute one owner-scoped stateful Vector Agent turn (auto/rag_first/sql_first/plan/goal)."""
+    """同步执行当前账户的一轮有状态对话。"""
     return await runtime.agent.chat(user, body)
 
 
@@ -82,16 +82,16 @@ async def agent_continue_run(
     user: User,
     runtime: Runtime,
 ) -> VectorAgentChatResponse:
-    """Approve or reject paused Agno tool confirmation requirements and resume the run."""
+    """提交工具审批决定并继续暂停的运行。"""
     return await runtime.agent.continue_run(user, run_id, body)
 
 
 @router.post("/chat/stream")
 async def agent_chat_stream(body: VectorAgentChatRequest, user: User, runtime: Runtime):
-    """Stream Vector Agent tool steps, plan steps, answer deltas, and verified citations over SSE."""
+    """通过 SSE 返回工具和计划步骤、回答增量以及核验后的引用。"""
     if not runtime.agent.llm_enabled and await runtime.agent.resolve_user_model(user) is None:
         raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
-    # Pre-validate explicit /skill and /mcp invocations before committing HTTP 200 SSE headers
+    # 在发出 HTTP 200 的 SSE 响应头之前，先校验显式指定的技能和 MCP 命令。
     runtime.agent._resolve_turn_invocations(body)
     return StreamingResponse(
         runtime.agent.stream_chat(user, body),
@@ -107,7 +107,7 @@ async def agent_chat_stream(body: VectorAgentChatRequest, user: User, runtime: R
 async def submit_agent_task(
     body: VectorAgentChatRequest, user: User, runtime: Runtime
 ) -> VectorAgentTaskSummary:
-    """Submit a long-running Agent / Plan / Goal job to PostgreSQL SKIP LOCKED task queue."""
+    """将耗时的对话、规划或目标任务提交到 PostgreSQL 队列。"""
     return await enqueue_agent_task(runtime, user, body)
 
 
@@ -117,19 +117,19 @@ async def list_tasks(
     runtime: Runtime,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[VectorAgentTaskSummary]:
-    """List background Vector Agent tasks owned by the authenticated user."""
+    """列出当前账户的 Agent 后台任务。"""
     return await list_agent_tasks(runtime, user, limit=limit)
 
 
 @router.get("/tasks/{task_id}", response_model=VectorAgentTaskDetail)
 async def get_task(task_id: UUID, user: User, runtime: Runtime) -> VectorAgentTaskDetail:
-    """Inspect status and persisted output of one owned background Agent task."""
+    """返回单个已授权后台任务的状态和已保存结果。"""
     return await get_agent_task(runtime, user, task_id)
 
 
 @router.delete("/tasks/{task_id}")
 async def cancel_task(task_id: UUID, user: User, runtime: Runtime) -> dict:
-    """Cancel a pending or running owned background Agent task."""
+    """取消当前账户待处理或正在执行的后台任务。"""
     return await cancel_agent_task(runtime, user, task_id)
 
 
@@ -140,7 +140,7 @@ async def workspace_tree(
     scope: Literal["all", "knowledge", "artifacts"] = Query(default="all"),
     prefix: str = Query(default="", max_length=300),
 ) -> dict:
-    """Return nested folder tree JSON for frontend repository/document & artifact preview."""
+    """返回知识文件和产物的目录树。"""
     return await build_workspace_tree(runtime, user, scope=scope, prefix=prefix)
 
 
@@ -154,7 +154,7 @@ async def workspace_read_file(
     start_line: int = Query(default=1, ge=1, le=100_000),
     end_line: int = Query(default=200, ge=1, le=100_500),
 ) -> dict:
-    """Preview bounded lines of a knowledge file or sandbox artifact."""
+    """预览知识文件或产物的指定行范围。"""
     return await read_workspace_file(
         runtime,
         user,
@@ -170,7 +170,7 @@ async def workspace_read_file(
 async def workspace_write_file(
     body: VectorWorkspaceFileWriteRequest, user: User, runtime: Runtime
 ) -> dict:
-    """Write a UTF-8 file strictly inside the authenticated user's artifacts sandbox."""
+    """在当前账户的产物目录中写入 UTF-8 文件。"""
     return write_workspace_artifact(runtime, user, path=body.path, content=body.content)
 
 
@@ -180,7 +180,7 @@ async def workspace_delete_file(
     runtime: Runtime,
     path: str = Query(min_length=1, max_length=400),
 ) -> dict:
-    """Delete an owned file from the user's artifacts sandbox."""
+    """从当前账户的产物目录删除文件。"""
     return delete_workspace_artifact(runtime, user, path=path)
 
 
@@ -191,7 +191,7 @@ async def list_agent_sessions(
     limit: int = Query(default=50, ge=1, le=200),
     page: int = Query(default=1, ge=1, le=1000),
 ) -> list[VectorAgentSessionSummary]:
-    """List persisted Vector Agent sessions owned by the authenticated user."""
+    """列出当前账户已保存的 Agent 会话。"""
     return await runtime.agent.list_sessions(user, limit=limit, page=page)
 
 
@@ -199,7 +199,7 @@ async def list_agent_sessions(
 async def get_agent_session(
     session_id: str, user: User, runtime: Runtime
 ) -> VectorAgentSessionDetail:
-    """Inspect messages and metadata for one owned Vector Agent session."""
+    """返回当前账户单个会话的消息和元数据。"""
     return await runtime.agent.get_session(user, session_id)
 
 
@@ -212,7 +212,7 @@ async def branch_agent_session(
     user: User,
     runtime: Runtime,
 ) -> VectorAgentSessionDetail:
-    """Fork an owned conversation from a specific run_id or run_index into a new branch session."""
+    """按指定运行 ID 或运行序号创建会话分支。"""
     return await runtime.agent.branch_session(user, session_id, body)
 
 
@@ -224,13 +224,13 @@ async def list_agent_session_branches(
     limit: int = Query(default=500, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> list[VectorAgentSessionSummary]:
-    """List all child conversation branches forked from an owned parent session."""
+    """列出当前账户指定会话的直接分支。"""
     return await runtime.agent.list_branches(user, session_id, limit=limit, offset=offset)
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_agent_session(session_id: str, user: User, runtime: Runtime) -> dict:
-    """Delete one owned Vector Agent session."""
+    """删除当前账户的一个 Agent 会话。"""
     return await runtime.agent.delete_session(user, session_id)
 
 
@@ -240,7 +240,7 @@ async def list_agent_memories(
     runtime: Runtime,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[VectorAgentMemoryItem]:
-    """List cross-session Vector user memories stored in PostgreSQL."""
+    """列出当前账户保存在 PostgreSQL 的跨会话记忆。"""
     return await runtime.agent.list_memories(user, limit=limit)
 
 
@@ -248,11 +248,11 @@ async def list_agent_memories(
 async def create_agent_memory(
     body: VectorAgentMemoryInput, user: User, runtime: Runtime
 ) -> VectorAgentMemoryItem:
-    """Manually add a persisted Vector user memory entry."""
+    """手动添加一条长期记忆并保存。"""
     return await runtime.agent.upsert_memory(user, body)
 
 
 @router.delete("/memories/{memory_id}")
 async def delete_agent_memory(memory_id: str, user: User, runtime: Runtime) -> dict:
-    """Delete an owned Vector user memory entry."""
+    """删除当前账户的一条长期记忆。"""
     return await runtime.agent.delete_memory(user, memory_id)

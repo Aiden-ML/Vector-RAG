@@ -1,4 +1,4 @@
-"""Serve a read-only SAP sales order fixture over MCP for the local demo."""
+"""通过 MCP 提供本地演示用的只读模拟订单。"""
 
 import os
 from hmac import compare_digest
@@ -39,7 +39,7 @@ if __name__ == "__main__":
     token = os.environ.get("VECTOR_DEMO_SAP_TOKEN")
 
     async def authenticate(scope, receive, send):
-        """Require the configured local fixture token on HTTP requests."""
+        """要求 HTTP 请求携带配置的本地演示令牌。"""
         if token and scope["type"] == "http":
             authorized = Headers(scope=scope).get("authorization", "").encode()
             if not compare_digest(authorized, f"Bearer {token}".encode()):

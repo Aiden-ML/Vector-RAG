@@ -3,7 +3,7 @@ import { Check, ChevronDown, Edit3 } from 'lucide-react';
 import { cn } from '~/utils';
 
 /**
- * Custom dark-native Select Popover (replaces ugly native Windows white <select> & double arrows).
+  * 使用统一主题的下拉选择器。
  */
 export function DarkSelect({
   value,
@@ -101,7 +101,7 @@ export function DarkSelect({
 }
 
 /**
- * Custom dark-native Checkbox (replaces harsh native white Windows checkbox squares).
+  * 使用统一主题的复选框。
  */
 export function DarkCheckbox({
   checked,
@@ -145,7 +145,7 @@ export function DarkCheckbox({
 }
 
 /**
- * Read-first inline editable text cell (renders clean text by default; click to edit).
+  * 默认以文本显示，点击后进入编辑状态。
  */
 export function InlineEditableText({
   value,

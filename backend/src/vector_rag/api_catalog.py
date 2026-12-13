@@ -1,4 +1,4 @@
-"""Owner-scoped source, document, lineage and processing-job endpoints."""
+"""提供按账户隔离的数据源、文档、血缘和处理任务接口。"""
 
 import asyncio
 from typing import Annotated, Any, Literal

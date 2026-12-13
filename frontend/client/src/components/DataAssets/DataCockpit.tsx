@@ -150,7 +150,7 @@ const DataCockpit = memo(function DataCockpit({
     };
   }, [state, timeRange]);
 
-  // Unified connector rows: disconnected pinned to TOP; fixed-height card scrolls smoothly
+  // 未连接的资源置顶，其余资源在定高卡片内滚动。
   const connectorRows = useMemo(() => {
     const dbItems = state.databases.map((src) => ({
       id: src.id,
@@ -266,15 +266,11 @@ const DataCockpit = memo(function DataCockpit({
         data-testid="data-cockpit-grid"
         className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_316px] xl:grid-cols-[minmax(0,1fr)_344px]"
       >
-        {/* ================================================================= */}
-        {/* LEFT MAIN STAGE                                                   */}
-        {/* ================================================================= */}
         <div className="flex min-w-0 flex-col gap-4">
-          {/* TOP BAND: Compact Fixed-Height KB/DB Cards (33%) | Asset Volume & Quality Core (67%) */}
+          {/* 资产概况和质量 */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(220px,33%)_minmax(0,1fr)]">
-            {/* Compact Overview Cards — Fixed h-[146px] each, 4 crisp metrics */}
             <div className="flex flex-col gap-3">
-              {/* Compact Knowledge Base Card */}
+              {/* 知识库概况 */}
               <section
                 data-testid="portal-kb-card"
                 onClick={() => onNavigateView('kb')}
@@ -335,7 +331,7 @@ const DataCockpit = memo(function DataCockpit({
                 </div>
               </section>
 
-              {/* Compact Database Card */}
+              {/* 数据库概况 */}
               <section
                 data-testid="portal-db-card"
                 onClick={() => onNavigateView('db')}
@@ -399,9 +395,8 @@ const DataCockpit = memo(function DataCockpit({
               </section>
             </div>
 
-            {/* Center Core: Pure Data Volume + Quality/Freshness (ZERO overlap with bottom-right Usage Mix!) */}
+            {/* 数据规模、处理质量和更新时间 */}
             <div className="flex h-[304px] min-w-0 flex-col justify-between gap-3">
-              {/* Unboxed Focal Strip (Clean, unified K/M notation) */}
               <div className="flex h-[96px] flex-col items-center justify-center px-2 text-center">
                 <div className="text-text-tertiary mb-1 text-xs">数据总规模</div>
                 <div
@@ -432,7 +427,7 @@ const DataCockpit = memo(function DataCockpit({
                 </div>
               </div>
 
-              {/* Fixed-Height Chart Panel: Growth vs Cleaning & Quality */}
+              {/* 数据增长及清洗质量图表 */}
               <section className="border-border-light bg-surface-secondary/55 flex h-[196px] flex-col rounded-2xl border p-3.5">
                 <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-3.5">
@@ -580,7 +575,7 @@ const DataCockpit = memo(function DataCockpit({
             </div>
           </div>
 
-          {/* BOTTOM BAND: Fixed-Height Asset Governance Catalog (Never resizes on filter!) */}
+          {/* 筛选时保持资产目录的显示高度。 */}
           <section
             data-testid="asset-catalog-card"
             className="border-border-light bg-surface-secondary/55 flex h-[364px] min-w-0 flex-col overflow-hidden rounded-2xl border p-4"
@@ -747,11 +742,8 @@ const DataCockpit = memo(function DataCockpit({
           </section>
         </div>
 
-        {/* ================================================================= */}
-        {/* RIGHT OPS RAIL — All 3 Cards Strictly Fixed Height!               */}
-        {/* ================================================================= */}
         <aside className="flex min-w-0 flex-col gap-4">
-          {/* 1. Fixed-Height Resource Connectors (h-[264px] — NEVER shrinks/expands on tab switch!) */}
+          {/* 外部资源连接 */}
           <section
             data-testid="resource-connectors-card"
             className="border-border-light bg-surface-secondary/55 flex h-[264px] flex-col overflow-hidden rounded-2xl border p-4"
@@ -842,7 +834,7 @@ const DataCockpit = memo(function DataCockpit({
             </div>
           </section>
 
-          {/* 2. Fixed-Height Anomaly List (h-[190px] — NEVER changes size!) */}
+          {/* 异常任务列表 */}
           <section
             data-testid="anomaly-list-card"
             className="border-border-light bg-surface-secondary/55 flex h-[190px] flex-col overflow-hidden rounded-2xl border p-4"
@@ -914,7 +906,7 @@ const DataCockpit = memo(function DataCockpit({
             )}
           </section>
 
-          {/* 3. Fixed-Height Usage Mix + Floating Log Trigger (h-[198px]) */}
+          {/* 调用分布和日志入口 */}
           <section
             data-testid="usage-and-logs-card"
             className="border-border-light bg-surface-secondary/55 flex h-[198px] flex-col justify-between overflow-hidden rounded-2xl border p-4"
@@ -1009,7 +1001,7 @@ const DataCockpit = memo(function DataCockpit({
         </aside>
       </div>
 
-      {/* Strictly Fixed-Size Access Log Console Modal */}
+      {/* 访问日志弹窗 */}
       <AccessLogModal
         open={showLogModal}
         logs={accessLogs}

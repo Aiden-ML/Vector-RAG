@@ -35,8 +35,8 @@ export interface CustomModelItem {
 }
 
 /**
- * 12 built-in providers strictly sorted A–Z by English name.
- * Built-in providers do NOT require manual URL input.
+ * 内置服务商按英文名排序。
+ * 使用内置服务商时，由配置提供服务地址。
  */
 export const BUILTIN_PROVIDERS: BuiltinProvider[] = [
   {

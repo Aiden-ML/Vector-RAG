@@ -1,4 +1,4 @@
-"""Manage the shared Qdrant schema and strongly ordered document projections."""
+"""管理共用的 Qdrant 集合，并控制文档向量写入顺序。"""
 
 from uuid import UUID
 
@@ -26,13 +26,13 @@ def document_filter(user_id: str, doc_id: UUID) -> q.Filter:
 
 
 class VectorIndex:
-    """Access only the Vector collection with owner- and document-scoped selectors."""
+    """只访问 Vector 自有集合，按所有者和文档限制操作范围。"""
 
     def __init__(self, client: AsyncQdrantClient):
         self.client = client
 
     async def ensure(self) -> None:
-        """Create the collection and indexes, or reject an incompatible vector schema."""
+        """创建集合和索引，已有结构不兼容时拒绝使用。"""
         if not await self.client.collection_exists(COLLECTION):
             await self.client.create_collection(
                 COLLECTION,
@@ -65,7 +65,7 @@ class VectorIndex:
     async def previous_vectors(
         self, user_id: str, doc_id: UUID, version: int
     ) -> dict[str, list[float]]:
-        """Return stored vectors keyed by clean-content hash for an owned version."""
+        """按清洗后文本的摘要返回当前账户指定版本的已存向量。"""
         result = {}
         filters = document_filter(user_id, doc_id)
         filters.must.append(field("version", version))

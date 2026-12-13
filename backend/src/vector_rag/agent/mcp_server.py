@@ -1,4 +1,4 @@
-"""Standard Model Context Protocol (MCP) Server exposing Vector RAG, SQL, and Workspace tools."""
+"""通过标准 MCP 接口提供 Vector 检索、只读 SQL 和工作区工具。"""
 
 import asyncio
 import json
@@ -15,7 +15,7 @@ from .tools import VectorTurnLedger, build_vector_tools
 def create_vector_mcp_server(
     platform: Platform | None = None, *, default_user_id: str | None = None
 ) -> FastMCP:
-    """Create a FastMCP server exposing owner-scoped Vector tools to external AI clients."""
+    """创建 FastMCP 服务，外部客户端只能调用当前账户有权访问的工具。"""
     runtime = platform or Platform(get_settings())
     owner = default_user_id or os.getenv("VRAG_MCP_USER_ID", "demo-user")
 
@@ -79,7 +79,7 @@ def create_vector_mcp_server(
 
 
 def main() -> None:
-    """Run Vector MCP Server (default stdio; set VRAG_MCP_TRANSPORT=streamable-http for HTTP)."""
+    """启动 MCP 服务。默认走 stdio，HTTP 部署使用 VRAG_MCP_TRANSPORT=streamable-http。"""
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     transport = os.getenv("VRAG_MCP_TRANSPORT", "stdio")

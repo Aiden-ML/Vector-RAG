@@ -1,4 +1,4 @@
-"""Submit a local directory through the same authenticated file-ingestion API."""
+"""通过鉴权的文件导入 API 提交本地目录。"""
 
 import argparse
 import os
@@ -11,7 +11,7 @@ from .parsing import supported
 
 
 def main() -> None:
-    """Upload allowed files with relative paths and report a per-run summary."""
+    """上传支持的文件及其相对路径，并返回本次导入汇总。"""
     parser = argparse.ArgumentParser(description="Import a local directory into a Vector source")
     parser.add_argument("directory", type=Path)
     parser.add_argument("source_id")

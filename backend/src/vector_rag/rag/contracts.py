@@ -1,4 +1,4 @@
-"""Typed request, evidence, citation and trace contracts for Vector RAG."""
+"""定义检索请求、证据、引用和运行轨迹的数据结构。"""
 
 from typing import Literal
 from uuid import UUID
@@ -13,7 +13,7 @@ VectorAnswerStatus = Literal["succeeded", "partial", "insufficient_evidence"]
 
 
 class VectorEvidenceLocator(BaseModel):
-    """Exact source coordinates preserved from the Vector Data Platform."""
+    """保存导入时提取的原文位置。"""
 
     file_path: str
     heading: str | None = None
@@ -24,7 +24,7 @@ class VectorEvidenceLocator(BaseModel):
 
 
 class VectorEvidence(BaseModel):
-    """Normalized Vector retrieval evidence item (never exposes raw Haystack/Qdrant types)."""
+    """统一检索证据结构，隐藏检索引擎和向量库内部类型。"""
 
     ref_id: str
     chunk_id: UUID
@@ -42,7 +42,7 @@ class VectorEvidence(BaseModel):
 
 
 class VectorSearchFilters(Input):
-    """Optional owner-scoped narrowing filters pushed into Qdrant pre-filtering."""
+    """在向量检索前按当前账户进一步筛选候选。"""
 
     source_ids: list[UUID] | None = Field(default=None, max_length=50)
     source_types: list[VectorSourceType] | None = Field(default=None, max_length=3)
@@ -50,7 +50,7 @@ class VectorSearchFilters(Input):
 
 
 class VectorSearchRequest(Input):
-    """Parameters for Vector hybrid/dense/sparse retrieval via Haystack."""
+    """混合、稠密和稀疏检索的输入参数。"""
 
     query: str = Field(min_length=1, max_length=4000)
     top_k: int = Field(default=5, ge=1, le=50)
@@ -72,7 +72,7 @@ class VectorSearchRequest(Input):
 
 
 class VectorRetrievalTrace(BaseModel):
-    """Operational metrics and timings for a single Vector retrieval execution."""
+    """单次运行的检索统计与各阶段耗时。"""
 
     original_query: str
     effective_query: str
@@ -91,7 +91,7 @@ class VectorRetrievalTrace(BaseModel):
 
 
 class VectorSearchResponse(BaseModel):
-    """Standard Vector retrieval response shared by HTTP, MCP, and evaluation callers."""
+    """HTTP、MCP 及评测共用的检索结果结构。"""
 
     query: str
     effective_query: str
@@ -101,7 +101,7 @@ class VectorSearchResponse(BaseModel):
 
 
 class VectorCitation(BaseModel):
-    """Verified evidence citation extracted from a Vector RAG answer."""
+    """从回答中提取并经核验的证据引用。"""
 
     ref_id: str
     chunk_id: UUID
@@ -111,7 +111,7 @@ class VectorCitation(BaseModel):
 
 
 class VectorAnswerRequest(VectorSearchRequest):
-    """Parameters for Vector grounded RAG answer generation."""
+    """使用检索证据生成回答所需的请求参数。"""
 
     system_prompt: str | None = Field(default=None, max_length=4000)
     max_tokens: int | None = Field(default=None, ge=64, le=8192)
@@ -120,7 +120,7 @@ class VectorAnswerRequest(VectorSearchRequest):
 
 
 class VectorTokenUsage(BaseModel):
-    """Observed LLM token counts when reported by the upstream provider."""
+    """上游服务报告的模型词元用量。"""
 
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -128,7 +128,7 @@ class VectorTokenUsage(BaseModel):
 
 
 class VectorAnswerResponse(BaseModel):
-    """Grounded Vector RAG response with verified citations and retrieval trace."""
+    """基于检索证据生成的回答，附核验引用和检索轨迹。"""
 
     status: VectorAnswerStatus
     query: str
@@ -143,7 +143,7 @@ class VectorAnswerResponse(BaseModel):
 
 
 class VectorCapabilitiesResponse(BaseModel):
-    """Public capability summary of the Vector RAG engine (zero secrets)."""
+    """检索引擎的公开能力摘要，省略凭据。"""
 
     engine: str = "Vector RAG (Haystack + Qdrant)"
     haystack_version: str

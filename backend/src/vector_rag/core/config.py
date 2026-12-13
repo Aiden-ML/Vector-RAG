@@ -1,4 +1,4 @@
-"""Validate process configuration before serving requests or taking leases."""
+"""在处理请求或领取任务之前校验运行配置。"""
 
 from functools import lru_cache
 from ipaddress import ip_network
@@ -14,7 +14,7 @@ from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    """Settings for API and worker. Secrets stay masked."""
+    """API 和 Worker 的共用配置。敏感字段以掩码显示。"""
 
     model_config = SettingsConfigDict(
         env_prefix="VRAG_", env_file=".env", extra="ignore", hide_input_in_errors=True
@@ -79,12 +79,12 @@ class Settings(BaseSettings):
     @field_validator("langfuse_relay_endpoint", mode="before")
     @classmethod
     def normalize_optional_relay(cls, value: str | None) -> str | None:
-        """Treat the empty Compose default as a disabled Langfuse relay."""
+        """Compose 传入空值时，按禁用外部指标中继处理。"""
         return value.strip() or None if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_contract(self):
-        """Reject unsafe authentication settings and malformed service URLs."""
+        """拒绝不安全的认证设置和格式无效的服务 URL。"""
         try:
             database = make_url(self.database_url.get_secret_value())
             if database.drivername != "postgresql+psycopg" or database.database != "vector_rag":
@@ -158,5 +158,5 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return the validated configuration shared by the process."""
+    """返回当前进程共用的已校验配置。"""
     return Settings()

@@ -1,4 +1,4 @@
-"""Parse bounded originals and preserve source locations through PII cleaning."""
+"""解析大小受限的原件，清除个人信息时保留原文定位。"""
 
 import io
 import json
@@ -16,7 +16,7 @@ from markdown_it import MarkdownIt
 from pypdf import PdfReader
 from tree_sitter import Language, Parser
 
-# Malformed PDF diagnostics can contain source bytes. Use the quality report instead.
+# 损坏 PDF 的诊断可能包含原件内容，因此改用清洗报告。
 logging.getLogger("pypdf").addHandler(logging.NullHandler())
 logging.getLogger("pypdf").propagate = False
 
@@ -100,7 +100,7 @@ class Parsed:
 
 
 class QualityError(Exception):
-    """A permanent parsing rejection accompanied by a sanitized report."""
+    """解析被永久拒绝，附带已脱敏的报告。"""
 
     def __init__(self, code: str, report: dict):
         super().__init__(code)
@@ -109,7 +109,7 @@ class QualityError(Exception):
 
 
 def redact(text: str, hits: Counter | None = None) -> str:
-    """Replace sensitive values while retaining line offsets."""
+    """替换敏感值并保持原有行号偏移。"""
     text = unicodedata.normalize("NFKC", text)
     for rule, pattern in REDACTIONS.items():
         text, count = pattern.subn(f"[REDACTED_{rule.upper()}]", text)
@@ -119,7 +119,7 @@ def redact(text: str, hits: Counter | None = None) -> str:
 
 
 def _redact_private_keys(text: str, hits: Counter) -> str:
-    # Preserve line offsets and mask incomplete keys through the end of the input.
+    # 保留行号偏移。密钥结束标记缺失时，一直遮盖到原文末尾。
     clean, count = PRIVATE_KEY_BLOCK.subn(
         lambda match: "[REDACTED_PRIVATE_KEY]" + "\n" * match[0].count("\n"), text
     )
@@ -133,7 +133,7 @@ def _normalize_layout(text: str) -> str:
 
 
 def supported(path: str, kind: str) -> bool:
-    """Check extensions against the parser available for the source."""
+    """判断对应数据源的解析器是否支持文件扩展名。"""
     extension = PurePosixPath(path).suffix.lower()
     return extension in {
         "code": CODE_LANGUAGES,
@@ -290,7 +290,7 @@ def _split_children(
 
 
 def _database_rows(text: str, path: str, hits: Counter) -> list[Block]:
-    """Keep one parent per source row with a stable primary-key digest."""
+    """每个源记录生成一个父块，用稳定的主键摘要关联来源。"""
     blocks = []
     for number, line in enumerate(_lines(text), 1):
         record = json.loads(line)
@@ -315,7 +315,7 @@ def parse_original(
     min_chunk_size: int = 240,
     chunk_overlap: int = 100,
 ) -> Parsed:
-    """Return clean parent and child blocks, or a gate rejection with rule counts."""
+    """返回清洗后的父子块，或返回包含规则计数的拒绝结果。"""
     report = {"redactions": {}, "input_bytes": len(content), "filtered_blocks": 0}
     if not content:
         raise QualityError("empty_original", report)

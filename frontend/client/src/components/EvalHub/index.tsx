@@ -92,7 +92,7 @@ function resolveSectionFromPath(pathname: string): EvalSectionId {
 }
 
 export interface EvalHubPageProps {
-  /** Keep-alive visibility toggle controlled by RootLayout so leaving /evals never destroys the iframe. */
+  /** 由根布局控制可见性，离开评测路由时继续保留嵌入页面。 */
   visible?: boolean;
 }
 
@@ -138,7 +138,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
   }, []);
 
   useEffect(() => {
-    // Root keeps the dashboard mounted across route changes, including the ready iframe.
+    // 路由切换时保留看板及已就绪的嵌入页面。
     const controller = new AbortController();
     void checkPhoenix(controller.signal);
     return () => controller.abort();
@@ -148,7 +148,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     const onSettingsUpdate = (event: StorageEvent) => {
       if (isPhoenixAssistantSettingsChange(event)) {
         setAssistantEnabled(isPhoenixAssistantEnabled());
-        // Phoenix loads browser preferences when its frame starts. Keep the current route.
+        // 嵌入页面启动时读取浏览器偏好，因此这里保留当前路由。
         iframeRef.current?.contentWindow?.location.reload();
       }
     };
@@ -160,7 +160,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     openSettings({ tab: 'evalAssistant' });
   }, [openSettings]);
 
-  // Sliding pill indicator measurement
+  // 测量选中导航项的位置。
   const navContainerRef = useRef<HTMLDivElement>(null);
   const tabButtonRefs = useRef<Record<EvalSectionId, HTMLButtonElement | null>>({
     dashboards: null,
@@ -261,7 +261,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
     }
 
     const path = win.location.pathname || '/phoenix/dashboards';
-    // Guard: if Phoenix ever lands on /phoenix/settings/*, redirect back and open our main Settings
+    // 嵌入页面跳到自己的设置路径时，返回看板并打开统一设置。
     if (path.startsWith('/phoenix/settings')) {
       win.history.replaceState({}, '', '/phoenix/dashboards');
       win.dispatchEvent(new (win as Window & typeof globalThis).PopStateEvent('popstate'));
@@ -306,7 +306,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
           setActiveSection(resolveSectionFromPath(nextPath));
         }
       } catch {
-        // ignore
+        // 路由变更过程中，嵌入页面可能已销毁。
       }
     };
 
@@ -350,7 +350,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         return;
       }
     } catch {
-      // fallback
+      // 无法切换嵌入页面的历史记录时，通过更新 iframe 地址导航。
     }
 
     setFrameReady(false);
@@ -378,14 +378,14 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         visible ? 'flex' : 'hidden',
       )}
     >
-      {/* Clean Centered Sliding-Pill Top Bar */}
+      {/* 看板顶栏 */}
       <header
         data-testid="eval-hub-topbar"
         className="border-border-light bg-surface-canvas grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4"
       >
         <div className="flex items-center">{isSmallScreen && <OpenSidebar />}</div>
 
-        {/* Center: overlapping segmented capsule with smooth sliding indicator */}
+        {/* 当前评测视图的切换入口 */}
         <div
           ref={navContainerRef}
           role="tablist"
@@ -430,7 +430,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
           })}
         </div>
 
-        {/* Right: restrained trigger for native interactive AI Assistant */}
+        {/* 评测助手开关 */}
         <div className="flex items-center justify-end gap-2">
           {startupConfig?.langfuseConnectionAccess === true && (
             <button
@@ -466,7 +466,7 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         </Suspense>
       )}
 
-      {/* Keep the ready frame mounted when switching to other Vector pages. */}
+      {/* 切换到其他功能页时保留已就绪的评测页面。 */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {phoenixReachable === 'unavailable' ? (
           <div

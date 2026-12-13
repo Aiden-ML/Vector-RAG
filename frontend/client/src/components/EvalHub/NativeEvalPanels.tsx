@@ -364,7 +364,7 @@ export function NativeEvalRunsPanel() {
       <div className="space-y-3 rounded-xl border border-border-light bg-surface-secondary p-4">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold">
           <FlaskConical className="h-4 w-4 text-emerald-500" />
-          新建 Ragas + TrustRAG 评测
+          新建批量评测
         </h2>
         {error && (
           <div className="rounded bg-red-500/10 p-2 text-xs text-red-400">{error}</div>
@@ -732,7 +732,7 @@ export function NativeVersionGatePanel() {
         auto_decide: autoDecide,
       });
       setResult(res);
-      // Refresh versions so published/rejected status updates immediately
+      // 完成后刷新版本列表，显示新的发布或拒绝状态。
       const vs = await vectorApi.listDocVersions(docId).catch(() => null);
       if (vs) setVersions(vs);
     } catch (e) {

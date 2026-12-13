@@ -1,4 +1,4 @@
-"""MCP Client bridge for connecting external MCP servers (e.g., Playwright browser, GitHub)."""
+"""管理 Agent 回合所需的外部 MCP 客户端会话。"""
 
 import json
 import logging
@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class MCPServerConfig:
-    """Validated external MCP server definition loaded from VRAG_MCP_SERVERS_JSON."""
+    """从 VRAG_MCP_SERVERS_JSON 读取并校验外部服务配置。"""
 
     name: str
     transport: Literal["streamable-http", "sse", "stdio"]
@@ -29,7 +29,7 @@ class MCPServerConfig:
 
 
 def parse_mcp_servers(settings: Settings) -> list[MCPServerConfig]:
-    """Parse configured external MCP servers without leaking env secrets."""
+    """解析外部 MCP 服务配置，避免在错误中泄露环境变量里的凭据。"""
     raw = settings.mcp_servers_json.strip()
     if not raw:
         return []
@@ -86,7 +86,7 @@ def parse_mcp_servers(settings: Settings) -> list[MCPServerConfig]:
 
 
 def summarize_mcp_servers(settings: Settings) -> list[dict[str, Any]]:
-    """Return non-sensitive metadata for configured external MCP servers."""
+    """返回外部 MCP 服务的公开摘要，省略敏感配置。"""
     try:
         configs = parse_mcp_servers(settings)
     except VectorError:
@@ -108,7 +108,7 @@ async def open_mcp_toolkits(
     enabled: bool = True,
     server_names: list[str] | None = None,
 ):
-    """Connect configured MCP servers for one turn and close all sessions cleanly."""
+    """为当前回合连接指定服务，退出时关闭已打开的会话。"""
     if not enabled:
         yield [], []
         return

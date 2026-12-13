@@ -148,7 +148,6 @@ export default function ModelsPanel() {
 
   return (
     <div className="flex flex-col">
-      {/* Header matching WorkBuddy style */}
       <div className="flex items-start justify-between gap-4 pb-4">
         <div className="min-w-0">
           <h3 className="text-text-primary text-sm font-semibold">自定义模型</h3>
@@ -190,7 +189,7 @@ export default function ModelsPanel() {
         </div>
       )}
 
-      {/* Model List */}
+      {/* 模型列表 */}
       <div className="border-border-light border-t">
         {isLoading && (
           <p role="status" className="text-text-secondary py-4 text-sm">

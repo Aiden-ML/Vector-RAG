@@ -1,4 +1,4 @@
-/* Vector authentication layout, scoped to its page wrapper. */
+/* 认证页面布局，样式限制在当前页面容器内。 */
 
 .vector-auth-layout {
   -webkit-font-smoothing: antialiased;
@@ -14,7 +14,7 @@
   cursor: none;
 }
 
-/* GPU acceleration for animations */
+/* 动画合成层 */
 .vector-auth-layout .letter-pullup span,
 .vector-auth-layout .morphing-text .text-item,
 .vector-auth-layout .halo-input-wrapper::before,
@@ -25,7 +25,7 @@
   backface-visibility: hidden;
 }
 
-/* Sleek Line Cursor */
+/* 线形指针 */
 .vector-auth-layout .cursor-dot {
   position: fixed;
   width: 8px;
@@ -38,7 +38,7 @@
   transition: transform 0.1s ease;
 }
 
-/* Letter Pull Up Animation */
+/* 文字上移过渡 */
 .vector-auth-layout .letter-pullup {
   display: inline-flex;
   align-items: baseline;
@@ -51,7 +51,7 @@
   animation: vectorFinPullUp 0.5s ease forwards;
 }
 
-/* Refined Vector RAG geometric wordmark */
+/* Vector RAG 字标 */
 .vector-auth-layout .vector-brand-wordmark {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.3rem;
@@ -73,7 +73,7 @@
   -webkit-text-fill-color: transparent;
 }
 
-/* Harmonious dual-tone slogan ("做你所想 如你所愿") inspired by reference image */
+/* 双色标语 */
 .vector-auth-layout .vector-slogan {
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Inter', sans-serif;
   font-size: 1rem;
@@ -100,7 +100,7 @@
   }
 }
 
-/* Morphing Text Animation */
+/* 标题切换动画 */
 .vector-auth-layout .morphing-text {
   position: relative;
   display: block;
@@ -128,7 +128,7 @@
   transition: opacity 0.42s ease 0.2s, transform 0.42s ease 0.2s, visibility 0s linear 0.2s;
 }
 
-/* Halo Input Effect */
+/* 输入框光晕 */
 .vector-auth-layout .halo-input-wrapper {
   position: relative;
   border-radius: 0.5rem;
@@ -199,7 +199,7 @@
   transition: background-color 5000s ease-in-out 0s;
 }
 
-/* Shimmer Button Effect */
+/* 按钮扫光 */
 .vector-auth-layout .shimmer-button {
   position: relative;
   overflow: hidden;
@@ -242,7 +242,7 @@
   cursor: not-allowed;
 }
 
-/* Compact Error Alert & Shake */
+/* 错误提醒与抖动 */
 .vector-auth-layout .error-shake {
   animation: vectorFinShake 0.4s ease-in-out;
 }
