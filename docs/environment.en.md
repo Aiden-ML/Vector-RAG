@@ -1,106 +1,105 @@
-# Installation and environment
+# Installation and Environment
 
 [简体中文](environment.md) · **English**
+
 ## Requirements
 
-- Docker Engine and Compose v2.24 or later for the packaged services.
-- Python 3.12 for the demo configuration script and API tests.
-- Node.js 24 and npm for a source build of the web app. Use the npm version listed in `frontend/package.json`.
+- **Containerized deployment:** Docker Engine with Docker Compose v2.24 or later.
+- **Demo setup and backend tests:** Python 3.12.
+- **Frontend source build:** Node.js 24 and npm (use the `packageManager` version specified in `frontend/package.json`).
 
-Run the [demo quick start](../README.en.md) on a new checkout. The Compose app profile starts the gateway, MongoDB, Vector API, worker, PostgreSQL, Qdrant, and the evaluation service. The user-facing gateway listens on loopback port 3080. The Vector API and the evaluation service also publish loopback ports for local inspection.
+To evaluate the stack quickly on a clean checkout, follow the [local demo quick start](../README.en.md#run-the-local-demo). The Compose `app` profile starts the web gateway, MongoDB, Vector API, background worker, PostgreSQL, and Qdrant. Evaluation runs inside Vector API and the worker. The gateway and API bind to loopback ports `3080` and `8000` by default.
 
-## Configure a standalone installation
+## Configure a standalone deployment
 
-1. Create `frontend/.env` and `backend/.env` from their respective example files.
-2. Set distinct web signing keys and encryption keys. Keep `VRAG_JWT_SECRET` in the root `.env` so Compose supplies the same key to the gateway and Vector API.
-   Generate a separate Fernet key with the command below and put its output in `VRAG_FERNET_KEY` in `backend/.env`. Keep this key stable across restarts so the API can read stored credentials.
+1. Copy `frontend/.env.example` to `frontend/.env` and `backend/.env.example` to `backend/.env`.
+2. Configure independent signing and encryption keys:
+   - Set `VRAG_JWT_SECRET` in the repository root `.env` so Compose injects the same shared key into both the gateway and Vector API.
+   - Generate a Fernet key and assign it to `VRAG_FERNET_KEY` in `backend/.env`. Keep this key unchanged across restarts so the API can decrypt saved database DSNs and model credentials:
 
    ```sh
    python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
    ```
 
-3. Set the embedding endpoint, key, and model in `backend/.env`. Configure the chat model in the application settings after signing in.
-4. Set `VRAG_ENVIRONMENT=production` and `VRAG_ALLOW_DEBUG_HEADER=false`.
-5. Set `VRAG_CONTAINER_DATABASE_URL` and `VRAG_POSTGRES_PASSWORD` in the root `.env` if you use a custom database password. Use an encoded password in the URL.
-6. Run `docker compose --profile app up --build -d`.
+3. Set the 1024-dimensional embedding provider (`VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL`) in `backend/.env`. Configure chat models under **Settings → Models** after signing in; if you also call standalone `/v1/rag/answer` routes, query rewriting, or LLM-judge batch evaluations directly, set `VRAG_LLM_*` in `backend/.env` as well.
+4. Set `VRAG_ENVIRONMENT=production` and `VRAG_ALLOW_DEBUG_HEADER=false` in `backend/.env`.
+5. If you customize the PostgreSQL password, set `VRAG_POSTGRES_PASSWORD` and `VRAG_CONTAINER_DATABASE_URL` (with URL-encoded credentials) in the root `.env`.
+6. Start the stack: `docker compose --profile app up --build -d`.
 
-For a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin. Forward the application and `/phoenix` through the same gateway, and keep database and evaluator ports private. Set the allowed network ranges for external database and web access to the services that the deployment uses. See [maintenance](maintenance.en.md) for process and volume checks.
+Behind a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin, route the web app and API through the same gateway, and keep database and vector store ports off public interfaces. Restrict `VRAG_EXTERNAL_DB_CIDRS` and `VRAG_WEB_ALLOWED_CIDRS` to required subnets. See [Maintenance and release](maintenance.en.md) for health checks and volume backups.
 
 ## Run a source build
 
-On the host, start PostgreSQL 16, Qdrant 1.16.3, and MongoDB on loopback.
-Create an empty `vector_rag` database and a database user that can run its
-migrations. Set `VRAG_DATABASE_URL` and `VRAG_QDRANT_URL` in `backend/.env`
-to the host addresses. Also set the Vector signing key, encryption key,
-and embedding provider in that file. Use the same Fernet key generation command above for a new host deployment.
+1. **Start data stores.** Run PostgreSQL 16, Qdrant 1.16.3, and MongoDB on loopback. Create an empty `vector_rag` database and a user with schema-creation privileges. Point `VRAG_DATABASE_URL` and `VRAG_QDRANT_URL` in `backend/.env` to the host endpoints, alongside `VRAG_JWT_SECRET`, `VRAG_FERNET_KEY`, and `VRAG_EMBEDDING_*`.
+2. **Install backend dependencies and migrate** (from `backend/`):
 
-From `backend/`, install the locked dependencies and run the database migrations.
+   ```sh
+   uv sync --locked
+   uv run alembic upgrade head
+   ```
 
-```sh
-uv sync --locked
-uv run alembic upgrade head
-```
+3. **Start the API and worker.** Run `uv run vector-api` and `uv run vector-worker` in two terminals from `backend/`, sharing the same `backend/.env`.
+4. **Build and start the web gateway.** In `frontend/.env`, configure `MONGO_URI`, `VECTOR_API_URL`, the shared `VRAG_JWT_SECRET`, and the web keys listed below. From `frontend/`, run:
 
-Start `uv run vector-api` and `uv run vector-worker` in separate terminals
-from `backend/`. Use the same environment file for both processes.
+   ```sh
+   npm ci
+   npm run frontend
+   npm run backend
+   ```
 
-Build the evaluation service from `backend/phoenix-evaluation` in a separate Python environment. From that directory, run:
+The gateway listens on port `3080` by default and serves the compiled frontend bundle directly. Run the [host browser check](../tests/delivery/README.en.md#browser-check-on-a-host-installation) to verify the installation end to end.
 
-```sh
-python -m venv .venv
-# Activate .venv before running these commands.
-python fetch_dashboard.py src/phoenix/server/static
-python -m pip install ".[pg]"
-```
+## Run BGE-M3 hybrid retrieval locally
 
-Set `PHOENIX_HOST=127.0.0.1`, `PHOENIX_HOST_ROOT_PATH=/phoenix`,
-`PHOENIX_PORT=6006`, and `PHOENIX_ENABLE_AUTH=false` for this loopback
-instance. Set `VECTOR_ASSISTANT_MODEL_URL` to the API's
-`/v1/eval/assistant-model` address, then run `python -m phoenix.server.main serve`. Set `VRAG_PHOENIX_API_URL` in
-`backend/.env` to `http://127.0.0.1:6006` and
-`VRAG_PHOENIX_COLLECTOR_ENDPOINT` to `http://127.0.0.1:6006/v1/traces`.
-Restart the API and worker if they already run.
+Run `uv sync --extra bge-m3` from `backend`. Set `VRAG_BGE_M3_MODEL_PATH` to the directory containing `model.onnx`, `model.onnx.data`, and `tokenizer.json` from one export. Both the API and worker use dense_vecs and pair it with BM25. Migrate vector_chunks_m3 to vector_chunks_m3_bm25 before switching.
 
-In `frontend/.env`, set `MONGO_URI`, `VECTOR_API_URL`, and
-`PHOENIX_URL` to the host addresses. Use the same `VRAG_JWT_SECRET`
-as the Vector API. Set the web signing and encryption keys listed below.
-From `frontend/`, run the source build and start the gateway.
+For an existing knowledge base, stop the old API and worker, then run `uv run --extra bge-m3 vector-migrate-index` in `backend` with the new configuration before restarting either process. The migration encodes the previously indexed chunk text and retains the original collection. After the switch, new writes go to the new collection. Republish affected documents if you need semantic lookup for existing graph entities with the new encoder.
 
-```sh
-npm ci
-npm run frontend
-npm run backend
-```
+Point `VRAG_RERANK_BASE_URL` and `VRAG_RERANK_API_KEY` to your running rerank endpoint. The default model is `Qwen/Qwen3-Reranker-0.6B`. Set `use_rerank` on searches that need it. Each API process allows one rerank request at a time by default. Set `VRAG_RERANK_CONCURRENCY` to 1 or 2. The local verifier processes one request at a time.
 
-Open the configured gateway port, which defaults to 3080. The gateway serves the production web build. The Vite preview server is not required.
+## Build a graph during document ingestion
 
-Use the [delivery browser check](../tests/delivery/README.en.md#browser-check-on-a-host-installation)
-to verify the gateway and the evaluation service with a local test account.
+Set `VRAG_LLM_*` in `backend/.env` to a model that supports JSON mode, set `VRAG_GRAPH_EXTRACTION_ENABLED=true`, and restart the worker. When processing a new document version, the worker sends its chunks to that model, checks the cited excerpts against the source, and stores the relationships in PostgreSQL with their document version and chunk. Use the `hybrid_graph` retrieval mode to query published relationships. Reingest previously published documents as new versions to trigger extraction. If a batch fails, the text index can still publish, and the ingestion report records the failure.
+
+Uploading changed content at the same path in a knowledge base creates a new version. Once it is published, retrieval uses its chunks and relationships, while previous versions remain in the document history. Deleting a document or knowledge base hides its evidence from retrieval immediately. A background cleanup job then removes its vectors and relationships.
+
+Set `config.graph_ontology.relations` on a knowledge base to declare each predicate's `subject_type` and `object_type`. The worker applies these constraints and stores relation direction, source quotations, and qualifiers grounded in the text. A separate collection in the same Qdrant instance indexes entity names and aliases. Set `VRAG_GRAPH_QUERY_GROUNDING_ENABLED=true` to extract concepts for semantic seed matching when a query lacks a recognizable identifier or alias.
+
+Use `mode: "graph"` on `POST /v1/rag/search` to evaluate graph paths by themselves. Set `seed_types`, `predicates_by_hop`, and traversal `direction` through `graph_options`. In hybrid mode, `candidate_k` reserves text candidates and `graph_candidate_k` limits additional graph candidates.
 
 ## Enable external metrics export
 
-Configure one external metrics connection per deployment. In a host installation, set
-`VRAG_LANGFUSE_RELAY_ENDPOINT` in `backend/.env` to the gateway's
-`http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` address. With
-Compose, set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT` in the root `.env`
-to `http://web:3080/internal/vector/langfuse/v1/traces`. The demo
-configuration generator sets the Compose address.
+Each deployment supports one external metrics relay destination:
+- **Host installation:** Set `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` in `backend/.env`.
+- **Compose deployment:** Set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces` in the root `.env` (populated automatically by `examples/configure.py`).
 
-Restart the API and worker after changing this setting. Sign in as an administrator
-with permission to manage the external connection and enable the connection in the Evaluation Dashboard. The gateway reads the
-stored project keys and sends run timing, status, and counts by
-OpenTelemetry. The evaluation service retains the full traces. The relay requires the
-shared Vector signing key and skips tenant-routed deployments.
+Restart the API and worker, sign in as an administrator permitted to manage external connections, and save the project keys in the Evaluation Dashboard. The gateway exports run latencies, statuses, and counts over OpenTelemetry while omitting prompt and response text; complete traces remain in the internal evaluation service. The relay requires the shared `VRAG_JWT_SECRET` and is skipped in tenant-routed deployments.
 
 ## Key settings
 
 | Setting | Purpose |
 | --- | --- |
-| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Web sign-in and refresh session signing in `frontend/.env` |
-| `CREDS_KEY`, `CREDS_IV` | Web credential storage |
-| `VRAG_JWT_SECRET` | Shared gateway-to-Vector signing key |
-| `VRAG_FERNET_KEY` | Encryption for Vector service credentials |
-| `VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL` | Embedding endpoint and model |
-| `VRAG_EXTERNAL_DB_CIDRS`, `VRAG_WEB_ALLOWED_CIDRS` | Optional explicit network access for configured integrations |
+| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Web login and refresh-token signing keys in `frontend/.env` |
+| `CREDS_KEY`, `CREDS_IV` | Web credential encryption key and IV in `frontend/.env` |
+| `VRAG_JWT_SECRET` | Shared HS256 signing key between the web gateway and Vector API |
+| `VRAG_FERNET_KEY` | Fernet key encrypting external database DSNs and saved model API keys |
+| `VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL` | OpenAI-compatible 1024-dimensional embedding provider settings |
+| `VRAG_EXTERNAL_DB_CIDRS`, `VRAG_WEB_ALLOWED_CIDRS` | Explicit subnet allowlists for external databases and Agent webpage fetches |
 
-Keep these values in ignored environment files or in the deployment secret store. The example configuration generator refuses to replace existing files.
+Store secrets in untracked `.env` files or a secret manager. `examples/configure.py` exits without modifying existing environment files.
+
+## Enable local fact verification after reranking
+
+From `backend`, run `uv sync --locked --extra fact-verifier`. Add `--extra bge-m3` if you also run local embeddings. See the [third-party notes](third-party.en.md) for model provenance. To convert a trusted full checkpoint, supply its matching encoder folder with `config.json` and `tokenizer.json`. Skip conversion if you already have the inference directory.
+
+```sh
+uv run --extra fact-verifier python scripts/prepare_fact_model.py /models/claims.ckpt /models/encoder /models/fact-verifier
+```
+
+Set `VRAG_FACT_MODEL_PATH=/models/fact-verifier` and restart the API. The folder must contain both files above and `model.safetensors`. CPU is the default. Set `VRAG_FACT_MODEL_DEVICE=cuda` for a compatible GPU runtime. Each process loads local weights on first use. Remove the path and restart to restore the previous flow.
+
+For native startup from `backend/`, you can keep the verifier path in `.env.fact-verifier`. The main `.env` and process variables take precedence. The standard demo image omits the optional model dependencies and weights. Check `/v1/rag/capabilities` for the configured model and verify `rerank_applied` in a real search trace.
+
+Use a declarative statement for `verify_claim`. The verifier checks up to ten authorized passages separately. The answer model sees selected sentences scoring at least 0.5 from the most confident decisive source. Missing evidence, conflicting sources or disagreement lead to abstention. Inputs over 4096 tokens per passage and model failures return distinct errors.
+
+Open questions use the selected language model to propose up to three claims from visible text. The final response contains selected quotes and citations. The Agent receives filtered knowledge excerpts and checks its answer before publication. Evaluate each target domain and language separately.

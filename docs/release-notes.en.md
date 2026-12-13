@@ -1,16 +1,11 @@
-# Vector RAG 0.1.0 pre-release
+# Vector RAG 0.1.0 Pre-release Notes
 
 [简体中文](release-notes.md) · **English**
-This build introduces a user-facing Vector RAG workspace with local sign-in,
-two-step account recovery, a shared model list, a data workspace, and an
-evaluation platform built on the evaluation service.
 
-- Follow the [quick start](../README.en.md) for the packaged demo.
-- Use the [guided scenarios](../examples/README.en.md) to try the simulated business
-  database, knowledge base, SAP MCP service, and order review skill.
-- Use the [test catalog](../tests/README.en.md) to run the checks for your platform.
+This build delivers the self-hosted Vector RAG workspace, including local authentication with two-step account recovery, a shared per-account model catalog, document and database ingestion, the stateful Agent runtime, and an integrated tracing and regression evaluation hub.
 
-The demo uses synthetic records and a deterministic model fixture. A live model,
-SAP organization, or external monitoring account requires its own service configuration.
-The local source build and the packaged Compose configuration have independent
-verification steps.
+- **Packaged quick start:** Follow [Run the local demo](../README.en.md#run-the-local-demo) to launch the Compose stack.
+- **Scenario walkthroughs:** Use the [guided demo](../examples/README.en.md) to exercise the approval knowledge base, read-only order database, synthetic SAP MCP server, and order-review skill.
+- **Verification suites:** Use the [test catalog](../tests/README.en.md) to run unit, integration, system, and Compose acceptance checks.
+
+The bundled demo runs on synthetic records and a deterministic model service. Connecting live LLM providers, production SAP environments, or external monitoring collectors requires your own service credentials. Source installations and Compose deployments each provide dedicated verification paths.
