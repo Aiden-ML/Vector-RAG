@@ -1,5 +1,7 @@
 # Guided Vector RAG demo
 
+English · [简体中文](README.zh-CN.md)
+
 Start the demo with the [root quick start](../README.md#run-the-local-demo). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
 
 | Step | Action | Expected result |
@@ -12,7 +14,7 @@ Start the demo with the [root quick start](../README.md#run-the-local-demo). Use
 | 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
 | 7. Phoenix dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
 | 8. Evaluation assistant | Select the Phoenix project and the same model from the shared model picker. For the fixture, ask “List Phoenix tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the Phoenix tool catalog. Native web access requires the selected model transport to provide a web capability. |
-| 9. External connection | If you have a Langfuse project, configure its region and credentials in the evaluation dashboard. Save the connection, run the connection test, and start a new chat. | With the [Langfuse relay](../docs/environment.md#enable-optional-langfuse-export) enabled, check the new run's timing and counts in Langfuse. Check its full trace in Phoenix. |
+| 9. External connection | Sign in with an account permitted to manage Langfuse configuration. Set the region and project credentials in the evaluation dashboard, save, run the connection test, and start a new chat. | With the [Langfuse relay](../docs/environment.md#enable-optional-langfuse-export) enabled, check the new run's timing and counts in Langfuse. Check its full trace in Phoenix. |
 
 ## Connect the example database
 
@@ -43,7 +45,7 @@ uv sync --locked
 uv run python ../examples/check_sap_mcp.py
 ```
 
-The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, start `python examples/sap_mcp.py` independently with a temporary `VECTOR_DEMO_SAP_TOKEN`. Export the same token when running the check. It verifies HTTP 401 without the token and a successful MCP tool call with it. Use this mode with the direct check. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
+The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, set a temporary `VECTOR_DEMO_SAP_TOKEN` in a separate terminal and run `uv run python ../examples/sap_mcp.py` from `backend/`. Set the same token in the check terminal. It verifies HTTP 401 without the token and a successful MCP tool call with it. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
 
 ## Try the Agent web tool
 
@@ -51,7 +53,7 @@ In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/
 
 ## Run the automated backend walkthrough
 
-The existing [backend demo](../backend/demo/README.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, agent turns, evaluation and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
+The [backend demo](../backend/demo/README.en.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, Agent turns, evaluation, and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
 
 ## Run a Phoenix regression through Vector
 

@@ -1,5 +1,7 @@
 # Unit and contract tests
 
+English · [简体中文](README.zh-CN.md)
+
 Run the API contract smoke tests from `backend/`:
 
 ```sh

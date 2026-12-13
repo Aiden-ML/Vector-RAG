@@ -1,6 +1,8 @@
 # System tests
 
-1. Run the [backend demo](../../backend/demo/README.md) to exercise API, worker, and data services as separate processes.
+English · [简体中文](README.zh-CN.md)
+
+1. Run the [backend demo](../../backend/demo/README.en.md) to exercise API, worker, and data services as separate processes.
 2. Run the [user walkthrough](../../examples/README.md) against the packaged web gateway.
 3. Consult the [browser test harness](../../frontend/e2e/README.md) for its account, browser, and fixture prerequisites.
 

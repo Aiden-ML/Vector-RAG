@@ -1,5 +1,7 @@
 # 02 · Vector RAG 引擎测试用例（Haystack + Qdrant）
 
+[English](02_rag_engine_cases.en.md) · 简体中文
+
 覆盖模块：`rag/config`、`rag/pipeline`、`rag/components`、`rag/prompts`、`api_rag`。
 
 | 用例编号 | 测试场景 | 优先级 | 前置条件 | 核心测试步骤 | 预期结果 | 自动化映射 |

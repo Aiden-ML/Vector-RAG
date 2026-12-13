@@ -1,5 +1,7 @@
 # Vector RAG 0.1.0 pre-release
 
+English · [简体中文](release-notes.zh-CN.md)
+
 This build introduces a user-facing Vector RAG workspace with local sign-in,
 two-step account recovery, a shared model list, a data workspace, and a Phoenix
 evaluation dashboard.
