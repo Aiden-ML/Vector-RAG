@@ -10,6 +10,11 @@
 # Test suites and verification data stay in the source checkout
 e2e
 formal
+**/__tests__
+**/__mocks__
+**/*.spec.*
+**/*.test.*
+**/*.bench.*
 
 # Specific patterns to ignore
 data-node
