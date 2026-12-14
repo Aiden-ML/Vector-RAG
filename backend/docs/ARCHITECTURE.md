@@ -63,14 +63,14 @@
 1. **查询改写（`VectorQueryRewriter`）**：可选调用当前模型 对原始提问做检索改写；未配置模型或上游调用失败时自动回退至原查询并记录 `warnings`。
 2. **召回（`VectorQdrantHybridRetriever`）**：同一索引支持稠密、BM25、混合和混合加图检索。查询组件下推账户、发布状态和来源过滤。图召回沿当前有效关系查找既有切片，再用 RRF 与文档候选合并。
 3. **可见性二次核验与父块回填（`VectorVisibilityHydrator`）**：调用 [`visibility.py`](../src/vector_rag/core/visibility.py) 的 `visible_chunk_ids` 回查 PostgreSQL 当前活动已发布版本，剔除软删除或版本切换在途的陈旧候选，并批量回填 `ParentChunk` 完整上下文与行列/页码定位。
-4. **精排与阈值截断（`VectorReranker`）**：可选调用已配置的 `/rerank` 模型端点。图候选把核验后的关系路径和相关原文交给模型，返回时保留原来的切片与引用。端点不可用时回到召回顺序，并返回告警。
+4. **精排与拒答门槛（`VectorReranker`）**：默认调用服务端配置的本地 `Qwen/Qwen3-Reranker-0.6B`；若当前账户在 `/v1/models/rerank` 下保存了外部重排端点，检索阶段会在单次请求内通过 `use_rerank_override` 切换至该端点，退出请求后自动恢复默认，不影响其他账户。客户端同时支持 OpenAI / Jina 兼容的 `/rerank` 协议与阿里云百炼 DashScope 原生 `/text-rerank` 协议。图候选会把核验后的关系路径与原文一并送入重排，返回时保留原有切片和引用。配置了 `VRAG_RERANK_ABSTENTION_THRESHOLD` 时，若 Top-1 精排分低于阈值，整组检索结果直接转为 `insufficient_evidence` 并附带 `below_rerank_threshold`，避免把无关文档送给生成模型。
 
-默认从 BGE-M3 稠密索引和 BM25 各取 50 条，按 RRF 融合保留 50 条。过滤不可见版本后，精排返回前 10 条。默认关闭图检索与查询改写。核验器在可见父段包含命中片段时回填上下文，同一版本的同一父段只判一次。生成和可选的查询改写优先使用账户默认模型，未设置时使用服务端的 `VRAG_LLM_*`。
+默认从 BGE-M3 稠密索引和 BM25 各取 50 条，按 RRF 融合保留 50 条。过滤不可见版本后，精排返回前 10 条。默认关闭图检索与查询改写。生成和可选的查询改写优先使用账户默认模型，未设置时回落到服务端的 `VRAG_LLM_*`；针对只接受固定采样温度的模型（如 `kimi-k3*`），客户端会自动将 `temperature` 规整为 `1.0`。
 
-[启用本地事实核验](../../docs/environment.md#在精排后启用本地事实核验)后，`/v1/rag/answer` 和流式问答共用[事实核验流程](../src/vector_rag/rag/facts.py)。客户端可通过 `fact_verifier_enabled` 查看配置状态。模型在首次推理时加载。
+[启用本地事实核验](../../docs/environment.md#在精排后启用本地事实核验)后，`/v1/rag/answer` 与流式问答共用[事实核验流程](../src/vector_rag/rag/facts.py)。`FactModel` 根据本地目录的 `config.json` 自动识别模型形态：既可直接加载标准三分类 NLI 模型（如支持中英文的 `mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`，先做篇章级三分类与 `0.50` 置信度底线过滤，再对非拒答文档逐句打分抽原句），也兼容原有的 Longformer 联合分类检查点。模型在首次推理时按需加载，运行期间不访问远端仓库。
 
-- **核验论断**。将陈述句传给 `answer_mode=verify_claim`。核验器对最多十条可见片段分别判断支持、反驳或证据不足，并选出关键原句。只有方向明确且有原文支撑时，回答模型才会收到题干、来源编号、标题、初判和引句。两者一致时返回判定与引用。来源冲突、没有合格引句或两次判断不一致时返回 `INSUFFICIENT`。模型不可用时返回服务错误。
-- **开放问答**。回答模型先从可见片段中提出最多三条待核论断。核验器筛选原句后，回答模型选择来源编号，服务端据此返回原文和引用。Agent 的知识库工具也先筛选证据，最终回答另做引用核对。开放问答需要额外的候选提取步骤，[论断核验指标](../../tests/system/README.md#scifact-检索与事实核验)不覆盖这一步。
+- **核验论断**：将陈述句传给 `answer_mode=verify_claim`。核验器逐篇评估最多十条可见片段，判断支持、反驳或证据不足并筛选关键原句。只有方向明确且有原文支撑时，回答模型才会收到题干、来源编号、标题、初判与引句；来源冲突、缺少合格引句或两次判断不一致时直接返回 `INSUFFICIENT`。
+- **开放问答**：回答模型先从可见片段提炼最多三条待核论断，经核验器筛出原句后再由回答模型选取来源编号，服务端据此还原原文与引用。Agent 的知识库工具同样先过筛选，最终回答发布前再做引用核对。
 
 未启用本地事实核验时，系统沿用以下流程。
 
@@ -82,6 +82,8 @@
 | `POST /v1/rag/search` | 执行混合、稠密或稀疏检索，返回带 `ref_id`、父块正文、`locator` 定位及分段耗时的检索结果 |
 | `POST /v1/rag/answer` | 同步执行检索与带引用核验的生成问答 |
 | `POST /v1/rag/answer/stream` | SSE 流式问答，按序推送 `evidences`、`delta` 文本分片与包含核验结果的 `final` 事件 |
+| `GET/PUT/DELETE /v1/models/rerank` | 查询、保存或重置当前账户的外部重排模型配置（API Key 经 Fernet 加密存库） |
+| `POST /v1/models/rerank/discover`、`POST .../probe` | 自动探测外部端点下的可用 Rerank 模型列表，或发送样例重排请求验证连通与延迟 |
 
 ## Agent 执行与工具
 

@@ -6,7 +6,8 @@ On a fresh checkout, start with the [order walkthrough](../README.en.md#walk-thr
 
 ## Set up your account and models
 
-- **Model catalog.** Open **Settings → Models** to add a provider type, base URL, API key, and model ID. Test the connection, then set a default model or switch models per conversation in the composer. The evaluation assistant shares the same account model catalog and can use a separate model without altering your active chat selection.
+- **Chat models (LLM).** Open **Settings → Models** (defaulting to the **LLM** tab at the top). Built-in providers only need an API key to discover available models; custom OpenAI-compatible endpoints are also supported. Test the connection, then set a default model or switch models per conversation in the composer. The evaluation assistant shares the same account model catalog without altering your active chat selection.
+- **External rerankers (Reranker).** Switch to the **Reranker** tab at the top of **Settings → Models**. The server defaults to the lightweight local `Qwen3-Reranker-0.6B`, which runs comfortably on standard hardware. To connect a larger cloud reranker, choose **External Reranker API**: built-in providers (Alibaba Cloud DashScope and SiliconFlow) prefill the endpoint and protocol so you only enter an API key, auto-discover available rerank models (or type a custom model ID), run a connectivity check, and save. Choose **Custom Compatible Endpoint** when specifying a self-hosted URL and protocol, and revert to the local default at any time with one click.
 - **Account recovery.** Under **Settings → Account → Security**, configure either an authenticator app (TOTP) or three recovery questions. Password recovery verifies your configured method first (requiring two correct answers out of three for recovery questions) before opening the password-reset form.
 
 ## Connect data sources and tools

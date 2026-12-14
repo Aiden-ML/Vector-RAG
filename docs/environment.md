@@ -88,19 +88,27 @@
 | `VRAG_JWT_SECRET` | Web 网关与 Vector API 共享的 HS256 签名密钥 |
 | `VRAG_FERNET_KEY` | Vector 后端加密外部数据库 DSN 与用户模型 API Key 的 Fernet 密钥 |
 | `VRAG_EMBEDDING_BASE_URL`、`VRAG_EMBEDDING_API_KEY`、`VRAG_EMBEDDING_MODEL` | OpenAI 兼容的 1024 维向量嵌入服务配置 |
+| `VRAG_RERANK_BASE_URL`、`VRAG_RERANK_API_KEY`、`VRAG_RERANK_MODEL` | 服务端默认精排配置（默认 `Qwen/Qwen3-Reranker-0.6B`，兼容 OpenAI/Jina 与百炼 DashScope 协议） |
+| `VRAG_RERANK_ABSTENTION_THRESHOLD` | 第一道精排拒答阈值；Top-1 精排分低于该值时直接拒答（在 FEVER + 0.6B 上校准安全区为 `0.35~0.50`，推荐 `0.45`） |
+| `VRAG_FACT_MODEL_PATH`、`VRAG_FACT_MODEL_DEVICE` | 本地事实核验模型目录与推理设备（支持通用中英文三分类 NLI 模型及 Longformer 检查点） |
 | `VRAG_EXTERNAL_DB_CIDRS`、`VRAG_WEB_ALLOWED_CIDRS` | 显式放行的外部业务数据库私网段与网页抓取目标网段 |
 
 所有密钥仅应存放在受 `.gitignore` 忽略的本地环境文件或生产密钥管理服务（KMS / Secret Manager）中。`examples/configure.py` 检测到已有环境文件时会拒绝覆盖并退出。
 
 ## 在精排后启用本地事实核验
 
-在 `backend` 中运行 `uv sync --locked --extra fact-verifier`。同时使用本地嵌入时追加 `--extra bge-m3`。模型来源见[第三方说明](third-party.md)。准备可信的完整训练检查点和配套编码器目录，后者应包含 `config.json`、`tokenizer.json`。已有推理目录时可跳过转换。
+在 `backend` 中运行 `uv sync --locked --extra fact-verifier`；若同时启用本地嵌入，可追加 `--extra bge-m3`。模型来源与许可说明见[第三方说明](third-party.md)。
+
+`VRAG_FACT_MODEL_PATH` 支持两种本地模型形态，进程启动时通过目录内的 `config.json` 自动识别：
+
+- **通用中英文三分类 NLI 模型（推荐用于企业文档）**：直接准备包含 `config.json`、`tokenizer.json` 与 `model.safetensors` 的本地模型目录（例如 `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`），无需额外转换脚本。推理时会先对整段证据做三分类与 `0.50` 置信度底线过滤，仅对非拒答文档继续逐句打分抽取关键原句。
+- **Longformer 联合分类检查点**：若使用 MultiVerS 等完整训练检查点，可先执行转换脚本导出安全张量目录：
 
 ```sh
 uv run --extra fact-verifier python scripts/prepare_fact_model.py /models/claims.ckpt /models/encoder /models/fact-verifier
 ```
 
-在后端环境中设置 `VRAG_FACT_MODEL_PATH=/models/fact-verifier`，重启 API。目录必须包含上述两个文件和 `model.safetensors`。默认使用 CPU，有兼容环境时可设置 `VRAG_FACT_MODEL_DEVICE=cuda`。每个进程首次使用时加载，运行期间不下载权重。删除路径配置并重启可恢复原流程。
+设置 `VRAG_FACT_MODEL_PATH=/models/fact-verifier` 并重启 API 即可生效。默认运行在 CPU 上，具备兼容 GPU 环境时可设置 `VRAG_FACT_MODEL_DEVICE=cuda`。模型按进程首次请求时懒加载，运行期不访问外部仓库；移除该变量并重启即可退回原流程。
 
 在 `backend/` 下本机启动时，可把核验模型路径单独放在 `.env.fact-verifier`。主配置 `.env` 和进程环境变量优先。默认演示镜像未包含可选模型依赖和权重。通过 `/v1/rag/capabilities` 查看模型配置，并在实际检索轨迹中检查 `rerank_applied`。
 

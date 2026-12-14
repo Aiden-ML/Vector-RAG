@@ -88,19 +88,27 @@ Restart the API and worker, sign in as an administrator permitted to manage exte
 | `VRAG_JWT_SECRET` | Shared HS256 signing key between the web gateway and Vector API |
 | `VRAG_FERNET_KEY` | Fernet key encrypting external database DSNs and saved model API keys |
 | `VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL` | OpenAI-compatible 1024-dimensional embedding provider settings |
+| `VRAG_RERANK_BASE_URL`, `VRAG_RERANK_API_KEY`, `VRAG_RERANK_MODEL` | Default server-side reranker settings (`Qwen/Qwen3-Reranker-0.6B` by default; supports OpenAI/Jina and DashScope protocols) |
+| `VRAG_RERANK_ABSTENTION_THRESHOLD` | Stage-1 reranker abstention threshold; abstains when Top-1 score falls below it (calibrated safe zone `0.35–0.50`, recommended `0.45`) |
+| `VRAG_FACT_MODEL_PATH`, `VRAG_FACT_MODEL_DEVICE` | Local fact verifier folder and device (supports multilingual 3-class NLI models and Longformer checkpoints) |
 | `VRAG_EXTERNAL_DB_CIDRS`, `VRAG_WEB_ALLOWED_CIDRS` | Explicit subnet allowlists for external databases and Agent webpage fetches |
 
 Store secrets in untracked `.env` files or a secret manager. `examples/configure.py` exits without modifying existing environment files.
 
 ## Enable local fact verification after reranking
 
-From `backend`, run `uv sync --locked --extra fact-verifier`. Add `--extra bge-m3` if you also run local embeddings. See the [third-party notes](third-party.en.md) for model provenance. To convert a trusted full checkpoint, supply its matching encoder folder with `config.json` and `tokenizer.json`. Skip conversion if you already have the inference directory.
+From `backend`, run `uv sync --locked --extra fact-verifier` (add `--extra bge-m3` if you also run local embeddings). See the [third-party notes](third-party.en.md) for model provenance.
+
+`VRAG_FACT_MODEL_PATH` automatically detects two local model layouts from `config.json`:
+
+- **General-purpose multilingual 3-class NLI models (recommended for enterprise docs):** Point directly to a local directory containing `config.json`, `tokenizer.json`, and `model.safetensors` (for example `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`). No conversion script is required. Inference runs passage-level classification with a `0.50` confidence floor, then scores sentences only for non-abstention passages.
+- **Longformer joint checkpoints:** Convert a trusted checkpoint into safe tensors first:
 
 ```sh
 uv run --extra fact-verifier python scripts/prepare_fact_model.py /models/claims.ckpt /models/encoder /models/fact-verifier
 ```
 
-Set `VRAG_FACT_MODEL_PATH=/models/fact-verifier` and restart the API. The folder must contain both files above and `model.safetensors`. CPU is the default. Set `VRAG_FACT_MODEL_DEVICE=cuda` for a compatible GPU runtime. Each process loads local weights on first use. Remove the path and restart to restore the previous flow.
+Set `VRAG_FACT_MODEL_PATH=/models/fact-verifier` and restart the API. CPU is the default; set `VRAG_FACT_MODEL_DEVICE=cuda` when a compatible GPU is available. Weights load lazily on first request without accessing remote hubs. Remove the setting and restart to restore the previous flow.
 
 For native startup from `backend/`, you can keep the verifier path in `.env.fact-verifier`. The main `.env` and process variables take precedence. The standard demo image omits the optional model dependencies and weights. Check `/v1/rag/capabilities` for the configured model and verify `rerank_applied` in a real search trace.
 
