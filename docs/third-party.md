@@ -22,4 +22,4 @@ Langfuse 为可选的外部运行指标接收端。其余第三方运行库与�
 
 在遵守 SIL OFL 1.1 条款并随字体文件一并保留许可声明的前提下，上述字体可自由商用与再分发；CSS 回退栈中列出的系统字体由终端用户操作系统自行提供。详细条款说明可参考 [SIL 开放字体许可证 FAQ](https://openfontlicense.org/ofl-faq/)。
 
-可选事实核验使用 [MultiVerS](https://github.com/dwadden/multivers) 的 SciFact 检查点、Longformer-large 编码器和联合分类方法。仓库不分发模型权重，部署者需核对适用的模型和数据许可。
+可选的本地事实核验支持两类社区模型：通用中英文三分类 NLI 模型（如基于 MIT 许可发布的 [mDeBERTa-v3-base-xnli-multilingual-nli-2mil7](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7)），以及 [MultiVerS](https://github.com/dwadden/multivers) 的 Longformer 联合分类检查点。仓库本身不随包分发任何模型权重，部署前请按实际使用场景核对对应模型与数据集许可。

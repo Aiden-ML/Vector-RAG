@@ -22,4 +22,4 @@ Langfuse is an optional external destination for operational run metrics. Exact 
 
 SIL OFL 1.1 permits commercial use and redistribution when the license notices remain bundled with the font files. Fallback system font names reference fonts installed on the client device. See the [SIL Open Font License FAQ](https://openfontlicense.org/ofl-faq/) for details.
 
-Optional verification uses the [MultiVerS](https://github.com/dwadden/multivers) SciFact checkpoint, Longformer-large encoder and joint classification method. Weights are not distributed here. Check the applicable model and dataset terms before deployment.
+Optional local fact verification supports both general-purpose multilingual 3-class NLI models (such as [mDeBERTa-v3-base-xnli-multilingual-nli-2mil7](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7) under the MIT License) and [MultiVerS](https://github.com/dwadden/multivers) Longformer joint checkpoints. Model weights are not bundled with this repository; review the applicable model and dataset licenses before deployment.
