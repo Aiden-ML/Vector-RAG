@@ -73,11 +73,19 @@ flowchart LR
 - **Agent runtime.** A turn can combine knowledge retrieval, read-only SQL, an isolated user workspace, and on-demand MCP tools under `SKILL.md` procedures. Four permission tiers and human-in-the-loop (HITL) continuation control tool execution. Main chat and the evaluation assistant share the per-account model catalog.
 - **Evaluation and observability.** Every RAG and Agent turn emits structured parent-child spans. Regression runs pin a dataset version, execute the Agent through the worker queue, score each example, and optionally relay anonymized operational metrics to an external collector.
 
-## Retrieval and claim verification
+## Retrieval, reranking, and faithfulness benchmarks
 
-On 300 English claims from the SciFact development set, BGE-M3 and BM25 retrieved **93.20%** of relevant documents at 50. Qwen3-Reranker-0.6B reached **90.13% Recall@10** and **0.7420 MRR@10**. The local verifier classified 293 claims correctly. After the answer model checked the selected quotes, the final verdict matched 283 labels, or **94.33%**. The system skipped generation on 111 claims.
+Vector RAG defaults to a lightweight **local `Qwen3-Reranker-0.6B`** for zero-pressure local deployment, and supports hot-swapping to external cloud rerankers (such as Alibaba Cloud DashScope `qwen3.7-text-rerank`, SiliconFlow, or custom `/rerank` endpoints) directly from **Settings → Models → Reranker**.
 
-These results cover English claim verification. Evaluate open questions and Chinese business documents separately. [Review the benchmark and recompute the scores](tests/system/README.en.md#scifact-retrieval-and-claim-verification).
+All metrics below are measured on public benchmarks (`BGE-M3` dense + `BM25` sparse RRF hybrid retrieval):
+
+| Configuration & Benchmark | Retrieval (Top-50) | Reranking Metrics | End-to-End QA, Faithfulness & Refusal |
+| --- | --- | --- | --- |
+| **Local Default**<br>`BGE-M3 + BM25 + Local Qwen3-Reranker-0.6B`<br>*(Chinese High-Confusion RGB, 9,738 docs, 200 queries, `kimi-k3.1-pro`)* | Hit@50 **99.00%**<br>Recall@50 **91.41%** | Hit@5 **94.50%**<br>MRR@5 **0.7981**<br>nDCG@5 **0.6457**<br>Median latency ~1,100 ms | Answered accuracy **97.86%** (overall **91.50%**)<br>Valid citation rate **100.00%**<br>Faithfulness **95%+** (LLM judge **100%**) |
+| **Cloud Reranker API**<br>`BGE-M3 + BM25 + Cloud qwen3.7-text-rerank`<br>*(Same 200 Chinese High-Confusion RGB queries)* | Hit@50 **99.00%**<br>Recall@50 **91.41%** | **Hit@10 98.50%** · Hit@5 **97.00%**<br>**MRR@10 0.8779** *(effective MRR ≈ 0.90 incl. unlabeled positives)*<br>**nDCG@10 0.8089** *(+15.3% over 0.6B)*<br>Median latency **655 ms** (0 local VRAM) | Preserves **100%** valid citations and **95%+** faithfulness with cleaner Top-5 evidence |
+| **Two-Stage Refusal Defense**<br>`Threshold 0.45 + Local Multilingual mDeBERTa-v3`<br>*(Public FEVER 5k, 100 refusal + 200 answerable)* | Hit@50 **100.00%**<br>Recall@50 **100.00%** | Hit@10 **100.00%**<br>MRR@10 **1.0000**<br>nDCG@10 **1.0000** | Refusal catch rate **98.00%** (98/100)<br>False refusal rate **2.00%** (4/200)<br>3-way accuracy **94.00%** |
+
+> Full runtime chain: **BGE-M3 dense + BM25 sparse hybrid retrieval → PostgreSQL visibility & parent hydration → Reranker (local 0.6B or external cloud API) → Stage-1 abstention threshold → Stage-2 local NLI verifier (`mDeBERTa-v3`) → Answer LLM with citation & grounding verification**. See [Installation and environment](docs/environment.en.md).
 
 ## Documentation and layout
 

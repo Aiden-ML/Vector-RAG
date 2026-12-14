@@ -14,9 +14,32 @@ from .api_support import Input, Runtime, User
 from .core.db import lock
 from .core.errors import VectorError, not_found
 from .models import UserModel
+from .rag.clients import call_rerank_endpoint
 
 router = APIRouter(prefix="/v1/models")
 ModelProtocol = Literal["openai", "anthropic", "google", "ollama"]
+RerankProtocol = Literal["auto", "dashscope", "openai"]
+
+
+class RerankerConfigUpsert(Input):
+    provider_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=200)
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: SecretStr | None = None
+    protocol: RerankProtocol = "auto"
+
+
+class RerankerProbeRequest(Input):
+    model_id: str = Field(min_length=1, max_length=200)
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: SecretStr | None = None
+    protocol: RerankProtocol = "auto"
+
+
+class RerankerDiscoverRequest(Input):
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: SecretStr | None = None
+    protocol: RerankProtocol = "auto"
 
 
 class UserModelCreate(Input):
@@ -86,10 +109,229 @@ async def list_models(user: User, runtime: Runtime):
     async with runtime.sessions() as session:
         rows = await session.scalars(
             select(UserModel)
-            .where(UserModel.user_id == user)
+            .where(UserModel.user_id == user, ~UserModel.provider_id.startswith("rerank:"))
             .order_by(UserModel.is_default.desc(), UserModel.created_at.desc(), UserModel.id)
         )
         return [_serialize(row) for row in rows]
+
+
+def _serialize_reranker(item: UserModel | None, runtime: Runtime) -> dict[str, Any]:
+    default_model = runtime.settings.rerank_model
+    default_enabled = bool(runtime.settings.rerank_base_url and runtime.settings.rerank_api_key)
+    if item is None:
+        return {
+            "mode": "local",
+            "default_model": default_model,
+            "default_enabled": default_enabled,
+            "external": None,
+        }
+    extra = item.extra or {}
+    return {
+        "mode": "external",
+        "default_model": default_model,
+        "default_enabled": default_enabled,
+        "external": {
+            "id": item.id,
+            "provider_id": str(extra.get("rerank_provider") or item.provider_id.removeprefix("rerank:")),
+            "model_id": item.model_id,
+            "base_url": item.base_url,
+            "protocol": extra.get("rerank_protocol", "auto"),
+            "has_api_key": bool(item.encrypted_api_key),
+            "api_key_hint": item.api_key_hint,
+        },
+    }
+
+
+@router.get("/rerank")
+async def get_reranker_config(user: User, runtime: Runtime):
+    async with runtime.sessions() as session:
+        item = await session.scalar(
+            select(UserModel).where(
+                UserModel.user_id == user, UserModel.provider_id.startswith("rerank:")
+            )
+        )
+        return _serialize_reranker(item, runtime)
+
+
+@router.put("/rerank")
+async def upsert_reranker_config(body: RerankerConfigUpsert, user: User, runtime: Runtime):
+    base_url = _validate_url(body.base_url)
+    raw_key = body.api_key.get_secret_value().strip() if body.api_key else ""
+    scoped_provider = f"rerank:{body.provider_id}"[:64]
+    async with runtime.sessions.begin() as session:
+        await lock(session, "user_models", user, "rerank")
+        item = await session.scalar(
+            select(UserModel).where(
+                UserModel.user_id == user, UserModel.provider_id.startswith("rerank:")
+            )
+        )
+        extra_payload = {
+            "role": "rerank",
+            "rerank_provider": body.provider_id,
+            "rerank_protocol": body.protocol,
+        }
+        if item is None:
+            encrypted = runtime.cipher.encrypt(SecretStr(raw_key)) if raw_key else b""
+            item = UserModel(
+                user_id=user,
+                name=body.model_id,
+                provider_id=scoped_provider,
+                protocol="openai",
+                model_id=body.model_id,
+                base_url=base_url,
+                encrypted_api_key=encrypted,
+                api_key_hint=_key_hint(raw_key),
+                is_default=False,
+                extra=extra_payload,
+            )
+            session.add(item)
+        else:
+            item.name = body.model_id
+            item.provider_id = scoped_provider
+            item.model_id = body.model_id
+            item.base_url = base_url
+            item.extra = {**(item.extra or {}), **extra_payload}
+            if body.api_key is not None and raw_key:
+                item.encrypted_api_key = runtime.cipher.encrypt(SecretStr(raw_key))
+                item.api_key_hint = _key_hint(raw_key)
+        await session.flush()
+        return _serialize_reranker(item, runtime)
+
+
+@router.delete("/rerank")
+async def reset_reranker_config(user: User, runtime: Runtime):
+    async with runtime.sessions.begin() as session:
+        item = await session.scalar(
+            select(UserModel).where(
+                UserModel.user_id == user, UserModel.provider_id.startswith("rerank:")
+            )
+        )
+        if item is not None:
+            await session.delete(item)
+    return _serialize_reranker(None, runtime)
+
+
+@router.post("/rerank/probe")
+async def probe_reranker_endpoint(body: RerankerProbeRequest, user: User, runtime: Runtime):
+    base_url = _validate_url(body.base_url)
+    api_key = body.api_key.get_secret_value().strip() if body.api_key else ""
+    if not api_key:
+        async with runtime.sessions() as session:
+            saved = await session.scalar(
+                select(UserModel).where(
+                    UserModel.user_id == user, UserModel.provider_id.startswith("rerank:")
+                )
+            )
+            if saved is not None and saved.encrypted_api_key:
+                api_key = runtime.cipher.decrypt(saved.encrypted_api_key).get_secret_value().strip()
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+            ranked = await call_rerank_endpoint(
+                client,
+                base_url=base_url,
+                api_key=api_key,
+                model=body.model_id.strip(),
+                query="什么是文本排序模型",
+                documents=[
+                    "文本排序模型用于根据相关性对检索候选文档进行精排。",
+                    "量子计算是一种基于量子力学的计算范式。",
+                ],
+                top_n=2,
+                timeout=20.0,
+                protocol=body.protocol,
+            )
+        latency_ms = int((perf_counter() - started) * 1000)
+        return {
+            "ok": True,
+            "latency_ms": latency_ms,
+            "top_score": round(ranked[0][1], 4) if ranked else None,
+        }
+    except httpx.HTTPStatusError as exc:
+        return {
+            "ok": False,
+            "latency_ms": int((perf_counter() - started) * 1000),
+            "error": f"HTTP {exc.response.status_code}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "latency_ms": int((perf_counter() - started) * 1000),
+            "error": type(exc).__name__,
+        }
+
+
+def _rerank_discovery_candidates(base_url: str, protocol: str) -> list[str]:
+    parsed = urlsplit(_validate_url(base_url))
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    cleaned = _validate_url(base_url)
+    lower = cleaned.lower()
+    urls: list[str] = []
+    if protocol == "dashscope" or "dashscope" in lower or "qianwenaiapi" in lower:
+        urls.extend([f"{origin}/compatible-mode/v1/models", f"{origin}/v1/models"])
+    if lower.endswith("/rerank"):
+        urls.append(cleaned[:-len("/rerank")] + "/models")
+    elif lower.endswith("/reranks"):
+        urls.append(cleaned[:-len("/reranks")] + "/models")
+    if not lower.endswith("/models"):
+        urls.append(f"{cleaned}/models")
+    urls.append(f"{origin}/v1/models")
+    seen: set[str] = set()
+    return [u for u in urls if not (u in seen or seen.add(u))]
+
+
+@router.post("/rerank/discover")
+async def discover_reranker_models(body: RerankerDiscoverRequest, user: User, runtime: Runtime):
+    base_url = _validate_url(body.base_url)
+    api_key = body.api_key.get_secret_value().strip() if body.api_key else ""
+    if not api_key:
+        async with runtime.sessions() as session:
+            saved = await session.scalar(
+                select(UserModel).where(
+                    UserModel.user_id == user, UserModel.provider_id.startswith("rerank:")
+                )
+            )
+            if saved is not None and saved.encrypted_api_key:
+                api_key = runtime.cipher.decrypt(saved.encrypted_api_key).get_secret_value().strip()
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    started = perf_counter()
+    last_error = "HTTP 404"
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+        for target in _rerank_discovery_candidates(base_url, body.protocol):
+            try:
+                resp = await client.get(target, headers=headers)
+                if resp.status_code >= 400:
+                    last_error = f"HTTP {resp.status_code}"
+                    continue
+                data = resp.json()
+                raw_list = data.get("data") if isinstance(data, dict) else None
+                if not isinstance(raw_list, list) and isinstance(data, dict):
+                    raw_list = data.get("models")
+                if not isinstance(raw_list, list):
+                    continue
+                all_ids = [
+                    str(item.get("id") or item.get("name"))
+                    for item in raw_list
+                    if isinstance(item, dict) and (item.get("id") or item.get("name"))
+                ]
+                rerank_ids = sorted(
+                    {m for m in all_ids if "rerank" in m.lower()}
+                )[:100]
+                return {
+                    "ok": True,
+                    "models": rerank_ids,
+                    "latency_ms": int((perf_counter() - started) * 1000),
+                }
+            except Exception as exc:
+                last_error = type(exc).__name__
+    return {
+        "ok": False,
+        "models": [],
+        "latency_ms": int((perf_counter() - started) * 1000),
+        "error": last_error,
+    }
 
 
 @router.post("", status_code=201)

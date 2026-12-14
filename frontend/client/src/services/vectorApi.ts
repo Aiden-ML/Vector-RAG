@@ -441,6 +441,32 @@ export interface ModelProbeResponse {
   error?: string;
 }
 
+export type RerankProtocol = 'auto' | 'dashscope' | 'openai';
+
+export interface VectorRerankerExternalConfig {
+  id: string;
+  provider_id: string;
+  model_id: string;
+  base_url: string;
+  protocol: RerankProtocol;
+  has_api_key: boolean;
+  api_key_hint: string | null;
+}
+
+export interface VectorRerankerConfig {
+  mode: 'local' | 'external';
+  default_model: string;
+  default_enabled: boolean;
+  external: VectorRerankerExternalConfig | null;
+}
+
+export interface RerankerProbeResponse {
+  ok: boolean;
+  latency_ms: number;
+  top_score?: number | null;
+  error?: string;
+}
+
 export type AssetPermissionType = 'source' | 'db_connection' | 'db_table';
 
 export interface VectorAssetPermission {
@@ -872,6 +898,41 @@ export const vectorApi = {
   probeSavedModel: (modelId: string) =>
     requestJson<ModelProbeResponse>(`/v1/models/${modelId}/probe`, {
       method: 'POST',
+    }),
+  getRerankerConfig: () => requestJson<VectorRerankerConfig>('/v1/models/rerank'),
+  saveRerankerConfig: (body: {
+    provider_id: string;
+    model_id: string;
+    base_url: string;
+    api_key?: string;
+    protocol: RerankProtocol;
+  }) =>
+    requestJson<VectorRerankerConfig>('/v1/models/rerank', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  resetRerankerConfig: () =>
+    requestJson<VectorRerankerConfig>('/v1/models/rerank', {
+      method: 'DELETE',
+    }),
+  probeRerankerEndpoint: (body: {
+    model_id: string;
+    base_url: string;
+    api_key?: string;
+    protocol: RerankProtocol;
+  }) =>
+    requestJson<RerankerProbeResponse>('/v1/models/rerank/probe', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  discoverRerankerModels: (body: {
+    base_url: string;
+    api_key?: string;
+    protocol: RerankProtocol;
+  }) =>
+    requestJson<ModelProbeResponse>('/v1/models/rerank/discover', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   // 数据看板

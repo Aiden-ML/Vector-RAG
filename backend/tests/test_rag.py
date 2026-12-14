@@ -108,6 +108,16 @@ def test_rag_config_rejects_partial_llm_or_rerank_settings():
         rerank_api_key="rerank-key",
     )
     assert valid.rerank_concurrency == 1
+    assert valid.rerank_abstention_threshold is None
+    with pytest.raises(ValueError):
+        Settings(**base, rerank_abstention_threshold=0.5)
+    with pytest.raises(ValueError):
+        Settings(
+            **base,
+            rerank_base_url="https://rank.invalid",
+            rerank_api_key="test",
+            rerank_abstention_threshold=float("nan"),
+        )
     for invalid in (0, 3):
         with pytest.raises(ValueError):
             Settings(**base, rerank_concurrency=invalid)
@@ -462,6 +472,35 @@ async def test_rag_rerank_and_graceful_fallback(rag_env):
     assert [item["chunk_id"] for item in fb_data["evidences"]] == base_ids
 
 
+async def test_threshold_blocks_low_scores_before_generation(rag_env):
+    """边界分放行，低分不调用生成，精排故障不冒充证据不足。"""
+    platform, api, state = rag_env
+    owner, source = await _source(api)
+    await _upload(api, owner, source, "Alpha indexing policy.", path="alpha.txt")
+    await _drain(platform)
+    request = {"query": "Alpha", "use_rerank": True}
+    platform.settings.rerank_abstention_threshold = 0.95
+    accepted = await api.post(f"{RAG_PREFIX}/search", headers=owner, json=request)
+    assert accepted.raise_for_status().json()["trace"]["returned_count"] == 1
+    platform.settings.rerank_abstention_threshold = 0.96
+    blocked = await api.post(f"{RAG_PREFIX}/answer", headers=owner, json=request)
+    result = blocked.raise_for_status().json()
+    assert result["status"] == "insufficient_evidence"
+    assert result["warnings"] == ["below_rerank_threshold"]
+    assert not result["evidences"] and result["trace"]["returned_count"] == 0
+    stream = await api.post(f"{RAG_PREFIX}/answer/stream", headers=owner, json=request)
+    body = stream.raise_for_status().text
+    assert "event: delta" not in body
+    final = json.loads(body.split("event: final\ndata: ")[1].split("\n\n")[0])
+    assert final["status"] == "insufficient_evidence"
+    assert final["warnings"] == result["warnings"]
+    assert state["llm_calls"] == 0
+    state["rerank_fail"] = True
+    failed = await api.post(f"{RAG_PREFIX}/answer", headers=owner, json=request)
+    assert failed.status_code == 503
+    assert state["llm_calls"] == 0
+
+
 async def test_rag_rewrite_grounded_answer_citations_and_sse_stream(rag_env):
     platform, api, state = rag_env
     owner, source = await _source(api)
@@ -575,3 +614,44 @@ async def test_account_capabilities_do_not_change_shared_model(rag_env, monkeypa
         response = await api.get(f"{RAG_PREFIX}/capabilities", headers={"X-User-ID": owner})
         assert response.raise_for_status().json()["llm_model"] == expected
         assert platform.rag.llm is original
+
+
+async def test_rerank_override_supports_dashscope_and_reverts():
+    """外部重排覆盖在单次请求内支持阿里云百炼 DashScope 原生协议，退出上下文后恢复本地默认。"""
+    from vector_rag.rag.clients import RerankOverride, VectorRerankClient, use_rerank_override
+
+    seen_payloads = []
+
+    async def handle(request):
+        seen_payloads.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(
+            200,
+            json={
+                "output": {
+                    "results": [
+                        {"index": 1, "relevance_score": 0.96},
+                        {"index": 0, "relevance_score": 0.12},
+                    ]
+                }
+            },
+        )
+
+    settings = Settings.model_construct(rerank_base_url=None, rerank_api_key=None)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        ranker = VectorRerankClient(settings, http)
+        assert not ranker.enabled
+        override = RerankOverride(
+            base_url="https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/rerank/text-rerank/text-rerank",
+            api_key="test-ds-key",
+            model="qwen3.7-text-rerank",
+            protocol="dashscope",
+        )
+        with use_rerank_override(override):
+            assert ranker.enabled
+            assert ranker.model == "qwen3.7-text-rerank"
+            ranked = await ranker.rerank("什么是排序模型", ["无关文档", "排序模型文档"], top_n=2)
+        assert not ranker.enabled
+        assert ranker.model is None
+    assert ranked == [(1, 0.96), (0, 0.12)]
+    assert seen_payloads[0][1]["input"]["query"] == "什么是排序模型"
+    assert seen_payloads[0][1]["model"] == "qwen3.7-text-rerank"

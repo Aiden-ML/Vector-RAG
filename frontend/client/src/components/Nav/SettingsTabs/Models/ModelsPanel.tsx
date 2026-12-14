@@ -6,11 +6,13 @@ import { vectorApi, VectorApiError, type ModelProtocol } from '~/services/vector
 import { getProviderById, type CustomModelItem } from './providers';
 import { ProviderIcon } from './ProviderIcon';
 import { ModelModal } from './ModelModal';
+import { RerankerPanel } from './RerankerPanel';
 import useVectorModels from './useVectorModels';
 
 export default function ModelsPanel() {
   const { showToast } = useToastContext();
   const localize = useLocalize();
+  const [activeTab, setActiveTab] = useState<'llm' | 'reranker'>('llm');
   const {
     data: models = [],
     isFetching,
@@ -148,6 +150,46 @@ export default function ModelsPanel() {
 
   return (
     <div className="flex flex-col">
+      {/* 顶部模型类型切换 Tab：左边 LLM，右边 Reranker */}
+      <div
+        role="tablist"
+        aria-label="模型类型"
+        className="border-border-light mb-4 flex items-center gap-1 rounded-xl border bg-surface-secondary/50 p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'llm'}
+          data-testid="models-tab-llm"
+          onClick={() => setActiveTab('llm')}
+          className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+            activeTab === 'llm'
+              ? 'bg-surface-primary text-text-primary shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          LLM
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'reranker'}
+          data-testid="models-tab-reranker"
+          onClick={() => setActiveTab('reranker')}
+          className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+            activeTab === 'reranker'
+              ? 'bg-surface-primary text-text-primary shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Reranker
+        </button>
+      </div>
+
+      {activeTab === 'reranker' ? (
+        <RerankerPanel />
+      ) : (
+        <>
       <div className="flex items-start justify-between gap-4 pb-4">
         <div className="min-w-0">
           <h3 className="text-text-primary text-sm font-semibold">自定义模型</h3>
@@ -288,6 +330,8 @@ export default function ModelsPanel() {
         }}
         onSave={handleSave}
       />
+        </>
+      )}
     </div>
   );
 }

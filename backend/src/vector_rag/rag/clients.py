@@ -1,14 +1,15 @@
 """负责重排和答案生成的 HTTP 客户端，返回脱敏错误。"""
 
 import asyncio
+import contextvars
 import math
 from collections.abc import AsyncIterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from copy import copy
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
-from haystack import Document
 from haystack.components.evaluators import FaithfulnessEvaluator
 from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.dataclasses import ChatMessage, StreamingChunk
@@ -21,14 +22,122 @@ from ..core.errors import VectorError
 from .contracts import VectorTokenUsage
 
 
+@dataclass(frozen=True)
+class RerankOverride:
+    """单次请求级外部重排模型覆盖配置。"""
+
+    base_url: str
+    api_key: str
+    model: str
+    protocol: str = "auto"
+
+
+_ACTIVE_RERANK_OVERRIDE: contextvars.ContextVar[RerankOverride | None] = contextvars.ContextVar(
+    "vector_active_rerank_override", default=None
+)
+
+
+@contextmanager
+def use_rerank_override(override: RerankOverride | None):
+    token = _ACTIVE_RERANK_OVERRIDE.set(override)
+    try:
+        yield
+    finally:
+        _ACTIVE_RERANK_OVERRIDE.reset(token)
+
+
+def resolve_rerank_endpoint(base_url: str, protocol: str = "auto") -> tuple[str, bool]:
+    """解析重排接口完整地址并识别是否为 DashScope 原生协议。"""
+    cleaned = base_url.strip().rstrip("/")
+    lower = cleaned.lower()
+    is_dashscope = protocol == "dashscope" or (
+        protocol == "auto"
+        and ("text-rerank" in lower or "dashscope" in lower or "qianwenaiapi" in lower)
+    )
+    if is_dashscope:
+        if "text-rerank" in lower:
+            return cleaned, True
+        return f"{cleaned}/api/v1/services/rerank/text-rerank/text-rerank", True
+    if lower.endswith("/rerank") or lower.endswith("/reranks"):
+        return cleaned, False
+    return f"{cleaned}/rerank", False
+
+
+async def call_rerank_endpoint(
+    http: httpx.AsyncClient,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    query: str,
+    documents: list[str],
+    top_n: int,
+    timeout: float = 30.0,
+    protocol: str = "auto",
+) -> list[tuple[int, float]]:
+    """调用 OpenAI/Jina 兼容或阿里云百炼 DashScope 原生重排接口。"""
+    endpoint, is_dashscope = resolve_rerank_endpoint(base_url, protocol)
+    limit = min(top_n, len(documents))
+    if is_dashscope:
+        request: dict[str, object] = {
+            "model": model,
+            "input": {"query": query, "documents": documents},
+            "parameters": {"top_n": limit, "return_documents": False},
+        }
+    else:
+        request = {
+            "model": model,
+            "query": query,
+            "documents": documents,
+            "top_n": limit,
+        }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    response = await http.post(endpoint, json=request, headers=headers, timeout=timeout)
+    response.raise_for_status()
+    payload = response.json()
+    output = payload.get("output") if isinstance(payload, dict) else None
+    raw_results = (
+        output.get("results")
+        if isinstance(output, dict) and isinstance(output.get("results"), list)
+        else (payload.get("results") or payload.get("data"))
+        if isinstance(payload, dict)
+        else None
+    )
+    if not isinstance(raw_results, list):
+        raise ValueError("Missing results list")
+    ranked: list[tuple[int, float]] = []
+    seen: set[int] = set()
+    for item in raw_results:
+        idx = item["index"]
+        score = item.get("relevance_score", item.get("score"))
+        if (
+            type(idx) is not int
+            or idx < 0
+            or idx >= len(documents)
+            or idx in seen
+            or type(score) not in (int, float)
+            or not math.isfinite(score)
+        ):
+            raise ValueError("Invalid rerank entry")
+        seen.add(idx)
+        ranked.append((idx, float(score)))
+    if not ranked:
+        raise ValueError("Empty rerank results")
+    ranked.sort(key=lambda item: item[1], reverse=True)
+    return ranked[:limit]
+
+
 class VectorRerankClient:
-    """调用兼容 OpenAI、SiliconFlow 或 Jina 的重排接口。"""
+    """调用兼容 OpenAI、SiliconFlow、Jina 或阿里云百炼 DashScope 的重排接口。"""
 
     def __init__(self, settings: Settings, http: httpx.AsyncClient):
         self._http = http
         self._enabled = bool(settings.rerank_base_url and settings.rerank_api_key)
+        self._base_url = settings.rerank_base_url or ""
         self._endpoint = (
-            settings.rerank_base_url.rstrip("/") + "/rerank" if settings.rerank_base_url else ""
+            resolve_rerank_endpoint(self._base_url)[0] if self._base_url else ""
         )
         self._component = (
             JinaRanker(
@@ -46,68 +155,51 @@ class VectorRerankClient:
 
     @property
     def enabled(self) -> bool:
-        return self._enabled
+        return self._enabled or _ACTIVE_RERANK_OVERRIDE.get() is not None
 
     @property
     def model(self) -> str | None:
+        override = _ACTIVE_RERANK_OVERRIDE.get()
+        if override is not None:
+            return override.model
         return self._model if self._enabled else None
 
     async def rerank(
         self, query: str, documents: list[str], *, top_n: int
     ) -> list[tuple[int, float]]:
         """返回每个输入文档的原始序号和相关度分数。"""
-        if self._component is None or self._key is None:
+        override = _ACTIVE_RERANK_OVERRIDE.get()
+        if override is not None:
+            base_url, api_key, model, protocol = (
+                override.base_url,
+                override.api_key,
+                override.model,
+                override.protocol,
+            )
+        elif self._enabled and self._key is not None:
+            base_url, api_key, model, protocol = (
+                self._base_url,
+                self._key.get_secret_value(),
+                self._model,
+                "auto",
+            )
+        else:
             raise VectorError("rerank_unconfigured", "Vector rerank service is not configured", 503)
         if not documents:
             return []
         try:
-            inputs = [Document(id=str(index), content=text) for index, text in enumerate(documents)]
-            request, max_results, threshold = self._component._prepare_request_data(
-                query,
-                inputs,
-                top_k=min(top_n, len(inputs)),
-            )
             async with self._slots:
-                response = await self._http.post(
-                    self._endpoint,
-                    json=request,
-                    headers={"Authorization": f"Bearer {self._key.get_secret_value()}"},
+                return await call_rerank_endpoint(
+                    self._http,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model=model,
+                    query=query,
+                    documents=documents,
+                    top_n=top_n,
                     timeout=self._timeout,
+                    protocol=protocol,
                 )
-            response.raise_for_status()
-            payload = response.json()
-            raw_results = payload.get("results") or payload.get("data")
-            if not isinstance(raw_results, list):
-                raise ValueError("Missing results list")
-            ranked = []
-            seen: set[int] = set()
-            for item in raw_results:
-                idx = item["index"]
-                score = item.get("relevance_score", item.get("score"))
-                if (
-                    type(idx) is not int
-                    or idx < 0
-                    or idx >= len(documents)
-                    or idx in seen
-                    or type(score) not in (int, float)
-                    or not math.isfinite(score)
-                ):
-                    raise ValueError("Invalid rerank entry")
-                seen.add(idx)
-                ranked.append({"index": idx, "relevance_score": float(score)})
-            ranked.sort(key=lambda item: item["relevance_score"], reverse=True)
-            # 同一推理接口有多种返回格式，归一化后由组件生成带分数的文档。
-            result = self._component._parse_response(
-                {
-                    "results": ranked,
-                    "model": payload.get("model", self._model),
-                    "usage": payload.get("usage", {}),
-                },
-                inputs,
-                max_results,
-                threshold,
-            )
-            return [(int(doc.id), doc.score) for doc in result["documents"]]
         except VectorError:
             raise
         except (httpx.HTTPError, KeyError, ValueError, TypeError, OverflowError):
@@ -206,9 +298,12 @@ class VectorLLMClient:
     ):
         if self._generator is None:
             raise VectorError("llm_unconfigured", "Vector LLM service is not configured", 503)
+        effective_temp = (
+            1.0 if (self._model or "").lower().startswith("kimi-k3") else temperature
+        )
         options = {
             "max_tokens": max_tokens or self._default_max_tokens,
-            "temperature": temperature,
+            "temperature": effective_temp,
         }
         if json_object:
             options.update(self._json_options)

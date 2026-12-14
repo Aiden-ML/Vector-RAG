@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     rerank_api_key: SecretStr | None = None
     rerank_model: str = "Qwen/Qwen3-Reranker-0.6B"
     rerank_concurrency: int = Field(default=1, ge=1, le=2)
+    rerank_abstention_threshold: float | None = Field(default=None, allow_inf_nan=False)
     rerank_timeout_seconds: float = Field(default=45.0, ge=1.0, le=60.0)
     originals_path: Path = Path("./data/originals")
     skills_path: Path | None = None
@@ -140,6 +141,8 @@ class Settings(BaseSettings):
             ):
                 raise ValueError
             if bool(self.rerank_base_url) != bool(self.rerank_api_key):
+                raise ValueError
+            if self.rerank_abstention_threshold is not None and not self.rerank_base_url:
                 raise ValueError
             if self.rerank_api_key and (
                 not self.rerank_api_key.get_secret_value().strip() or not self.rerank_model.strip()
