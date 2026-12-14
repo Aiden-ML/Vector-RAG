@@ -5,7 +5,7 @@ cocoindex/
 dlt/
 ragas/
 /phoenix/
-/backend/vendor/evaluation/src/phoenix/server/static/
+/backend/phoenix-evaluation/src/phoenix/server/static/
 
 # Python
 __pycache__/
