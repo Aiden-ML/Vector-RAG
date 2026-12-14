@@ -1,71 +1,56 @@
-# Installation and environment
+# 安装与环境配置
 
-English · [简体中文](environment.zh-CN.md)
+**简体中文** · [English](environment.en.md)
+## 环境要求
 
-## Requirements
+- 容器部署需要 Docker Engine 和 Compose v2.24 或更新版本。
+- 演示配置脚本和 API 测试需要 Python 3.12。
+- 前端源码构建需要 Node.js 24 和 npm。npm 版本以 `frontend/package.json` 为准。
 
-- Docker Engine and Compose v2.24 or later for the packaged services.
-- Python 3.12 for the demo configuration script and API tests.
-- Node.js 24 and npm for a source build of the web app. Use the npm version listed in `frontend/package.json`.
+在新克隆的目录中运行[快速演示](../README.md#启动本地演示)。Compose 的 `app` profile 启动网关、MongoDB、Vector API、Worker、PostgreSQL、Qdrant 和评测服务。用户网关的回环端口为 3080。Vector API 和评测服务也提供用于本地诊断的回环端口。
 
-Run the [demo quick start](../README.md#english) on a new checkout. The Compose app profile starts the gateway, MongoDB, Vector API, worker, PostgreSQL, Qdrant, and the evaluation service. The user-facing gateway listens on loopback port 3080. The Vector API and the evaluation service also publish loopback ports for local inspection.
+## 配置独立部署
 
-## Configure a standalone installation
-
-1. Create `frontend/.env` and `backend/.env` from their respective example files.
-2. Set distinct web signing keys and encryption keys. Keep `VRAG_JWT_SECRET` in the root `.env` so Compose supplies the same key to the gateway and Vector API.
-   Generate a separate Fernet key with the command below and put its output in `VRAG_FERNET_KEY` in `backend/.env`. Keep this key stable across restarts so the API can read stored credentials.
+1. 根据环境变量示例分别创建 `frontend/.env` 和 `backend/.env`。
+2. 为网页应用分别设置签名和加密密钥。将 `VRAG_JWT_SECRET` 保存在根目录 `.env`，Compose 会把同一个值提供给网关和 Vector API。
+   用下方命令生成独立的 Fernet 密钥，把输出填入 `backend/.env` 的 `VRAG_FERNET_KEY`。服务重启时继续使用原密钥，以便读取已保存的凭据。
 
    ```sh
    python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
    ```
 
-3. Set the embedding endpoint, key, and model in `backend/.env`. Configure the chat model in the application settings after signing in.
-4. Set `VRAG_ENVIRONMENT=production` and `VRAG_ALLOW_DEBUG_HEADER=false`.
-5. Set `VRAG_CONTAINER_DATABASE_URL` and `VRAG_POSTGRES_PASSWORD` in the root `.env` if you use a custom database password. Use an encoded password in the URL.
-6. Run `docker compose --profile app up --build -d`.
+3. 在 `backend/.env` 配置嵌入服务地址、密钥和模型。登录后在应用设置中配置对话模型。
+4. 设置 `VRAG_ENVIRONMENT=production` 和 `VRAG_ALLOW_DEBUG_HEADER=false`。
+5. 如采用自定义数据库密码，在根目录 `.env` 设置 `VRAG_CONTAINER_DATABASE_URL` 和 `VRAG_POSTGRES_PASSWORD`。连接 URL 中的密码需进行 URL 编码。
+6. 运行 `docker compose --profile app up --build -d`。
 
-For a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin. Forward the application and `/phoenix` through the same gateway, and keep database and evaluator ports private. Set the allowed network ranges for external database and web access to the services that the deployment uses. See [maintenance](maintenance.md) for process and volume checks.
+使用反向代理时，把 `VECTOR_PUBLIC_URL` 设为对外的 HTTPS 源地址。应用和 `/phoenix` 应经由同一网关转发，数据库和评测器端口保持私有。外部数据库和网页访问的网络范围按实际接入限制。进程和数据卷管理见[维护指南](maintenance.md)。
 
-## Run a source build
+## 从源码运行
 
-On the host, start PostgreSQL 16, Qdrant 1.16.3, and MongoDB on loopback.
-Create an empty `vector_rag` database and a database user that can run its
-migrations. Set `VRAG_DATABASE_URL` and `VRAG_QDRANT_URL` in `backend/.env`
-to the host addresses. Also set the Vector signing key, encryption key,
-and embedding provider in that file. Use the same Fernet key generation command above for a new host deployment.
+在宿主机回环地址启动 PostgreSQL 16、Qdrant 1.16.3 和 MongoDB。创建空的 `vector_rag` 数据库及可执行迁移的数据库用户。在 `backend/.env` 中把 `VRAG_DATABASE_URL` 和 `VRAG_QDRANT_URL` 指向宿主机，同时配置 Vector 签名密钥、加密密钥和嵌入服务。新部署可使用上方命令生成 Fernet 密钥。
 
-From `backend/`, install the locked dependencies and run the database migrations.
+从 `backend/` 安装锁定依赖并执行迁移：
 
 ```sh
 uv sync --locked
 uv run alembic upgrade head
 ```
 
-Start `uv run vector-api` and `uv run vector-worker` in separate terminals
-from `backend/`. Use the same environment file for both processes.
+在两个终端中，从 `backend/` 分别执行 `uv run vector-api` 和 `uv run vector-worker`。两个进程共用同一份环境配置。
 
-Build the evaluation service from `backend/phoenix-evaluation` in a separate Python environment. From that directory, run:
+从 `backend/phoenix-evaluation` 构建评测服务，先为它创建独立的 Python 环境。
 
 ```sh
 python -m venv .venv
-# Activate .venv before running these commands.
+# 先激活 .venv，再运行以下命令。
 python fetch_dashboard.py src/phoenix/server/static
 python -m pip install ".[pg]"
 ```
 
-Set `PHOENIX_HOST=127.0.0.1`, `PHOENIX_HOST_ROOT_PATH=/phoenix`,
-`PHOENIX_PORT=6006`, and `PHOENIX_ENABLE_AUTH=false` for this loopback
-instance. Set `VECTOR_ASSISTANT_MODEL_URL` to the API's
-`/v1/eval/assistant-model` address, then run `python -m phoenix.server.main serve`. Set `VRAG_PHOENIX_API_URL` in
-`backend/.env` to `http://127.0.0.1:6006` and
-`VRAG_PHOENIX_COLLECTOR_ENDPOINT` to `http://127.0.0.1:6006/v1/traces`.
-Restart the API and worker if they already run.
+本地回环实例设置 `PHOENIX_HOST=127.0.0.1`、`PHOENIX_HOST_ROOT_PATH=/phoenix`、`PHOENIX_PORT=6006` 和 `PHOENIX_ENABLE_AUTH=false`。把 `VECTOR_ASSISTANT_MODEL_URL` 指向 Vector API 的 `/v1/eval/assistant-model`，然后运行 `python -m phoenix.server.main serve`。在 `backend/.env` 中设置 `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` 和 `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`。如果 API 和 Worker 已运行，请重启它们。
 
-In `frontend/.env`, set `MONGO_URI`, `VECTOR_API_URL`, and
-`PHOENIX_URL` to the host addresses. Use the same `VRAG_JWT_SECRET`
-as the Vector API. Set the web signing and encryption keys listed below.
-From `frontend/`, run the source build and start the gateway.
+在 `frontend/.env` 中设置 `MONGO_URI`、`VECTOR_API_URL` 和 `PHOENIX_URL`，使用与 Vector API 相同的 `VRAG_JWT_SECRET`，并配置下表中的网页签名与加密密钥。从 `frontend/` 构建并启动网关：
 
 ```sh
 npm ci
@@ -73,35 +58,23 @@ npm run frontend
 npm run backend
 ```
 
-Open the configured gateway port, which defaults to 3080. The gateway serves the production web build. The Vite preview server is not required.
+打开网关地址，默认端口为 3080。网关直接提供生产构建资源。使用本地测试账户，通过[浏览器验收](../tests/delivery/README.md#宿主机浏览器验收)检查网关和评测服务。
 
-Use the [delivery browser check](../tests/delivery/README.md#browser-check-on-a-host-installation)
-to verify the gateway and the evaluation service with a local test account.
+## 启用外部指标导出
 
-## Enable external metrics export
+为部署配置一个外部指标连接。宿主机部署在 `backend/.env` 中设置 `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces`。Compose 部署在根目录 `.env` 设置 `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces`。演示配置生成器会写入 Compose 地址。
 
-Configure one external metrics connection per deployment. In a host installation, set
-`VRAG_LANGFUSE_RELAY_ENDPOINT` in `backend/.env` to the gateway's
-`http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` address. With
-Compose, set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT` in the root `.env`
-to `http://web:3080/internal/vector/langfuse/v1/traces`. The demo
-configuration generator sets the Compose address.
+修改后重启 API 和 Worker。使用有外部连接管理权限的管理员账户登录，在评测看板启用连接。网关读取已保存的项目密钥，通过 OpenTelemetry 发送耗时、状态和计数。完整轨迹保存在评测服务。中继使用共享 Vector 签名密钥，按租户路由的部署会跳过此中继。
 
-Restart the API and worker after changing this setting. Sign in as an administrator
-with permission to manage the external connection and enable the connection in the Evaluation Dashboard. The gateway reads the
-stored project keys and sends run timing, status, and counts by
-OpenTelemetry. The evaluation service retains the full traces. The relay requires the
-shared Vector signing key and skips tenant-routed deployments.
+## 关键配置
 
-## Key settings
-
-| Setting | Purpose |
+| 配置 | 用途 |
 | --- | --- |
-| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Web sign-in and refresh session signing in `frontend/.env` |
-| `CREDS_KEY`, `CREDS_IV` | Web credential storage |
-| `VRAG_JWT_SECRET` | Shared gateway-to-Vector signing key |
-| `VRAG_FERNET_KEY` | Encryption for Vector service credentials |
-| `VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL` | Embedding endpoint and model |
-| `VRAG_EXTERNAL_DB_CIDRS`, `VRAG_WEB_ALLOWED_CIDRS` | Optional explicit network access for configured integrations |
+| `JWT_SECRET`、`JWT_REFRESH_SECRET` | 网页登录和会话刷新签名，放在 `frontend/.env` |
+| `CREDS_KEY`、`CREDS_IV` | 网页端凭据存储 |
+| `VRAG_JWT_SECRET` | 网关与 Vector API 共用的签名密钥 |
+| `VRAG_FERNET_KEY` | Vector 服务凭据加密 |
+| `VRAG_EMBEDDING_BASE_URL`、`VRAG_EMBEDDING_API_KEY`、`VRAG_EMBEDDING_MODEL` | 嵌入服务地址和模型 |
+| `VRAG_EXTERNAL_DB_CIDRS`、`VRAG_WEB_ALLOWED_CIDRS` | 为已配置集成显式设置可访问的网络范围 |
 
-Keep these values in ignored environment files or in the deployment secret store. The example configuration generator refuses to replace existing files.
+请将这些值保存在 Git 忽略的配置文件或部署的密钥管理服务中。演示配置生成器遇到现有文件会停止。

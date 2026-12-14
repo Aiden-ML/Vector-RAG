@@ -1,8 +1,7 @@
-# Integration tests
+# 集成测试
 
-English · [简体中文](README.zh-CN.md)
-
-From `backend/`, start the local service dependencies and run the tests:
+**简体中文** · [English](README.en.md)
+从 `backend/` 启动本地依赖并运行测试：
 
 ```sh
 docker compose up -d --wait postgres qdrant
@@ -12,4 +11,4 @@ export VRAG_TEST_QDRANT_URL=http://127.0.0.1:56333
 uv run pytest -q tests/test_database.py tests/test_ingestion.py tests/test_rag.py tests/test_agent_pro.py tests/test_evaluation_platform.py
 ```
 
-Use `$env:NAME = 'value'` in PowerShell. For database dialect tests, also set `VRAG_TEST_POSTGRES_DSN` or `VRAG_TEST_MYSQL_DSN` to a disposable external database. See the [case catalog](../../backend/test_cases/README.en.md) for the scenarios.
+PowerShell 中用 `$env:NAME = 'value'`。测试数据库方言时，将 `VRAG_TEST_POSTGRES_DSN` 或 `VRAG_TEST_MYSQL_DSN` 指向可丢弃的外部测试库。场景见[测试用例目录](../../backend/test_cases/README.md)。
