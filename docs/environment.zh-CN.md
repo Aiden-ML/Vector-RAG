@@ -40,7 +40,7 @@ uv run alembic upgrade head
 
 在两个终端中，从 `backend/` 分别执行 `uv run vector-api` 和 `uv run vector-worker`。两个进程共用同一份环境配置。
 
-从 `backend/vendor/evaluation` 构建评测服务，先为它创建独立的 Python 环境。
+从 `backend/phoenix-evaluation` 构建评测服务，先为它创建独立的 Python 环境。
 
 ```sh
 python -m venv .venv

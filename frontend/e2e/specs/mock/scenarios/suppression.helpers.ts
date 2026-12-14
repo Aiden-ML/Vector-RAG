@@ -87,9 +87,6 @@ export function syntheticRoot(): string {
     'packages/client/package.json',
     'packages/client/tsdown.config.mjs',
     'packages/client/tsconfig.json',
-    /** The lane this runner mirrors: the filter-parity check reads it, and the
-     *  copy is what a scenario can break without touching the checkout. */
-    '.github/workflows/static-checks.yml',
   ]) {
     copy(file);
   }

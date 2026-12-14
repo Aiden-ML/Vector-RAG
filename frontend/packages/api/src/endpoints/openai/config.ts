@@ -262,9 +262,9 @@ export function getOpenAIConfig(
   if (useOpenRouter || isVercel) {
     configOptions.defaultHeaders = Object.assign(
       {
-        'HTTP-Referer': 'https://librechat.ai',
-        'X-Title': 'LibreChat',
-        'X-OpenRouter-Title': 'LibreChat',
+        'HTTP-Referer': 'https://github.com/Aiden-ML/Vector-RAG',
+        'X-Title': 'Vector RAG',
+        'X-OpenRouter-Title': 'Vector RAG',
         'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
       },
       headers,

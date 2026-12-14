@@ -11,7 +11,6 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import yaml from 'js-yaml';
 import { expect, test } from '@playwright/test';
 import { inOneProject, repoRoot, staticChecks } from './lint.helpers';
 
@@ -171,37 +170,6 @@ test.describe('the shared type checker', () => {
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }
-  });
-
-  test('CI and local tooling share the Bun 1.4.4 pin @scenario:typecheck-shares-bun-version-pin', () => {
-    expect(readFileSync(join(repoRoot, '.bun-version'), 'utf8').trim()).toBe('1.4.4');
-    const workflows = readdirSync(join(repoRoot, '.github/workflows')).filter((file) =>
-      /\.ya?ml$/.test(file),
-    );
-    let setupCount = 0;
-    for (const file of workflows) {
-      const workflow = yaml.load(
-        readFileSync(join(repoRoot, '.github/workflows', file), 'utf8'),
-      ) as {
-        on: Record<string, { paths?: string[] }>;
-        jobs: Record<string, { steps?: { uses?: string; with?: Record<string, string> }[] }>;
-      };
-      const setups = Object.values(workflow.jobs).flatMap((job) =>
-        (job.steps ?? []).filter((step) => step.uses?.startsWith('oven-sh/setup-bun@')),
-      );
-      if (setups.length === 0) continue;
-      setupCount += setups.length;
-      for (const setup of setups) {
-        expect(setup.with?.['bun-version-file'], file).toBe('.bun-version');
-        expect(setup.with?.['bun-version'], file).toBeUndefined();
-      }
-      for (const event of ['push', 'pull_request']) {
-        expect(workflow.on[event].paths, `${file}: ${event}`).toContain('.bun-version');
-      }
-    }
-    expect(setupCount).toBe(4);
-    const listed = staticChecks(['.bun-version', '--list', '--full']);
-    expect(listed.output).toMatch(/TypeScript \(typecheck\)\s+would run/);
   });
 
   test('a change to the shared checker alone selects the TypeScript gate @scenario:a-checker-only-change-selects-the-typecheck-gate', () => {

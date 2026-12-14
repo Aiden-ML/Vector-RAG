@@ -42,7 +42,7 @@ services:
     volumes:
       - qdrantdata:/qdrant/storage
   phoenix:
-    build: ./vendor/evaluation
+    build: ./phoenix-evaluation
     image: vector-rag-evaluation:local
     restart: unless-stopped
     environment:

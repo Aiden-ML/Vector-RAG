@@ -176,10 +176,10 @@ export function createAccountRecoveryRouter(deps: RecoveryDependencies): Router 
     (handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
     async (req, res) => {
       try {
-        return await handler(req, res);
+        await handler(req, res);
       } catch (error) {
         logger.error('[authRecovery]', getSafeErrorMetadata(error));
-        return res.status(500).json({ code: 'RECOVERY_UNAVAILABLE' });
+        res.status(500).json({ code: 'RECOVERY_UNAVAILABLE' });
       }
     };
 
