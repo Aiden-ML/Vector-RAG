@@ -81,7 +81,7 @@ async def test_evaluation_gate_allows_and_rejects_before_activation(api, runtime
         COLLECTION,
         scroll_filter=document_filter(owner["X-User-ID"], UUID(good["doc_id"])),
     )
-    assert points and {point.payload["version"] for point in points} == {1}
+    assert points and {point.payload["meta"]["version"] for point in points} == {1}
 
 
 async def test_historical_key_remediation_quarantines_and_erases_only_affected_version(

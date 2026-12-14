@@ -47,10 +47,13 @@ async def test_vr01_rebuild_gets_new_gate_decision_and_job(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         return httpx.Response(404)
@@ -134,10 +137,13 @@ async def test_vr02_gate_faithfulness_threshold_blocks_release(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if request.url.path.endswith("/chat/completions"):
@@ -240,10 +246,13 @@ async def test_vr03_agent_model_iteration_budget_caps_http_and_sse(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if request.url.path.endswith("/chat/completions"):
@@ -395,10 +404,13 @@ async def test_vr05_rag_embedding_503_http_sse_and_sparse_fallback(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if request.url.path.endswith("/chat/completions"):
@@ -574,10 +586,13 @@ async def test_vr07_workspace_same_path_in_two_sources_distinct_nodes_and_previe
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         return httpx.Response(404)

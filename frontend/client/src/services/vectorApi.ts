@@ -455,13 +455,14 @@ export interface VectorAssetPermission {
   updated_at: string;
 }
 
+export type RagRetrievalMode = 'hybrid' | 'dense' | 'sparse' | 'hybrid_graph';
+
 export interface RagCapabilities {
   engine: string;
-  haystack_version: string;
   collection: string;
   embedding_model: string;
   dense_dimensions: number;
-  retrieval_modes: string[];
+  retrieval_modes: RagRetrievalMode[];
   rerank_enabled: boolean;
   rerank_model: string | null;
   llm_enabled: boolean;
@@ -482,6 +483,14 @@ export interface VectorEvidence {
   content: string;
   parent_content?: string | null;
   locator: Record<string, unknown>;
+  graph_path?: Array<{
+    entity_key: string;
+    related_key: string;
+    relation: string;
+    doc_id: string;
+    version: number;
+    chunk_id: string;
+  }>;
 }
 
 export interface VectorRetrievalTrace {
@@ -492,6 +501,8 @@ export interface VectorRetrievalTrace {
   returned_count: number;
   reranked: boolean;
   retrieval_ms: number;
+  graph_ms?: number;
+  graph_candidate_count?: number;
   rerank_ms?: number;
   total_ms?: number;
 }
@@ -675,9 +686,6 @@ export interface EvalCapabilities {
   engine: string;
   ragas_version: string;
   telemetry_enabled: boolean;
-  phoenix_enabled: boolean;
-  phoenix_endpoint: string | null;
-  phoenix_project_name: string;
   live_stream_endpoint: string;
   metrics: string[];
   targets: string[];
@@ -732,6 +740,7 @@ export interface TelemetrySummary {
 
 export interface EvalRunSummary {
   eval_id: string;
+  dataset_id?: string | null;
   id?: string;
   name: string;
   target: 'rag' | 'agent' | 'version_gate';
@@ -744,7 +753,6 @@ export interface EvalRunSummary {
   metrics: Record<string, number>;
   thresholds: Record<string, number>;
   gate_decision: Record<string, unknown> | null;
-  phoenix?: { dataset_id: string; dataset_version_id: string; experiment_id: string | null } | null;
   error_code: string | null;
   created_at: string;
   finished_at: string | null;
@@ -754,11 +762,16 @@ export interface EvalRunDetail extends EvalRunSummary {
   samples: Array<Record<string, unknown>>;
 }
 
-export interface PhoenixEvalDataset {
+export interface EvalDataset {
   id: string;
   name: string;
-  version_id: string;
-  sample_count: number;
+  target: 'rag' | 'agent';
+  cases: Array<{
+    question: string;
+    ground_truth?: string;
+    expected_doc_ids?: string[];
+    expected_paths?: string[];
+  }>;
 }
 
 export interface EvalCompareResponse {
@@ -1032,7 +1045,7 @@ export const vectorApi = {
     query: string;
     top_k?: number;
     candidate_k?: number;
-    mode?: 'hybrid' | 'dense' | 'sparse';
+    mode?: RagRetrievalMode;
     use_rerank?: boolean;
     include_parent?: boolean;
     rewrite_query?: boolean;
@@ -1138,6 +1151,25 @@ export const vectorApi = {
 
   // 评测与运行追踪
   getEvalCapabilities: () => requestJson<EvalCapabilities>('/v1/eval/capabilities'),
+  listEvalDatasets: () => requestJson<EvalDataset[]>('/v1/eval/datasets'),
+  createEvalDataset: (body: Omit<EvalDataset, 'id'>) =>
+    requestJson<EvalDataset>('/v1/eval/datasets', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  runEvalDataset: (
+    id: string,
+    body: { name: string; use_graph?: boolean; use_llm_judge?: boolean },
+  ) =>
+    requestJson<EvalRunSummary>(`/v1/eval/datasets/${id}/runs`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  analyzeEvaluation: (body: { message: string; model_id?: string; eval_id?: string }) =>
+    requestJson<{ answer: string }>('/v1/eval/assistant-model/analyze', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getTelemetrySummary: (window_hours = 24) =>
     requestJson<TelemetrySummary>(`/v1/eval/telemetry/summary${toQuery({ window_hours })}`),
   listTelemetryTraces: (params?: { kind?: string; status?: string; limit?: number }) =>
@@ -1161,7 +1193,8 @@ export const vectorApi = {
       question: string;
       ground_truth?: string;
       expected_doc_ids?: string[];
-      mode?: string;
+      expected_paths?: string[];
+      mode?: RagRetrievalMode;
     }>;
     thresholds?: Record<string, number>;
     use_llm_judge?: boolean;
@@ -1171,15 +1204,8 @@ export const vectorApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  listEvalRuns: (limit = 50) =>
-    requestJson<EvalRunSummary[]>(`/v1/eval/runs${toQuery({ limit })}`),
+  listEvalRuns: (limit = 50) => requestJson<EvalRunSummary[]>(`/v1/eval/runs${toQuery({ limit })}`),
   getEvalRun: (evalId: string) => requestJson<EvalRunDetail>(`/v1/eval/runs/${evalId}`),
-  getPhoenixEvalDataset: () => requestJson<PhoenixEvalDataset>('/v1/eval/phoenix/dataset'),
-  queuePhoenixEval: (datasetVersionId: string) =>
-    requestJson<EvalRunSummary>('/v1/eval/runs', {
-      method: 'POST',
-      body: JSON.stringify({ engine: 'phoenix', dataset_version_id: datasetVersionId }),
-    }),
   compareEvalRuns: (run_a: string, run_b: string) =>
     requestJson<EvalCompareResponse>(`/v1/eval/compare${toQuery({ run_a, run_b })}`),
   runVersionGate: (

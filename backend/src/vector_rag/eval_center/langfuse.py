@@ -9,10 +9,10 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Status, StatusCode, set_span_in_context
 
 from ..core.config import Settings
-from .contracts import VectorTraceSummary
+from .contracts import VectorSpanRecord, VectorTraceSummary
 
 log = logging.getLogger(__name__)
 
@@ -36,16 +36,21 @@ def open_langfuse_provider(settings: Settings) -> TracerProvider | None:
     return provider
 
 
-def record_langfuse_span(provider: TracerProvider, trace: VectorTraceSummary) -> None:
+def record_langfuse_span(
+    provider: TracerProvider, trace: VectorTraceSummary, steps: list[VectorSpanRecord] | None = None
+) -> None:
     """仅排队导出运行指标。导出失败不影响本地轨迹或当前请求。"""
     try:
         end_time = time_ns()
-        span = provider.get_tracer("vector_rag.langfuse").start_span(
+        start_time = end_time - trace.latency_ms * 1_000_000
+        tracer = provider.get_tracer("vector_rag.langfuse")
+        span = tracer.start_span(
             f"vector.{trace.kind}",
-            start_time=end_time - trace.latency_ms * 1_000_000,
+            start_time=start_time,
             attributes={
                 "langfuse.observation.type": "agent" if trace.kind.startswith("agent") else "span",
                 "vector.status": trace.status,
+                "vector.mode": trace.mode or "",
                 "gen_ai.usage.input_tokens": trace.prompt_tokens,
                 "gen_ai.usage.output_tokens": trace.completion_tokens,
                 "vector.tool_count": trace.tool_count,
@@ -55,6 +60,25 @@ def record_langfuse_span(provider: TracerProvider, trace: VectorTraceSummary) ->
         )
         if trace.status == "failed":
             span.set_status(Status(StatusCode.ERROR))
+        for step in steps or []:
+            if step.span_name != "rag.graph_retrieve":
+                continue
+            child_start = min(end_time, start_time + step.start_ms * 1_000_000)
+            child = tracer.start_span(
+                "vector.rag.graph_retrieve",
+                context=set_span_in_context(span),
+                start_time=child_start,
+                attributes={
+                    "langfuse.observation.type": "retriever",
+                    "vector.graph.candidate_count": int(step.attributes.get("candidate_count", 0)),
+                    "vector.graph.seed_count": int(step.attributes.get("seed_count", 0)),
+                    "vector.graph.edge_count": int(step.attributes.get("edge_count", 0)),
+                    "vector.graph.new_candidate_count": int(
+                        step.attributes.get("new_candidate_count", 0)
+                    ),
+                },
+            )
+            child.end(end_time=min(end_time, child_start + step.duration_ms * 1_000_000))
         span.end(end_time=end_time)
     except Exception as exc:
         log.debug("Langfuse span skipped (%s)", type(exc).__name__)

@@ -6,13 +6,13 @@ from hashlib import sha256
 from time import perf_counter
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from qdrant_client.models import PointStruct
-from sqlalchemy import func, select
+from haystack import Document as VectorDocument
+from haystack.dataclasses import SparseEmbedding
+from sqlalchemy import delete, func, select
 
 from .catalog import get_document, get_source, get_version
 from .core.db import lock, locked_session
-from .core.embeddings import DENSE_VECTOR, SPARSE_VECTOR
-from .models import ChildChunk, CleanReport, ParentChunk, ProcessingJob
+from .models import ChildChunk, CleanReport, ParentChunk, ProcessingJob, RagRelationship
 from .parsing import CODE_LANGUAGES, Parsed, QualityError, parse_original
 from .platform import Platform
 from .queue import Lease, LeaseLost, complete_failure, fenced, finish
@@ -113,6 +113,20 @@ async def index_document(platform: Platform, lease: Lease) -> None:
     points, parents, children, skipped, embedding_ms = await _build_points(
         platform, lease, parsed, source_id, source_type, cached
     )
+    relationships = []
+    if settings.graph_extraction_enabled:
+        from .rag.extraction import extract_relationships
+        from .rag.graph_schema import GraphOntology
+
+        ontology = source_config.get("graph_ontology")
+        relationships, parsed.report["graph_extraction"] = await extract_relationships(
+            platform.rag.llm,
+            points,
+            ontology=GraphOntology.model_validate(ontology) if ontology else None,
+        )
+    graph_points = await platform.graph_entities.prepare(
+        platform.embedding, relationships, source_id, source.kind
+    )
     for start in range(0, len(points), 64):
         async with locked_session(
             platform.engine, "document", lease.user_id, lease.doc_id
@@ -123,6 +137,13 @@ async def index_document(platform: Platform, lease: Lease) -> None:
                     raise LeaseLost
                 await fenced(session, lease, renew_seconds=settings.lease_seconds)
             await platform.vectors.upsert(points[start : start + 64])
+    if graph_points:
+        async with locked_session(
+            platform.engine, "document", lease.user_id, lease.doc_id
+        ) as session:
+            async with session.begin():
+                await fenced(session, lease, renew_seconds=settings.lease_seconds)
+            await platform.graph_entities.upsert(graph_points)
     async with platform.sessions.begin() as session:
         await lock(session, "document", lease.user_id, lease.doc_id)
         document = await get_document(session, lease.user_id, lease.doc_id)
@@ -145,6 +166,9 @@ async def index_document(platform: Platform, lease: Lease) -> None:
         session.add_all(parents)
         await session.flush()
         session.add_all(children)
+        if relationships:
+            await session.flush()
+            session.add_all(relationships)
         if settings.evaluation_enabled:
             version.status = "evaluating"
         else:
@@ -200,13 +224,19 @@ async def _build_points(
 
     start = perf_counter()
     encoded = await platform.embedding.embed(list(missing.values()))
-    embedding_ms = round(1000 * (perf_counter() - start)) if missing else 0
+    embedding_ms = round(1000 * (perf_counter() - start))
     dense = {**previous, **dict(zip(missing, encoded, strict=True))}
+    sparse = {
+        digest: SparseEmbedding(**platform.sparse.document(text).model_dump())
+        for text, _, _, digest, _ in candidates
+    }
     points = [
-        PointStruct(
+        VectorDocument(
             id=str(child_id),
-            vector={DENSE_VECTOR: dense[digest], SPARSE_VECTOR: platform.sparse.document(text)},
-            payload={
+            content=text,
+            embedding=dense[digest],
+            sparse_embedding=sparse[digest],
+            meta={
                 "user_id": lease.user_id,
                 "source_id": str(source_id),
                 "source_type": source_type,
@@ -216,7 +246,6 @@ async def _build_points(
                 "status": "processing",
                 "parent_id": str(parent_id),
                 "chunk_id": str(child_id),
-                "content": text,
                 "content_hash": digest,
                 "locator": locator,
             },
@@ -246,6 +275,9 @@ async def project_document(platform: Platform, lease: Lease) -> None:
             is_active = document.active_version is None or lease.version >= document.active_version
         if needs_publish:
             await platform.vectors.publish(lease.user_id, lease.doc_id, lease.version, is_active)
+            await platform.graph_entities.project(
+                lease.user_id, lease.doc_id, lease.version, active=is_active
+            )
         async with session.begin():
             job = await fenced(session, lease)
             if needs_publish:
@@ -268,12 +300,15 @@ async def project_document(platform: Platform, lease: Lease) -> None:
             is_current = document.active_version == lease.version
         if is_current:
             await platform.vectors.deactivate_older(lease.user_id, lease.doc_id, lease.version)
+            await platform.graph_entities.project(
+                lease.user_id, lease.doc_id, lease.version, active=False, older=True
+            )
         async with session.begin():
             await finish(session, await fenced(session, lease))
 
 
 async def delete_points(platform: Platform, lease: Lease) -> None:
-    """清理已删除文档的向量，或移除索引失败留下的部分向量。"""
+    """清理不可见文档版本的向量及关系，保留原件和历史记录。"""
     async with locked_session(platform.engine, "document", lease.user_id, lease.doc_id) as session:
         async with session.begin():
             await fenced(session, lease, renew_seconds=platform.settings.lease_seconds)
@@ -290,5 +325,15 @@ async def delete_points(platform: Platform, lease: Lease) -> None:
                 )
         if should_delete:
             await platform.vectors.delete(lease.user_id, lease.doc_id, version=lease.version)
+            await platform.graph_entities.delete(lease.user_id, lease.doc_id, lease.version)
         async with session.begin():
-            await finish(session, await fenced(session, lease))
+            job = await fenced(session, lease)
+            if should_delete:
+                relations = delete(RagRelationship).where(
+                    RagRelationship.user_id == lease.user_id,
+                    RagRelationship.doc_id == lease.doc_id,
+                )
+                if lease.version is not None:
+                    relations = relations.where(RagRelationship.version == lease.version)
+                await session.execute(relations)
+            await finish(session, job)

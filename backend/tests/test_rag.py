@@ -1,22 +1,69 @@
 """Unit and live PG+Qdrant integration tests for Vector RAG (Haystack + Qdrant)."""
 
+import asyncio
 import hashlib
 import json
 import os
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from qdrant_client import models as q
 from test_ingestion import PREFIX, _drain, _source, _upload
 
 from vector_rag.core.config import Settings
+from vector_rag.core.m3_embeddings import M3EmbeddingClient
 from vector_rag.main import create_app
 from vector_rag.platform import Platform
 from vector_rag.rag.citations import VectorCitationVerifier, VectorPromptBuilder
 from vector_rag.rag.contracts import VectorEvidence, VectorEvidenceLocator
+from vector_rag.vectors import COLLECTION, VectorIndex, field
 
 RAG_PREFIX = "/v1/rag"
+
+
+async def test_m3_uses_only_dense_output(tmp_path):
+    """即使模型同时导出词项权重，也只读取稠密向量。"""
+    from unittest.mock import Mock
+
+    import numpy as np
+
+    model = M3EmbeddingClient(tmp_path, 1)
+    tokens = SimpleNamespace(ids=[2], attention_mask=[1], type_ids=[0])
+    tokenizer = Mock()
+    tokenizer.encode_batch.return_value = [tokens]
+    session = Mock()
+    session.run.return_value = [np.ones((1, 1024))]
+    model._runtime = tokenizer, session, ["input_ids"], ["dense_vecs"]
+    assert await model.embed_query("测试") == [1.0] * 1024
+    assert session.run.call_args.args[0] == ["dense_vecs"]
+
+
+@pytest.mark.parametrize(("prefetch", "depth"), [(None, 50), (100, 100)])
+async def test_hybrid_rrf_uses_both_filtered_routes(prefetch, depth):
+    """两路预取共享权限条件，候选总数只受融合池上限控制。"""
+    client = AsyncMock()
+    client.query_points.return_value = SimpleNamespace(points=[])
+    filters = q.Filter(must=[field("user_id", "test-owner")])
+    await VectorIndex(client, "http://127.0.0.1:56333").hybrid(
+        [1.0],
+        q.SparseVector(indices=[0], values=[1.0]),
+        filters,
+        50,
+        prefetch_k=prefetch,
+        return_embedding=False,
+    )
+    call = client.query_points.await_args
+    assert call.args[0] == COLLECTION
+    assert call.kwargs["query"].fusion == q.Fusion.RRF
+    assert call.kwargs["limit"] == 50
+    routes = call.kwargs["prefetch"]
+    assert [route.limit for route in routes] == [depth, depth]
+    assert all(route.filter == filters for route in routes)
+    assert len({route.using for route in routes}) == 2
 
 
 def _deterministic_vector(text: str) -> list[float]:
@@ -60,8 +107,13 @@ def test_rag_config_rejects_partial_llm_or_rerank_settings():
         rerank_base_url="https://rerank.invalid/v1",
         rerank_api_key="rerank-key",
     )
+    assert valid.rerank_concurrency == 1
+    for invalid in (0, 3):
+        with pytest.raises(ValueError):
+            Settings(**base, rerank_concurrency=invalid)
     assert valid.llm_model == "deepseek-chat"
     assert valid.rerank_model == "Qwen/Qwen3-Reranker-0.6B"
+    assert valid.rerank_timeout_seconds == 45
 
 
 def test_citation_verifier_and_prompt_builder():
@@ -132,10 +184,13 @@ async def rag_env(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if path.endswith("/rerank"):
@@ -150,6 +205,19 @@ async def rag_env(tmp_path):
             return httpx.Response(200, json={"results": ranked[: body["top_n"]]})
         if path.endswith("/chat/completions"):
             state["llm_calls"] += 1
+            if "Check the candidate answer" in body["messages"][0]["content"]:
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": '{"supported":true,"complete":true,"relations":[{"verdict":"SUPPORT","sentence_ids":["E1.S1"]}]}'
+                                }
+                            }
+                        ]
+                    },
+                )
             is_rewrite = "query optimizer" in body["messages"][0]["content"]
             if body.get("stream"):
                 parts = [state["answer_text"][:18], state["answer_text"][18:]]
@@ -236,7 +304,8 @@ async def test_rag_capabilities_and_search_modes_with_parent_hydration(rag_env):
     caps = await api.get(f"{RAG_PREFIX}/capabilities", headers=owner)
     assert caps.status_code == 200, caps.text
     caps_data = caps.json()
-    assert caps_data["collection"] == "enterprise_chunks"
+    assert caps_data["collection"] == "vector_chunks"
+    assert caps_data["engine"] == "Vector RAG"
     assert caps_data["rerank_enabled"] is True and caps_data["llm_enabled"] is True
     assert set(caps_data["pipeline_components"]) == {
         "rewriter",
@@ -355,7 +424,7 @@ async def test_rag_rerank_and_graceful_fallback(rag_env):
     platform, api, state = rag_env
     owner, source = await _source(api)
     await _upload(
-        api, owner, source, "# DocA\nVector indexing pipeline details alpha.", path="a.md"
+        api, owner, source, "# DocA\nVector indexing pipeline details alpha guide.", path="a.md"
     )
     await _upload(api, owner, source, "# DocB\nVector indexing pipeline details beta.", path="b.md")
     await _drain(platform)
@@ -363,7 +432,7 @@ async def test_rag_rerank_and_graceful_fallback(rag_env):
     base_res = await api.post(
         f"{RAG_PREFIX}/search",
         headers=owner,
-        json={"query": "Vector indexing pipeline details", "use_rerank": False, "top_k": 2},
+        json={"query": "Vector indexing pipeline details alpha", "use_rerank": False, "top_k": 2},
     )
     base_ids = [item["chunk_id"] for item in base_res.json()["evidences"]]
     assert len(base_ids) == 2
@@ -371,7 +440,7 @@ async def test_rag_rerank_and_graceful_fallback(rag_env):
     reranked = await api.post(
         f"{RAG_PREFIX}/search",
         headers=owner,
-        json={"query": "Vector indexing pipeline details", "use_rerank": True, "top_k": 2},
+        json={"query": "Vector indexing pipeline details alpha", "use_rerank": True, "top_k": 2},
     )
     assert reranked.status_code == 200
     rr_data = reranked.json()
@@ -384,7 +453,7 @@ async def test_rag_rerank_and_graceful_fallback(rag_env):
     fallback = await api.post(
         f"{RAG_PREFIX}/search",
         headers=owner,
-        json={"query": "Vector indexing pipeline details", "use_rerank": True, "top_k": 2},
+        json={"query": "Vector indexing pipeline details alpha", "use_rerank": True, "top_k": 2},
     )
     assert fallback.status_code == 200
     fb_data = fallback.json()
@@ -422,7 +491,9 @@ async def test_rag_rewrite_grounded_answer_citations_and_sse_stream(rag_env):
     # 2. Fabricated citation degrades status to partial
     state["answer_text"] = "Claim with valid [ref:E1] and fake [ref:E99]."
     partial = await api.post(
-        f"{RAG_PREFIX}/answer", headers=owner, json={"query": "atomic version"}
+        f"{RAG_PREFIX}/answer",
+        headers=owner,
+        json={"query": "atomic version", "strict_citations": False},
     )
     assert partial.status_code == 200
     p_data = partial.json()
@@ -466,3 +537,41 @@ async def test_rag_unconfigured_llm_fails_closed(api):
     r2 = await api.post(f"{RAG_PREFIX}/answer/stream", headers=owner, json={"query": "hello"})
     assert r1.status_code == 503 and r1.json()["code"] == "llm_unconfigured"
     assert r2.status_code == 503 and r2.json()["code"] == "llm_unconfigured"
+
+
+async def test_ranker_serializes_requests_by_default():
+    """多个调用同时抵达时，精排端点只处理一个请求。"""
+    from pydantic import SecretStr
+
+    from vector_rag.rag.clients import VectorRerankClient
+
+    active = peak = 0
+
+    async def handle(request):
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        return httpx.Response(200, json={"results": [{"index": 0, "relevance_score": 0.9}]})
+
+    settings = Settings.model_construct(
+        rerank_base_url="https://rank.invalid", rerank_api_key=SecretStr("test")
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        ranker = VectorRerankClient(settings, http)
+        await asyncio.gather(*(ranker.rerank("query", ["text"], top_n=1) for _ in range(4)))
+    assert peak == 1
+
+
+async def test_account_capabilities_do_not_change_shared_model(rag_env, monkeypatch):
+    """账户模型只在单次请求生效，下一位用户仍看到原配置。"""
+    platform, api, _ = rag_env
+    original = platform.rag.llm
+    override = ("openai", "account-only", "https://model.invalid/v1", "test")
+    resolve = AsyncMock(side_effect=[override, None])
+    monkeypatch.setattr(platform.agent, "resolve_user_model", resolve)
+    for owner, expected in [("alice", "account-only"), ("bob", original.model)]:
+        response = await api.get(f"{RAG_PREFIX}/capabilities", headers={"X-User-ID": owner})
+        assert response.raise_for_status().json()["llm_model"] == expected
+        assert platform.rag.llm is original

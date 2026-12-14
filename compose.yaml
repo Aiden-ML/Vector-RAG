@@ -30,7 +30,6 @@ services:
       DOMAIN_SERVER: ${VECTOR_PUBLIC_URL:-http://127.0.0.1:3080}
       MONGO_URI: mongodb://mongodb:27017/VectorRAG
       VECTOR_API_URL: http://api:8000
-      PHOENIX_URL: http://phoenix:6006
       VRAG_JWT_SECRET: ${VRAG_JWT_SECRET:?Set the shared key in the root .env}
       SEARCH: "false"
     ports:

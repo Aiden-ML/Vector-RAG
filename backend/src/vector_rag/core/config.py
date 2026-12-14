@@ -34,9 +34,14 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr | None = None
     jwt_issuer: str = "vector"
     jwt_audience: str = "vector-data"
-    embedding_base_url: str
-    embedding_api_key: SecretStr
+    embedding_base_url: str | None = None
+    embedding_api_key: SecretStr | None = None
     embedding_model: str = "BAAI/bge-m3"
+    bge_m3_model_path: Path | None = None
+    fact_model_path: Path | None = None
+    fact_model_device: Literal["cpu", "cuda"] = "cpu"
+    graph_extraction_enabled: bool = False
+    graph_query_grounding_enabled: bool = False
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None
     llm_model: str = "deepseek-chat"
@@ -49,7 +54,8 @@ class Settings(BaseSettings):
     rerank_base_url: str | None = None
     rerank_api_key: SecretStr | None = None
     rerank_model: str = "Qwen/Qwen3-Reranker-0.6B"
-    rerank_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+    rerank_concurrency: int = Field(default=1, ge=1, le=2)
+    rerank_timeout_seconds: float = Field(default=45.0, ge=1.0, le=60.0)
     originals_path: Path = Path("./data/originals")
     skills_path: Path | None = None
     external_db_cidrs: str = ""
@@ -97,11 +103,11 @@ class Settings(BaseSettings):
                 if cidr.strip():
                     ip_network(cidr.strip())
             for service_url in (
-                self.embedding_base_url,
                 self.qdrant_url,
                 *(
                     u
                     for u in (
+                        self.embedding_base_url,
                         self.llm_base_url,
                         self.rerank_base_url,
                         self.langfuse_relay_endpoint,
@@ -120,7 +126,12 @@ class Settings(BaseSettings):
                     or parsed.fragment
                 ):
                     raise ValueError
-            if not self.embedding_api_key.get_secret_value().strip() or not self.embedding_model:
+            if not self.bge_m3_model_path and (
+                not self.embedding_base_url
+                or not self.embedding_api_key
+                or not self.embedding_api_key.get_secret_value().strip()
+                or not self.embedding_model.strip()
+            ):
                 raise ValueError
             if bool(self.llm_base_url) != bool(self.llm_api_key):
                 raise ValueError
@@ -138,6 +149,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Invalid database, Fernet key, service URL, embedding, LLM, or rerank settings"
             ) from None
+        if (self.graph_extraction_enabled or self.graph_query_grounding_enabled) and not (
+            self.llm_base_url
+        ):
+            raise ValueError(
+                "Graph extraction and concept grounding require the Vector LLM endpoint"
+            )
         if self.environment == "production" and self.allow_debug_header:
             raise ValueError("Debug authentication requires development or test")
         if not self.allow_debug_header and (
@@ -159,4 +176,5 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """返回当前进程共用的已校验配置。"""
-    return Settings()
+    # 本机可将权重路径单独存放，部署环境和主配置优先。
+    return Settings(_env_file=(".env.fact-verifier", ".env"))

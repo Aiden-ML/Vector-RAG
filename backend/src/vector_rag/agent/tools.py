@@ -15,9 +15,20 @@ from ..db_sync import owned_connection
 from ..external_db import TableAccess, inspect_schema
 from ..models import DBConnection, SQLAudit
 from ..platform import Platform
-from ..rag.contracts import VectorEvidence, VectorSearchFilters, VectorSearchRequest
+from ..rag.contracts import (
+    DEFAULT_TOP_K,
+    DEFAULT_USE_RERANK,
+    VectorEvidence,
+    VectorSearchFilters,
+    VectorSearchRequest,
+    VectorTokenUsage,
+    add_usage,
+)
+from ..rag.evidence_context import evidence_block, prepare_evidence
+from ..rag.facts import propose_claims, select_facts
 from ..sql_gateway import blocked_sql, check_select, run_read_query
 from .contracts import VectorAgentToolStep, VectorSQLReceipt
+from .knowledge_model import knowledge_client
 from .web import fetch_webpage
 from .workspace import (
     build_workspace_tree,
@@ -25,7 +36,6 @@ from .workspace import (
     write_workspace_artifact,
 )
 
-MAX_TOOL_EVIDENCE_CHARS = 1800
 MAX_SQL_PREVIEW_ROWS = 50
 MAX_SQL_PREVIEW_CHARS = 8000
 
@@ -43,19 +53,24 @@ class VectorTurnLedger:
     artifacts_written: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     max_items: int | None = None
+    fact_checked: bool = False
+    fact_usage: VectorTokenUsage = field(default_factory=VectorTokenUsage)
 
     def register_evidences(self, items: list[VectorEvidence]) -> list[VectorEvidence]:
         """为同一回合多次检索产生的证据顺序分配唯一编号，如 E1、E2。"""
         registered: list[VectorEvidence] = []
-        existing_by_chunk = {ev.chunk_id: ev for ev in self.evidences}
+        existing_by_chunk = {(ev.chunk_id, ev.content): ev for ev in self.evidences}
+        last_ref = max((int(ev.ref_id[1:]) for ev in self.evidences), default=0)
         for item in items:
-            if item.chunk_id in existing_by_chunk:
-                registered.append(existing_by_chunk[item.chunk_id])
+            key = (item.chunk_id, item.content)
+            if key in existing_by_chunk:
+                registered.append(existing_by_chunk[key])
                 continue
-            ref_id = f"E{len(self.evidences) + 1}"
+            last_ref += 1
+            ref_id = f"E{last_ref}"
             tagged = item.model_copy(update={"ref_id": ref_id})
             self.evidences.append(tagged)
-            existing_by_chunk[tagged.chunk_id] = tagged
+            existing_by_chunk[key] = tagged
             registered.append(tagged)
         if self.max_items is not None and len(self.evidences) > self.max_items:
             del self.evidences[: len(self.evidences) - self.max_items]
@@ -87,25 +102,13 @@ class VectorTurnLedger:
 
 
 def format_evidence_blocks(evidences: list[VectorEvidence]) -> str:
-    """限制证据摘录长度，并按 [ref:E#] 格式输出引用。"""
+    """把已分配预算和编号的窗口按 [ref:E#] 格式输出，不再截断。"""
     if not evidences:
         return (
             "No matching Vector knowledge-base chunks were found. "
             "Try rephrasing with exact identifiers or switching mode to 'sparse'."
         )
-    lines: list[str] = []
-    for item in evidences:
-        loc = item.locator
-        pos = f"{loc.file_path}:{loc.line_start}-{loc.line_end}"
-        if loc.heading:
-            pos += f" ({loc.heading})"
-        if loc.page_number is not None:
-            pos += f" [page {loc.page_number}]"
-        text = item.parent_content or item.content
-        if len(text) > MAX_TOOL_EVIDENCE_CHARS:
-            text = text[:MAX_TOOL_EVIDENCE_CHARS] + "\n...[truncated]"
-        lines.append(f"[ref:{item.ref_id}] {pos} v{item.version} score={item.score:.4f}\n{text}")
-    return "\n\n---\n\n".join(lines)
+    return "\n\n---\n\n".join(evidence_block(item) for item in evidences)
 
 
 def build_vector_tools(
@@ -113,8 +116,8 @@ def build_vector_tools(
     user_id: str,
     ledger: VectorTurnLedger,
     *,
-    default_top_k: int = 5,
-    default_use_rerank: bool = False,
+    default_top_k: int = DEFAULT_TOP_K,
+    default_use_rerank: bool = DEFAULT_USE_RERANK,
     default_rewrite: bool = False,
     default_filters: VectorSearchFilters | None = None,
     read_only: bool = False,
@@ -135,11 +138,11 @@ def build_vector_tools(
 
         Args:
             query: Search query string containing key technical terms or identifiers.
-            mode: Retrieval mode: 'hybrid' (default RRF), 'dense', or 'sparse' (exact keywords).
+            mode: Retrieval mode: 'hybrid' (default RRF), 'dense', or 'sparse' (exact keywords), or 'hybrid_graph' (includes verified relationships).
             top_k: Maximum number of evidence blocks to return (1-20).
         """
         started = perf_counter()
-        safe_mode = mode if mode in {"hybrid", "dense", "sparse"} else "hybrid"
+        safe_mode = mode if mode in {"hybrid", "dense", "sparse", "hybrid_graph"} else "hybrid"
         safe_k = max(1, min(int(top_k), 20))
         try:
             req = VectorSearchRequest(
@@ -151,8 +154,18 @@ def build_vector_tools(
                 include_parent=True,
                 filters=default_filters,
             )
+            model = getattr(platform.rag, "fact_model", None)
+            if model is not None:
+                ledger.fact_checked = True
             res = await platform.rag.search(user_id, req)
-            tagged = ledger.register_evidences(res.evidences)
+            if model is not None:
+                async with knowledge_client(platform) as llm:
+                    claims, usage = await propose_claims(llm, query, res.evidences)
+                ledger.fact_usage = add_usage(ledger.fact_usage, usage)
+                items = await select_facts(model, claims, res.evidences)
+            else:
+                items = prepare_evidence(query, res.evidences)
+            tagged = ledger.register_evidences(items)
             ledger.warnings.extend(res.warnings)
             duration = round(1000 * (perf_counter() - started))
             ledger.record_step(
@@ -164,10 +177,14 @@ def build_vector_tools(
                     summary=f"returned {len(tagged)} evidence block(s)",
                 )
             )
+            if model is not None and not tagged:
+                return "INSUFFICIENT. No verified evidence. Do not invent facts or citations."
             return format_evidence_blocks(tagged)
         except Exception as exc:
             duration = round(1000 * (perf_counter() - started))
             code = exc.code if isinstance(exc, VectorError) else "search_failed"
+            if ledger.fact_checked:
+                ledger.warnings.extend([code, "grounding_unavailable"])
             ledger.record_step(
                 VectorAgentToolStep(
                     tool_name="vector_search_knowledge",

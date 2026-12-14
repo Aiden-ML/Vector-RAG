@@ -39,6 +39,20 @@ beforeEach(() => {
 
 describe('About', () => {
   describe('rendering', () => {
+    it('shows the project name and links to the Vector RAG repository and issues', () => {
+      render(<About />);
+
+      expect(screen.getByRole('heading', { name: 'Vector RAG' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'com_nav_about_repository' })).toHaveAttribute(
+        'href',
+        'https://github.com/Aiden-ML/Vector-RAG',
+      );
+      expect(screen.getByRole('link', { name: 'com_nav_about_report_issue' })).toHaveAttribute(
+        'href',
+        'https://github.com/Aiden-ML/Vector-RAG/issues',
+      );
+    });
+
     it('renders the commit, branch, and build date when buildInfo is populated', () => {
       render(<About />);
 

@@ -5,8 +5,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import select
 
 from .api_support import Runtime, User
+from .core.errors import VectorError, not_found
 from .eval_center import (
     VectorEvalCapabilitiesResponse,
     VectorEvalCompareResponse,
@@ -18,9 +20,64 @@ from .eval_center import (
     VectorTraceSummary,
     VectorVersionGateRequest,
 )
-from .eval_center.contracts import PhoenixEvalDataset, PhoenixEvalRunRequest
+from .eval_center.contracts import (
+    PhoenixEvalDataset,
+    PhoenixEvalRunRequest,
+    VectorEvalDatasetDetail,
+    VectorEvalDatasetInput,
+    VectorEvalDatasetRunInput,
+)
+from .models import VectorEvalDataset
 
 router = APIRouter(prefix="/v1/eval", tags=["Vector Evaluation & Observability"])
+
+
+@router.post("/datasets", response_model=VectorEvalDatasetDetail, status_code=201)
+async def create_eval_dataset(body: VectorEvalDatasetInput, user: User, runtime: Runtime):
+    """保存当前账户的评测样本快照，供后续实验重复运行。"""
+    async with runtime.sessions.begin() as session:
+        row = VectorEvalDataset(**body.model_dump(mode="json"), user_id=user)
+        session.add(row)
+        await session.flush()
+        return VectorEvalDatasetDetail(id=row.id, **body.model_dump())
+
+
+@router.get("/datasets", response_model=list[VectorEvalDatasetDetail])
+async def list_eval_datasets(user: User, runtime: Runtime, limit: int = Query(25, ge=1, le=100)):
+    """按创建时间返回当前账户保存的评测数据集。"""
+    async with runtime.sessions() as session:
+        rows = await session.scalars(
+            select(VectorEvalDataset)
+            .where(VectorEvalDataset.user_id == user)
+            .order_by(VectorEvalDataset.created_at.desc(), VectorEvalDataset.id)
+            .limit(limit)
+        )
+        return [VectorEvalDatasetDetail.model_validate(row, from_attributes=True) for row in rows]
+
+
+@router.post("/datasets/{dataset_id}/runs", response_model=VectorEvalRunSummary, status_code=202)
+async def queue_dataset_run(
+    dataset_id: UUID, body: VectorEvalDatasetRunInput, user: User, runtime: Runtime
+):
+    """读取当前账户的冻结样本并将实验交给 Vector Worker。"""
+    async with runtime.sessions() as session:
+        row = await session.get(VectorEvalDataset, (dataset_id, user))
+        if row is None:
+            raise not_found()
+        if row.target != "rag" and body.use_graph is not None:
+            raise VectorError("invalid_eval_target", "Graph comparison requires a RAG dataset", 422)
+        cases = row.cases
+        if body.use_graph is not None:
+            mode = "hybrid_graph" if body.use_graph else "hybrid"
+            cases = [{**case, "mode": mode} for case in cases]
+        request = VectorEvalRunRequest(
+            name=body.name or row.name,
+            target=row.target,
+            cases=cases,
+            use_llm_judge=body.use_llm_judge,
+            async_run=True,
+        )
+    return await runtime.eval_center.enqueue_evaluation(user, request, dataset_id=dataset_id)
 
 
 @router.get("/capabilities", response_model=VectorEvalCapabilitiesResponse)

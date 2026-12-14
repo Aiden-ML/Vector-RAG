@@ -11,6 +11,7 @@ describe('NativeEvalPanels', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     jest.spyOn(vectorApi, 'streamTelemetryTraces').mockResolvedValue();
+    jest.spyOn(vectorApi, 'listEvalDatasets').mockResolvedValue([]);
   });
 
   it('renders telemetry KPIs and opens span waterfall on click', async () => {
@@ -119,7 +120,14 @@ describe('NativeEvalPanels', () => {
       run_a: { id: 'run-a', name: 'Run A' } as never,
       run_b: { id: 'run-b', name: 'Run B' } as never,
       comparisons: [
-        { metric: 'overall_score', value_a: 0.8, value_b: 0.92, delta: 0.12, pct_change: 15, improved: true },
+        {
+          metric: 'overall_score',
+          value_a: 0.8,
+          value_b: 0.92,
+          delta: 0.12,
+          pct_change: 15,
+          improved: true,
+        },
       ],
       improved_metrics: ['overall_score'],
       regressed_metrics: [],
@@ -143,5 +151,32 @@ describe('NativeEvalPanels', () => {
     );
     expect(await screen.findByText('新建批量评测')).toBeInTheDocument();
     expect(await screen.findByText('运行版本发布门禁')).toBeInTheDocument();
+  });
+
+  it('queues graph evaluation on a saved dataset', async () => {
+    jest.spyOn(vectorApi, 'listEvalRuns').mockResolvedValue([]);
+    jest
+      .spyOn(vectorApi, 'listEvalDatasets')
+      .mockResolvedValue([
+        {
+          id: 'orders',
+          name: '订单付款',
+          target: 'rag',
+          cases: [{ question: '付款条款是什么？' }],
+        },
+      ]);
+    const queue = jest.spyOn(vectorApi, 'runEvalDataset').mockRejectedValue(new Error('fixture'));
+    render(<NativeEvalRunsPanel />);
+    await screen.findByRole('option', { name: '订单付款 · 1 条' });
+    fireEvent.change(screen.getByLabelText('选择评测数据集'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '启用图检索' }));
+    fireEvent.click(screen.getByRole('button', { name: '发起评测' }));
+    await waitFor(() =>
+      expect(queue).toHaveBeenCalledWith('orders', {
+        name: 'RAG 基准评测',
+        use_graph: true,
+        use_llm_judge: false,
+      }),
+    );
   });
 });
