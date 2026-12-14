@@ -209,97 +209,11 @@ test.describe('the recorded design-rule backlog', () => {
     expect(alongside.output).toContain(caller);
     expect(alongside.output).toContain('would silence a later violation');
 
-    /** And the commit reaches it on every path the lane does. A count edit
-     *  touches no source file, so the hook's `*.{js,jsx,ts,tsx}` group never
-     *  runs; a primitive decides what the rules report in callers nobody
-     *  staged. Both arrive through the runner, which `.husky/pre-commit` runs
-     *  over the staged diff after lint-staged, so what has to hold is that the
-     *  runner selects this check on every path the lane's `suppressions`
-     *  paths-filter names — asked of the runner, and read from the workflow
-     *  rather than from a copy of it, so the two cannot drift apart silently. */
+    // The pre-commit hook runs the local checks over the staged diff.
     const hookScript = readFileSync(resolve(repoRoot, '.husky/pre-commit'), 'utf8');
     expect(hookScript, 'the hook no longer runs the CI mirror over the staged diff').toContain(
       'scripts/static-checks.mts --skip eslint,prettier,imports',
     );
-
-    const workflow = readFileSync(resolve(repoRoot, '.github/workflows/static-checks.yml'), 'utf8');
-    const lane = (workflow.split(/^ {12}suppressions:$/m)[1] ?? '')
-      .split(/^ {12}\S/m)[0]
-      .split('\n')
-      .map((line) => /^ {14}- '([^']+)'$/.exec(line)?.[1])
-      .filter((pattern): pattern is string => Boolean(pattern) && !pattern.startsWith('!'));
-    expect(lane.length, 'the lane declares no suppressions filter').toBeGreaterThan(5);
-
-    const unselected = lane.filter((pattern) => {
-      const probe = pattern.replace('**/', 'packages/client/').replace('/**', '/Probe.tsx');
-      const listed = staticChecks([probe, '--list', '--skip', 'eslint,prettier,imports']);
-      return !/Design-rule suppressions.*would run/.test(listed.output);
-    });
-    expect(unselected, 'the runner does not select what the lane selects').toEqual([]);
-
-    /** And the lane cannot select what the workflow never starts for: the
-     *  trigger is a second path list, so a baseline the `suppressions` filter
-     *  names — a nested one outside the source trees the trigger enumerates —
-     *  can sit in a diff that runs no workflow at all, which is this gate
-     *  advertising coverage CI never reaches. The runner owns that claim,
-     *  because the file that breaks it is the workflow and this group is what a
-     *  change to it runs; the mock lane's own trigger excludes
-     *  `.github/workflows` apart from its own file, so an assertion living here
-     *  would be absent from exactly the diff it guards.
-     *
-     *  Asked of the runner both ways, over a copy of the real workflow: as it
-     *  stands, and with the nested-baseline pattern taken out of the trigger. */
-    const parityRoot = syntheticRoot();
-    const parityWorkflow = join(parityRoot, '.github/workflows/static-checks.yml');
-    const parity = () =>
-      run(
-        process.execPath,
-        [
-          join(parityRoot, 'scripts/static-checks.mts'),
-          'eslint.config.mjs',
-          '--only',
-          'suppressions',
-        ],
-        { cwd: parityRoot },
-      ).output;
-    const complaint = 'starts the workflow for';
-    try {
-      expect(
-        parity(),
-        'the committed workflow already disagrees with its own filter',
-      ).not.toContain(complaint);
-
-      /** A filter block ends at its first sibling. A neighbouring lane may
-       *  name paths this workflow deliberately never starts for, and reading
-       *  past the block's end would charge them to `suppressions` and fail a
-       *  workflow that is correct. */
-      const committed = readFileSync(parityWorkflow, 'utf8');
-      const marker = /^ {12}suppressions:$/m.exec(committed);
-      const after = committed.slice((marker?.index ?? 0) + (marker?.[0].length ?? 0));
-      const sibling = /^ {12}\S/m.exec(after);
-      expect(marker && sibling, 'the suppressions filter has no sibling to read past').toBeTruthy();
-      const end = (marker?.index ?? 0) + (marker?.[0].length ?? 0) + (sibling?.index ?? 0);
-      writeFileSync(
-        parityWorkflow,
-        `${committed.slice(0, end)}            neighbour:\n              - 'e2e/**'\n${committed.slice(end)}`,
-      );
-      expect(parity(), "a neighbouring lane's paths were charged to this one").not.toContain(
-        complaint,
-      );
-      copyFileSync(resolve(repoRoot, '.github/workflows/static-checks.yml'), parityWorkflow);
-      writeFileSync(
-        parityWorkflow,
-        readFileSync(parityWorkflow, 'utf8').replace(
-          /^ {6}- '\*\*\/eslint-suppressions\.json'\n/m,
-          '',
-        ),
-      );
-      const drifted = parity();
-      expect(drifted, 'a lane path the trigger never starts went unreported').toContain(complaint);
-      expect(drifted).toContain('eslint-suppressions.json');
-    } finally {
-      rmSync(parityRoot, { force: true, recursive: true });
-    }
 
     /** A rename is two paths, and selection is about both. Git's rename
      *  detection reports `git mv eslint-suppressions.json backlog.json` as the

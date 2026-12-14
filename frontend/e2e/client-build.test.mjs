@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -249,7 +250,11 @@ test(
   },
 );
 
-const sandpackDist = path.join(root, 'client/node_modules/@codesandbox/sandpack-client/dist');
+const requireFromClient = createRequire(new URL('../client/package.json', import.meta.url));
+const requireFromSandpackReact = createRequire(
+  requireFromClient.resolve('@codesandbox/sandpack-react'),
+);
+const sandpackDist = path.dirname(requireFromSandpackReact.resolve('@codesandbox/sandpack-client'));
 
 test('console isolation targets only the pinned Sandpack static injection', async () => {
   const plugin = sandpackConsoleIsolation();

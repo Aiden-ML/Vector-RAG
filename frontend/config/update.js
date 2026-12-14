@@ -5,7 +5,6 @@ const { execSync } = require('child_process');
 const { askQuestion, isDockerRunning, deleteNodeModules, silentExit } = require('./helpers');
 
 const config = {
-  bun: process.argv.includes('-b'),
   local: process.argv.includes('-l'),
   docker: process.argv.includes('-d'),
   singleCompose: process.argv.includes('-s'),
@@ -66,7 +65,7 @@ async function validateDockerRunning() {
   );
 
   await validateDockerRunning();
-  const { docker, singleCompose, useSudo, skipGit, bun } = config;
+  const { docker, singleCompose, useSudo, skipGit } = config;
   const sudo = useSudo ? 'sudo ' : '';
   if (docker) {
     let pullHelp;
@@ -145,7 +144,7 @@ async function validateDockerRunning() {
 
     // Build client-side code
     console.purple('Building frontend...');
-    execSync(bun ? 'bun b:client' : 'npm run frontend', { stdio: 'inherit' });
+    execSync('npm run frontend', { stdio: 'inherit' });
   }
 
   let startCommand = 'npm run backend';

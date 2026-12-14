@@ -297,7 +297,7 @@ export function createCustomConfigLoader({
           return failSourceLoad(
             'Custom config file missing or YAML format invalid.\n\n' +
               'Check out the latest config file guide for configurable options and features.\n' +
-              'https://www.librechat.ai/docs/configuration/librechat_yaml\n\n',
+              'https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml\n\n',
             undefined,
             'info',
           );
@@ -362,7 +362,7 @@ export function createCustomConfigLoader({
             `- ${EImageOutputType.PNG}\n` +
             `- ${EImageOutputType.WEBP}\n\n` +
             'Refer to the latest config file guide for more information:\n' +
-            'https://www.librechat.ai/docs/configuration/librechat_yaml',
+            'https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml',
         );
       }
       if (
@@ -385,7 +385,7 @@ export function createCustomConfigLoader({
           logger.warn(
             '\nThe Speech-to-text and Text-to-speech configuration format has recently changed.\n' +
               "If you're getting this error, please refer to the latest documentation:\n\n" +
-              'https://www.librechat.ai/docs/configuration/stt_tts',
+              'https://github.com/Aiden-ML/Vector-RAG/blob/main/frontend/librechat.example.yaml',
           );
         }
 

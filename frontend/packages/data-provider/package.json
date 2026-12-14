@@ -28,20 +28,19 @@
     "typecheck": "node ../../scripts/typecheck.mts",
     "test": "jest --coverage --watch",
     "test:ci": "jest --coverage --ci --logHeapUsage",
-    "verify": "npm run test:ci",
-    "b:clean": "bun run rimraf dist",
-    "b:build": "bun run b:clean && bun run tsdown && bun run tsc -p tsconfig.build.json"
+    "verify": "npm run test:ci"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/data-provider"
   },
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "axios": "^1.21.0",
     "croner": "^10.0.1",

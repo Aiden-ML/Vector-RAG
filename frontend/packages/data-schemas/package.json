@@ -40,8 +40,6 @@
     "test": "jest --coverage --watch",
     "test:ci": "jest --coverage --ci",
     "verify": "npm run test:ci",
-    "b:clean": "bun run rimraf dist",
-    "b:build": "bun run b:clean && bun run tsdown",
     "test:contracts:favorites": "jest --config jest.favorite.config.mjs --coverage=false",
     "test:mutations:favorites": "cd ../.. && stryker run packages/data-schemas/stryker.config.mjs",
     "test:quality:favorites": "jest --config jest.favorite.config.mjs --coverage && node ../../scripts/crap.mts coverage/favorites/coverage-final.json src/methods/favorite.ts",
@@ -52,14 +50,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/LibreChat-AI/LibreChat"
+    "url": "https://github.com/Aiden-ML/Vector-RAG",
+    "directory": "frontend/packages/data-schemas"
   },
   "author": "",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/LibreChat-AI/LibreChat/issues"
+    "url": "https://github.com/Aiden-ML/Vector-RAG/issues"
   },
-  "homepage": "https://librechat.ai",
+  "homepage": "https://github.com/Aiden-ML/Vector-RAG#readme",
   "dependencies": {
     "mdast-util-directive": "^3.0.0",
     "mdast-util-from-markdown": "^2.0.1",

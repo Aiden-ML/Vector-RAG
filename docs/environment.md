@@ -45,7 +45,7 @@ uv run alembic upgrade head
 Start `uv run vector-api` and `uv run vector-worker` in separate terminals
 from `backend/`. Use the same environment file for both processes.
 
-Build the evaluation service from `backend/vendor/evaluation` in a separate Python environment. From that directory, run:
+Build the evaluation service from `backend/phoenix-evaluation` in a separate Python environment. From that directory, run:
 
 ```sh
 python -m venv .venv

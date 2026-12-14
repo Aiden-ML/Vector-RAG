@@ -2,13 +2,13 @@
 
 [English](third-party.md) · 简体中文
 
-网页应用基于 LibreChat，其[许可证](../frontend/LICENSE)随源码保留。
+Vector RAG 的网页应用和网关基于 LibreChat 修改开发。原版权声明和 [MIT 许可证](../frontend/LICENSE)随源码保留。
 
 Vector 使用 Agno 的 Agent 执行框架、Haystack 的异步管线、dlt 的增量采集和 Ragas 的评测数据类型。会话和工具编排、文档版本与引用、数据源同步规则及评分流程由 Vector 自己实现，入口见[后端架构](../backend/docs/ARCHITECTURE.md)。
 
 ## 评测服务
 
-评测中台基于 Arize Phoenix 23.0.0 开发，对应[上游提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)。仓库内的[服务源码](../backend/vendor/evaluation)包含 Vector 对评测助手的路由扩展，并保留上游的 [Elastic License 2.0 许可](../backend/vendor/evaluation/LICENSE)和[权利声明](../backend/vendor/evaluation/IP_NOTICE)。Compose 从这份源码构建 Python 服务，看板静态文件从同版本发布包提取并校验哈希。宿主机安装使用同一份源码，详见[环境指南](environment.zh-CN.md)。
+评测中台基于 Arize Phoenix 23.0.0 开发，对应[上游提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)。仓库内的[服务源码](../backend/phoenix-evaluation)包含 Vector 对评测助手的路由扩展，并保留上游的 [Elastic License 2.0 许可](../backend/phoenix-evaluation/LICENSE)和[权利声明](../backend/phoenix-evaluation/IP_NOTICE)。Compose 从这份源码构建 Python 服务，看板静态文件从同版本发布包提取并校验哈希。宿主机安装使用同一份源码，详见[环境指南](environment.zh-CN.md)。
 
 Langfuse 是可选的外部指标接收服务。其余依赖及对应版本见 Python 和 Node 锁文件。
 

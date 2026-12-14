@@ -374,9 +374,9 @@ describe('getOpenAIConfig', () => {
 
     expect(result.configOptions?.baseURL).toBe(reverseProxyUrl);
     expect(result.configOptions?.defaultHeaders).toMatchObject({
-      'HTTP-Referer': 'https://librechat.ai',
-      'X-Title': 'LibreChat',
-      'X-OpenRouter-Title': 'LibreChat',
+      'HTTP-Referer': 'https://github.com/Aiden-ML/Vector-RAG',
+      'X-Title': 'Vector RAG',
+      'X-OpenRouter-Title': 'Vector RAG',
       'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
     });
     expect(result.llmConfig.include_reasoning).toBe(true);
@@ -1190,9 +1190,9 @@ describe('getOpenAIConfig', () => {
       });
 
       expect(result.configOptions?.defaultHeaders).toEqual({
-        'HTTP-Referer': 'https://librechat.ai',
-        'X-Title': 'LibreChat',
-        'X-OpenRouter-Title': 'LibreChat',
+        'HTTP-Referer': 'https://github.com/Aiden-ML/Vector-RAG',
+        'X-Title': 'Vector RAG',
+        'X-OpenRouter-Title': 'Vector RAG',
         'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
         'X-Custom-Header': 'custom-value',
         Authorization: 'Bearer custom-token',
@@ -1771,8 +1771,8 @@ describe('getOpenAIConfig', () => {
         const clientOptions = {
           reverseProxyUrl: baseURL,
           headers: {
-            'HTTP-Referer': 'https://librechat.ai',
-            'X-Title': 'LibreChat',
+            'HTTP-Referer': 'https://github.com/Aiden-ML/Vector-RAG',
+            'X-Title': 'Vector RAG',
             Authorization: `Bearer ${apiKey}`,
           },
           addParams: {
@@ -1810,8 +1810,8 @@ describe('getOpenAIConfig', () => {
           repetition_penalty: 1.1,
         });
         expect(result.configOptions?.defaultHeaders).toMatchObject({
-          'HTTP-Referer': 'https://librechat.ai',
-          'X-Title': 'LibreChat',
+          'HTTP-Referer': 'https://github.com/Aiden-ML/Vector-RAG',
+          'X-Title': 'Vector RAG',
           Authorization: `Bearer ${apiKey}`,
         });
         expect(result.provider).toBe('openrouter');
@@ -1853,7 +1853,7 @@ describe('getOpenAIConfig', () => {
         });
         expect(result.configOptions?.baseURL).toBe(baseURL);
         expect(result.configOptions?.defaultHeaders).toMatchObject({
-          'X-OpenRouter-Title': 'LibreChat',
+          'X-OpenRouter-Title': 'Vector RAG',
           Authorization: `Bearer ${apiKey}`,
         });
         expect(result.provider).toBe('openrouter');
