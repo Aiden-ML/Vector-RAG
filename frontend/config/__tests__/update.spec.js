@@ -199,13 +199,10 @@ describe('Docker updater', () => {
     expect(commands).toEqual(['docker info']);
   });
 
-  it.each([
-    [[], 'npm run frontend'],
-    [['-b'], 'bun b:client'],
-  ])('keeps local reinstalls free of Docker commands: %j', async (flags, build) => {
-    const { commands, completion } = runUpdater(['-l', '-g', ...flags]);
+  it('uses npm for local reinstalls without calling Docker', async () => {
+    const { commands, completion } = runUpdater(['-l', '-g']);
     await completion;
 
-    expect(commands).toEqual(['npm cache clean --force', 'npm ci', build]);
+    expect(commands).toEqual(['npm cache clean --force', 'npm ci', 'npm run frontend']);
   });
 });

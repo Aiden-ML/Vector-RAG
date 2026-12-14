@@ -33,10 +33,8 @@
   ],
   "scripts": {
     "clean": "rimraf dist",
-    "b:clean": "bun run rimraf dist",
     "build": "npm run clean && tsdown",
     "build:dev": "npm run clean && NODE_ENV=development tsdown",
-    "b:build": "bun run b:clean && bun run tsdown",
     "build:watch": "tsdown --watch",
     "typecheck": "node ../../scripts/typecheck.mts",
     "dev": "tsdown --watch",
