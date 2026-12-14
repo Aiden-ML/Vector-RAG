@@ -12,7 +12,7 @@ from ..core.embeddings import DENSE_DIMENSIONS
 from ..core.errors import VectorError
 from ..platform import Platform
 from .citations import VectorCitationVerifier, VectorPromptBuilder
-from .clients import VectorLLMClient, VectorRerankClient
+from .clients import RerankOverride, VectorLLMClient, VectorRerankClient, use_rerank_override
 from .components import (
     VectorQdrantHybridRetriever,
     VectorQueryRewriter,
@@ -147,41 +147,76 @@ class VectorRAGService:
             current = current.__cause__ or current.__context__
         return None
 
+    async def _load_user_rerank_override(self, user_id: str) -> RerankOverride | None:
+        from sqlalchemy import select
+
+        from ..models import UserModel
+
+        try:
+            async with self._platform.sessions() as session:
+                item = await session.scalar(
+                    select(UserModel).where(
+                        UserModel.user_id == user_id, UserModel.provider_id.startswith("rerank:")
+                    )
+                )
+                if item is None:
+                    return None
+                raw_key = (
+                    self._platform.cipher.decrypt(item.encrypted_api_key)
+                    .get_secret_value()
+                    .strip()
+                    if item.encrypted_api_key
+                    else ""
+                )
+                extra = item.extra or {}
+                return RerankOverride(
+                    base_url=item.base_url,
+                    api_key=raw_key,
+                    model=item.model_id,
+                    protocol=str(extra.get("rerank_protocol", "auto")),
+                )
+        except Exception:
+            return None
+
     async def search(
         self, user_id: str, request: VectorSearchRequest, *, _emit_trace: bool = True
     ) -> VectorSearchResponse:
         """只在已认证账户有权访问的范围内运行检索。"""
         started = perf_counter()
+        rerank_override = (
+            await self._load_user_rerank_override(user_id) if request.use_rerank else None
+        )
         try:
-            outputs = await self._pipeline.run_async(
-                data={
-                    "rewriter": {
-                        "query": request.query.strip(),
-                        "rewrite_query": request.rewrite_query,
+            with use_rerank_override(rerank_override):
+                outputs = await self._pipeline.run_async(
+                    data={
+                        "rewriter": {
+                            "query": request.query.strip(),
+                            "rewrite_query": request.rewrite_query,
+                        },
+                        "retriever": {
+                            "user_id": user_id,
+                            "mode": request.mode,
+                            "candidate_k": request.candidate_k,
+                            "hybrid_prefetch_k": request.hybrid_prefetch_k,
+                            "filters": request.filters,
+                            "graph_query": request.query,
+                            "graph_options": request.graph_options,
+                            "graph_candidate_k": request.graph_candidate_k,
+                            "use_rerank": request.use_rerank,
+                        },
+                        "hydrator": {
+                            "user_id": user_id,
+                            "include_parent": request.include_parent,
+                        },
+                        "reranker": {
+                            "top_k": request.top_k,
+                            "use_rerank": request.use_rerank,
+                            "min_score": request.min_score,
+                        },
                     },
-                    "retriever": {
-                        "user_id": user_id,
-                        "mode": request.mode,
-                        "candidate_k": request.candidate_k,
-                        "hybrid_prefetch_k": request.hybrid_prefetch_k,
-                        "filters": request.filters,
-                        "graph_query": request.query,
-                        "graph_options": request.graph_options,
-                        "graph_candidate_k": request.graph_candidate_k,
-                        "use_rerank": request.use_rerank,
-                    },
-                    "hydrator": {
-                        "user_id": user_id,
-                        "include_parent": request.include_parent,
-                    },
-                    "reranker": {
-                        "top_k": request.top_k,
-                        "use_rerank": request.use_rerank,
-                        "min_score": request.min_score,
-                    },
-                },
-                include_outputs_from={"rewriter", "retriever", "hydrator", "reranker"},
-            )
+                    include_outputs_from={"rewriter", "retriever", "hydrator", "reranker"},
+                )
         except Exception as exc:
             vector_err = self._unwrap_vector_error(exc)
             if vector_err is not None:
@@ -198,6 +233,14 @@ class VectorRAGService:
 
         evidences = self._to_evidences(reranker_out["documents"])
         warnings = [*rewriter_out["warnings"], *reranker_out["warnings"]]
+        # 拒答阈值只比较最高精排分。保留整组上下文，避免丢失多段证据。
+        threshold = self._platform.settings.rerank_abstention_threshold
+        if threshold is not None and request.use_rerank and hydrator_out["visible_count"]:
+            if not reranker_out["rerank_applied"]:
+                raise VectorError("rerank_unavailable", "无法取得精排分数进行拒答判断", 503)
+            if evidences and evidences[0].rerank_score < threshold:
+                evidences = []
+                warnings.append("below_rerank_threshold")
         trace = VectorRetrievalTrace(
             original_query=request.query.strip(),
             effective_query=rewriter_out["effective_query"],
@@ -309,6 +352,9 @@ class VectorRAGService:
             raise
         spans = build_rag_spans(retrieval.trace)
         if not retrieval.evidences:
+            empty_warnings = list(retrieval.warnings)
+            if "below_rerank_threshold" not in empty_warnings:
+                empty_warnings.append("no_visible_evidence")
             empty_answer = (
                 "INSUFFICIENT"
                 if request.answer_mode == "verify_claim"
@@ -330,7 +376,7 @@ class VectorRAGService:
                     valid_citations=0,
                     invalid_citations=0,
                 ),
-                warnings=[*retrieval.warnings, "no_visible_evidence"],
+                warnings=empty_warnings,
             )
             return VectorAnswerResponse(
                 status="insufficient_evidence",
@@ -342,7 +388,7 @@ class VectorRAGService:
                 evidences=[],
                 trace=retrieval.trace,
                 usage=VectorTokenUsage(),
-                warnings=[*retrieval.warnings, "no_visible_evidence"],
+                warnings=empty_warnings,
             )
 
         llm_started = perf_counter()
@@ -536,6 +582,9 @@ class VectorRAGService:
             },
         )
         if not retrieval.evidences:
+            empty_warnings = list(retrieval.warnings)
+            if "below_rerank_threshold" not in empty_warnings:
+                empty_warnings.append("no_visible_evidence")
             total_ms = round(1000 * (perf_counter() - started))
             await self._platform.telemetry.record_trace(
                 user_id=user_id,
@@ -552,7 +601,7 @@ class VectorRAGService:
                     valid_citations=0,
                     invalid_citations=0,
                 ),
-                warnings=[*retrieval.warnings, "no_visible_evidence"],
+                warnings=empty_warnings,
             )
             yield _sse_event(
                 "final",
@@ -566,7 +615,7 @@ class VectorRAGService:
                     evidences=[],
                     trace=retrieval.trace,
                     usage=VectorTokenUsage(),
-                    warnings=[*retrieval.warnings, "no_visible_evidence"],
+                    warnings=empty_warnings,
                 ).model_dump(mode="json"),
             )
             return

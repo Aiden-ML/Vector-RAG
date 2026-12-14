@@ -192,3 +192,40 @@ async def test_parent_evidence_is_verified_once():
     )
     assert result.evidence.content == second.content
     assert result.evidence.parent_content is None
+
+
+def test_nli_label_indices_detects_three_class_config():
+    from vector_rag.rag.fact_model import _nli_label_indices
+
+    assert _nli_label_indices(
+        {"id2label": {"0": "entailment", "1": "neutral", "2": "contradiction"}}
+    ) == (2, 1, 0)
+    assert _nli_label_indices({"id2label": {"0": "LABEL_0", "1": "LABEL_1"}}) is None
+
+
+def test_nli_backend_enforces_confidence_floor_and_scores_sentences(tmp_path):
+    from vector_rag.rag.fact_model import FactModel
+
+    model = FactModel(tmp_path, "cpu")
+    model._backend = "nli"
+    model._nli_indices = (2, 1, 0)
+
+    # 低置信度非中性样本（如 0.47 反驳 / 0.34 中性 / 0.19 支持）应收敛为证据不足，且跳过逐句打分。
+    calls = []
+
+    def fake_low_conf(pairs):
+        calls.append(pairs)
+        return [[0.47, 0.34, 0.19]]
+
+    model._nli_probs = fake_low_conf
+    probs, scores = model._predict_nli("某项未证实说法", "标题", ["第一句。", "第二句。"])
+    assert len(calls) == 1
+    assert probs.index(max(probs)) == 1
+    assert scores == [0.0, 0.0]
+
+    # 高置信度反驳样本应返回 CONTRADICT 概率与逐句反证分数。
+    responses = iter([[[0.92, 0.05, 0.03]], [[0.10, 0.80, 0.10], [0.88, 0.08, 0.04]]])
+    model._nli_probs = lambda pairs: next(responses)
+    probs, scores = model._predict_nli("影片在2018年首次获奖。", "获奖记录", ["2015年首映。", "2020年首次获奖。"])
+    assert probs == [0.92, 0.05, 0.03]
+    assert scores == [0.10, 0.88]

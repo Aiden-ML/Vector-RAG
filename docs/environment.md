@@ -55,7 +55,11 @@
 
 已有知识库时，先停止两个旧进程，用上述配置在 `backend` 运行 `uv run --extra bge-m3 vector-migrate-index`，迁移完成后再启动 API 和 Worker。迁移从已索引切片的文本生成新向量并保留原集合。切换之后的新写入只进入新集合。需要原有图实体的语义向量时，重新发布相关文档生成当前模型的实体向量。
 
-将 `VRAG_RERANK_BASE_URL` 和 `VRAG_RERANK_API_KEY` 指向实际运行的精排端点，默认请求 `Qwen/Qwen3-Reranker-0.6B`。调用搜索时开启 `use_rerank`。每个 API 进程默认只并发一次精排，`VRAG_RERANK_CONCURRENCY` 允许设为 1 或 2。事实模型按进程串行推理。
+将 `VRAG_RERANK_BASE_URL` 和 `VRAG_RERANK_API_KEY` 指向实际运行的精排端点，默认请求本地轻量 `Qwen/Qwen3-Reranker-0.6B`（普通设备零压力运行）。客户端自动兼容 OpenAI/Jina `/rerank` 协议与阿里云百炼 DashScope 原生 `/text-rerank` 协议（如 `qwen3.7-text-rerank`）。登录工作台后，也可在 **设置 → 模型 → Reranker** 中按账户可视化配置外部云端重排 API、探测可用 Rerank 模型列表、测试连通并热切换，随时一键恢复本地默认。调用搜索时开启 `use_rerank`。每个 API 进程默认只并发一次精排，`VRAG_RERANK_CONCURRENCY` 允许设为 1 或 2。事实模型支持通用中英文三分类 NLI 模型（如 `mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`）及 Longformer 检查点，按进程串行推理。
+
+需要按整组检索结果拒答时，将 `VRAG_RERANK_ABSTENTION_THRESHOLD` 设为有限数值。仅在请求启用精排时生效，默认关闭。最高精排分低于阈值会返回空证据和 `below_rerank_threshold`，等于阈值时放行。精排不可用时返回 HTTP 503。请求参数 `min_score` 仍用于逐条过滤。
+
+用独立标注集校准。若允许在 100 道有证据的校准题中误拒最多 5 道，将每题最高精排分从低到高排列，取第 6 个值。固定阈值后，在留出的题目中分别检查误拒率和证据不足拦截率。语料、模型或分数归一化方式变化后需要重新校准。高相关性本身无法证明证据充足。
 
 ## 启用文档自动建图
 
