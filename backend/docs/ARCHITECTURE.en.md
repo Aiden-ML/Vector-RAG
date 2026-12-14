@@ -28,7 +28,7 @@ uv run alembic upgrade head
 
 Store the generated key in `VRAG_FERNET_KEY`. Start `uv run vector-api` and `uv run vector-worker` separately. They share PostgreSQL, Qdrant, and the originals directory. The API defaults to `127.0.0.1:8000` with OpenAPI at `/docs`. With `docker compose --profile app up -d --build`, migrations complete before the non-root API and Worker start.
 
-The gateway checks evaluation service readiness when the dashboard opens. The service migrates its database on startup. Back up the `phoenixdata` volume before upgrading, test migrations on a copy, and use the pre-upgrade backup when rolling back. See the [environment guide](../../docs/environment.md) for host routing, collector configuration, authenticated deployment, and assistant model routing. The assistant keeps its conversation in the evaluation service and selects from the account's shared Vector model list. The Vector API accesses provider credentials.
+The gateway checks evaluation service readiness when the dashboard opens. The service migrates its database on startup. Back up the `phoenixdata` volume before upgrading, test migrations on a copy, and use the pre-upgrade backup when rolling back. See the [environment guide](../../docs/environment.en.md) for host routing, collector configuration, authenticated deployment, and assistant model routing. The assistant keeps its conversation in the evaluation service and selects from the account's shared Vector model list. The Vector API accesses provider credentials.
 
 External database probes, queries, and sync jobs open connections for each operation. Agent turns open the explicitly selected MCP sessions and close them at the end. The external host manages the MCP process. The web gateway MCP configuration supports `startup: false` to skip startup probing.
 
@@ -111,9 +111,9 @@ Batch evaluation scores retrieval rank, answer similarity, refusal behavior, and
 
 Share the evaluation service settings across the API and Worker. Configure `VRAG_PHOENIX_API_URL`, the optional `VRAG_PHOENIX_API_KEY`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and `VRAG_PHOENIX_EVAL_OWNER`. Apply migrations before upgrading. Shared deployments need access controls on the evaluation service because experiments contain answers.
 
-A dataset example stores `input.question` and `output.expected_answer`. Refusal tests use `metadata.expect_refusal=true`. An authorized request pins the dataset version, the Worker runs the Agent, and the evaluation service stores outputs and scores. Vector stores job state and the experiment ID for retries. See the [regression walkthrough](../../examples/README.md#run-a-regression-through-vector).
+A dataset example stores `input.question` and `output.expected_answer`. Refusal tests use `metadata.expect_refusal=true`. An authorized request pins the dataset version, the Worker runs the Agent, and the evaluation service stores outputs and scores. Vector stores job state and the experiment ID for retries. See the [regression walkthrough](../../examples/README.en.md#run-a-regression-through-vector).
 
-The [optional metrics relay](../../docs/environment.md#enable-external-metrics-export) uses the dashboard's saved connection to send run timing, status, and counts. The evaluation service continues to provide full traces and internal regression experiments.
+The [optional metrics relay](../../docs/environment.en.md#enable-external-metrics-export) uses the dashboard's saved connection to send run timing, status, and counts. The evaluation service continues to provide full traces and internal regression experiments.
 
 ## Data-to-retrieval contract
 

@@ -30,4 +30,4 @@ uv run pytest -v
 uv run python demo/run_full_demo.py
 ```
 
-Use disposable database services. See the [integration setup](../../tests/integration/README.md) for prerequisites.
+Use disposable database services. See the [integration setup](../../tests/integration/README.en.md) for prerequisites.
