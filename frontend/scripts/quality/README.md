@@ -1,7 +1,8 @@
-# Pull request quality reports
+# Local change-quality reports
 
-PR commands and manual runs report change risk for changed lines and added or edited
-functions in `packages/data-schemas`, `packages/api`, and the backend `api` folder.
+The local runner reports change risk for changed lines and functions in
+`packages/data-schemas`, `packages/api`, and the backend `api` folder.
+Vector RAG runs this tooling manually; pull request comments do not launch reports.
 Mutation testing is experimental. It mutates changed code in `packages/data-schemas` only. Support for more scopes is planned.
 Only workspaces with changed source get report jobs. PR updates do not start source
 reports. PostgreSQL contract and readiness tests still run automatically for changes
@@ -81,15 +82,7 @@ means a mutated program timed out; Stryker counts that mutation as detected.
    Cognitive complexity comes from the published `sonarjs/cognitive-complexity` rule.
    It is a separate score and does not replace CC in the CRAP formula.
 
-Reports compare the PR head with its merge base. They do not measure the synthetic
-GitHub merge commit. Application source and test dependencies come from the PR head.
-Quality tooling and the combined-report job use the workflow revision, so older PR
-heads do not need to contain the tooling scripts. Jobs that execute PR code have read-only permissions and need no secrets. Separate
-jobs accept commands and publish comments and the merge status. They use trusted
-workflow code and do not install PR dependencies. The comment publisher downloads only the
-small findings file and validates it before use; it never opens the full reports.
-Reports appear in the Actions job summary and in the `quality-report` artifact (see
-[Report comment and artifact](#report-comment-and-artifact)).
+Reports compare the checkout with its merge base.
 
 The selector knows these source owners: `api`, `client`, `packages/api`, `packages/data-provider`,
 `packages/data-schemas`, `packages/client`, and `packages/chat`. Each uses its own Jest
@@ -111,18 +104,14 @@ From the repository root, after `npm ci` and `npm run build:packages`:
 node scripts/quality/changes.mts --base origin/dev
 node scripts/quality/run.mts --base origin/dev --workspace data-schemas --check risk
 node scripts/quality/run.mts --base origin/dev --workspace data-schemas --check mutation
-# Run one of the four CI shards (indices 1 through 4).
+# Run one of the four local mutation shards (indices 1 through 4).
 node scripts/quality/run.mts --base origin/dev --workspace data-schemas --check mutation --shard 1
 node --test scripts/crap.test.mts scripts/quality/*.test.mts
 ```
 
-The default command scope is `all`: change risk for `data-schemas`, `api` (`packages/api`),
-and `server` (the backend `api` folder). A mixed change can run three risk jobs and
-four data-schemas mutation shards. API-only or backend-only changes run no mutation jobs.
-Manual `workflow_dispatch` runs can choose `risk`, `mutation`, or `both`, use `all`
-or a comma-separated scope list, and set static mutants on or off. Mutation testing
-stays limited to data-schemas in all cases. The selection summary
-lists risk workspaces, mutation workspaces, and workspaces outside the scope.
+Select a workspace and check in the local command. Change risk supports
+`data-schemas`, `api` (`packages/api`), and `server` (the backend `api` folder).
+Mutation testing uses the `data-schemas` workspace.
 Related Jest tests supply coverage for the changed files. Coverage uses each
 workspace's existing worker count and memory recycling. API Redis integration
 suites run separately with Redis enabled, using the same groups and serial lanes
@@ -160,80 +149,9 @@ ones, once for each state, reason, and evidence scope; a group of more than 5 fi
 collapsed. Each uncovered changed-line range in the test-gap section
 is a fenced code block of up to 8 lines, with each line cut at 160 characters.
 
-## PR commands and merge decision
+## Report files
 
-A user with repository write access, or a trusted bot account matched by exact login and ID
-in `comment.mts`, can post one of these commands as a new PR conversation comment. Edited
-comments do not start or change a request.
-The bot adds an eyes reaction to valid commands from authorized users. This includes
-ignore and duplicate requests. If GitHub cannot add the reaction, processing continues.
-
-```text
-/quality risk scopes=data-schemas,api,server
-/quality mutation scopes=data-schemas static=off
-/quality check-all
-/quality check-all scopes=data-schemas static=on
-/quality ignore
-```
-
-`scopes` defaults to `all`. `static` defaults to `off` and only affects mutation
-runs. `all` means the supported scopes for the chosen check. Risk supports
-`data-schemas`, `api` (`packages/api`), and `server` (the backend `api` folder).
-Mutation supports only `data-schemas`. A `check-all` request runs both checks. It uses the selected scopes
-for risk and includes mutation only when `data-schemas` is selected.
-`/quality both` remains an alias for `/quality check-all`. The manual workflow and
-local runner also default to static mutants off.
-Unknown scopes, duplicate options, and invalid values are rejected before work starts.
-
-One accepted request can run per PR. Repeating the same effective command for the
-same commit while it runs returns its existing link. Different valid options cancel
-the previous request before new report jobs start. A finished request can be repeated.
-Validation and the repository write-access check happen before cancellation.
-Invalid commands and unauthorized users leave the current run and gate unchanged.
-Cancellation only targets accepted comment requests from this repository and PR.
-Other PRs, unrelated workflows, tooling verification, and standalone manual runs
-are not cancelled by a request.
-
-The bot records the exact PR head and base commits when it accepts a request.
-One bot comment, edited in place, holds the request and its report. It updates after selection
-and tooling verification, then again when the workflow ends. An ignore request shows only the
-verdict, commit, requester, and check. The comment layout is in
-[Report comment and artifact](#report-comment-and-artifact). Job rows show change risk, then
-mutation shards 1 to 4, then the mutation report, each in scope order (`data-schemas`, `api`,
-`server`). The comment footer states which outcomes close the gate. Mutation logs provide the
-detailed 30-second progress updates.
-A failed or cancelled workflow is shown as such. A new PR commit cancels old-commit work and marks earlier
-request comments outdated. The current request can be rerun with its original
-commit and options. Reruns of superseded requests or older commits are stopped.
-Post a new command to measure the current commit or use different options.
-
-`Quality decision` is a commit status. It waits for an explicit decision on each
-new PR head; it does not keep a runner idle. The latest accepted request for that
-commit owns the status:
-
-4. A selected run clears the gate only after the workflow succeeds. A successful
-   empty selection also clears it. Low scores remain advisory.
-5. The gate stays closed unless the workflow, source selection, tooling verification, and
-   every report job succeed. A report job fails on a failed test in its workspace's own Jest
-   run, a tool error, a job timeout, or an incomplete mutation report, including a mutation
-   shard that reaches its execution budget. A cancelled workflow also keeps the gate closed.
-   A change-risk file marked incomplete or unavailable, for example by a failed `api/`
-   source-alias suite, does not close the gate. Retry the run or make a new explicit decision.
-6. `/quality ignore` cancels active quality work, then clears the gate and records
-   who chose to skip the checks. An older run finishing cannot replace it.
-7. A new accepted run makes the gate wait again. A duplicate active command does
-   not change it. A new commit requires a new request or a new ignore decision.
-   Manual workflow dispatches do not count as explicit comment decisions.
-
-Request admission and status publication share one queued concurrency group per PR. Each reads the latest
-head and decisions before it writes. This prevents an older result from reopening
-the gate after a newer request has made it pending.
-
-## Report comment and artifact
-
-The `Quality report` job runs after the report jobs, also when one of them failed. It downloads
-the intermediate `quality-internal-*` artifacts of the run, reads them as data only, and uploads
-one `quality-report` artifact (retention 14 days):
+`bundle.mts` assembles the report files in the selected output directory:
 
 ```text
 quality-report/
@@ -244,10 +162,7 @@ quality-report/
 └── mutation/data-schemas.{json,html,md}  # merged Stryker JSON, HTML viewer, mutation report
 ```
 
-Agents and scripts read `findings.json` first, then `report.md`, and open `risk/` or `mutation/`
-for full detail. The intermediate artifacts (`quality-internal-risk-*`,
-`quality-internal-mutation-*`, `quality-internal-findings`) are kept for 1 day and are not
-linked from the comment. A rerun of failed jobs more than one day later cannot reuse them.
+Start with `findings.json` or `report.md`, and open `risk/` or `mutation/` for details.
 
 `findings.json` has one section per selected workspace. A missing or invalid workspace report
 becomes an `unavailable` section; the bundle does not fail for it. When a change-risk job fails
@@ -268,62 +183,9 @@ report. Each has at most 12 lines, each line cut at 160 characters; a longer spa
 The writer cuts lists from their low-priority tail until the file is at most 1 MB and records the
 number cut in each section's `omitted` field.
 
-The comment shows, in this order:
-
-1. The verdict: `Gate: open`, `Gate: pending`, or `Gate: closed` with the jobs that block it.
-   The status line and request facts follow.
-2. **Change risk**: a one-line takeaway, one summary row per workspace, then the failing tests
-   of a `failed` workspace (folded, suite path and test name; the row reads
-   `failed: N tests failed`), the incomplete or unavailable files (folded), the changed lines with no test (one folded block per file, with
-   links to the tested commit), and the refactor hints, highest CRAP first. The takeaway gives
-   the total of changed lines with no test and the changed function with the highest CRAP (name,
-   link, CRAP, coverage). When a workspace report is unavailable or failed, or a file has no reliable
-   coverage, it says the data is incomplete instead; with nothing to report it is left out.
-   The repository variable `QUALITY_REFACTOR_HINTS` sets how many hints show in the table: an
-   integer from 0 to 100, default 10. The folded list after it holds only the functions with a
-   CRAP of at least `QUALITY_CRAP_THRESHOLD`: an integer from 0 to 10,000, default 30. A last
-   line counts the functions below the threshold (or cut for size), which are in `report.md`.
-   For either variable, any other value logs a warning and uses the default. `report.md` folds
-   every remaining function. The CRAP formula follows the table.
-3. **Mutation testing**: a one-line takeaway, one summary row with the status counts and scores,
-   then the survivors grouped by file and line. The takeaway gives the survivor total and the
-   file with the most survivors; a partial or unavailable run, or survivors omitted from the
-   findings file, makes it say the data is incomplete, and with no survivors it is left out.
-   Each file is folded. Each line has a link (`Line N` or `Lines N-M`), its risk tags, and its
-   survivor count, then one fenced `diff` block: the source lines the mutant spans, prefixed
-   `-`, then the same lines with the mutation applied, prefixed `+`. When a line has more than
-   one survivor, a `@@ <mutator> @@` line comes before each one, and a survivor that spans other
-   lines repeats its own `-` lines. The comment shows the 3 highest-ranked survivors of a line,
-   then `N more survivors on this line in report.md`; `report.md` shows all of them. Lines follow
-   the survivor rank. The
-   no-coverage ranges and the invalid mutants are folded. An invalid mutant shows the first
-   line of its error, with the runner checkout and Stryker sandbox prefixes removed.
-4. The job table (folded when the run is complete), an **All data** link to the
-   `quality-report` artifact, and the run page link.
-
-A comment holds at most 65,536 characters. The fixed parts are never cut. The lists share the
-remaining space: a list that fits an equal share shows in full and gives the rest to the other
-lists; the others are cut by rank and end with `N more <items> in report.md`.
-
-The publisher in `quality-decision.yml` never checks out or runs PR code. It reads report data
-only when all of these are true:
-
-- The run is complete and the `Quality report` job's `Upload report findings` step succeeded.
-  The **All data** link needs its `Upload quality report` step to succeed. A same-named
-  artifact from a job that runs PR code therefore cannot stand in for either.
-- The `quality-internal-findings` artifact contains exactly one regular `findings.json` file of
-  at most 1 MB.
-- The file passes strict validation: exact keys, types, integer ranges, enum values, safe
-  relative paths, and text length caps.
-- Its repository, PR, base, and head match the bot's request record, and the PR head has not
-  moved since the run.
-
-If a check fails, the comment says why and shows no report sections. All artifact text is
-treated as untrusted. Code, paths, and reasons appear only in code spans or fenced code blocks
-with a fence longer than any backtick run in the text, so they cannot add Markdown, HTML, or
-mentions. Text in `<summary>` is HTML-escaped. Links are built from the server URL, the
-repository, the tested commit, and a percent-encoded path. Scores and risk levels never change
-the `Quality decision` outcome.
+The Markdown report presents change risk by workspace and mutation survivors
+by file and line. It includes the reasons for incomplete results and the
+coverage gaps found in the changed code.
 
 ## Mutation report
 
@@ -419,27 +281,6 @@ safe for concurrent writers. Reusing results safely would need a cache keyed and
 per exact head commit, which removes most of the reuse incremental mode offers in a
 comment-triggered workflow where most requests are for a commit that has never run before.
 Each run stays a full run.
-
-## Activation
-
-The command and completion workflows must reach the repository default branch
-(`main`) before GitHub can run their `issue_comment` and `workflow_run` triggers.
-Merging this PR into `dev` alone does not activate those triggers. Follow the normal
-`dev` to `main` promotion; do not backport the workflows separately.
-
-After live command tests pass, an administrator can add `Quality decision` as a
-required status in the target branch's protection rule or ruleset. Select GitHub
-Actions as its expected source. The status alone does not block merging until that
-rule exists. The activation work remains part of PR #18025. Source reports now
-require an explicit command or manual dispatch. Tooling verification remains
-automatic for changes to the quality scripts, workflows, and dependencies.
-
-Live checks must cover a successful selected run, `static=off`, an invalid command,
-a requester without write access, `/quality ignore`, cancellation, a failed test,
-a newer commit during a run, and a rerun of an older commit. Confirm that comments
-update in place and that only the current commit's latest decision clears the gate.
-Also confirm that duplicate requests reuse their run and that replacements never
-cancel another PR, unrelated CI, or standalone manual runs.
 
 Rule sources:
 

@@ -1,2 +1,13 @@
 /backend/phoenix-evaluation/src/phoenix/__generated__/** linguist-generated=true
 /backend/phoenix-evaluation/src/phoenix/trace/gen_ai/__generated__/** linguist-generated=true
+
+# Language statistics describe application source. Tests and tooling stay tracked.
+/backend/tests/** -linguist-detectable
+/tests/** -linguist-detectable
+/frontend/e2e/** -linguist-detectable
+/frontend/scripts/** -linguist-detectable
+/frontend/**/__tests__/** -linguist-detectable
+/frontend/**/__mocks__/** -linguist-detectable
+/frontend/**/*.spec.* -linguist-detectable
+/frontend/**/*.test.* -linguist-detectable
+/frontend/**/*.bench.* -linguist-detectable
