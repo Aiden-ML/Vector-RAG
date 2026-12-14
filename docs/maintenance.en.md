@@ -1,33 +1,38 @@
-# Maintenance and release
+# Maintenance and Release
 
 [简体中文](maintenance.md) · **English**
-## Check services
+
+## Service health checks
 
 ```sh
 docker compose --profile app ps
-docker compose logs --tail 100 web api worker phoenix
+docker compose logs --tail 100 web api worker
 curl --fail http://127.0.0.1:3080/health
 curl --fail http://127.0.0.1:8000/health/ready
 ```
 
-Keep the gateway, Vector API, worker, storage services, and the evaluation service running
-with the application. If the API is still starting, check database migration,
-the worker, and Qdrant. If the evaluation workspace is unavailable, check
-the evaluation service health and the gateway's `PHOENIX_URL`.
+Keep the web gateway, Vector API, background worker, data stores (MongoDB, PostgreSQL, Qdrant) running together:
+- **API stuck starting or returning HTTP 503:** Check Alembic migration logs, PostgreSQL and Qdrant reachability, and worker container logs.
+- **Evaluation workspace unavailable:** Check the Vector API and migration logs. If an experiment stays pending, check the worker and its PostgreSQL connection.
+- **External databases and MCP servers:** Vector opens external database connections only during probes, read-only queries, or sync jobs, and opens external MCP sessions only for the active Agent turn. Remote database and MCP server processes are managed by their own hosts.
 
-Vector opens connections to external databases for a probe, query, or sync
-and closes them when the operation ends. An Agent turn opens the requested
-MCP sessions and closes them when the turn ends. The remote operators
-control the database and MCP server processes.
+## Backups and recovery drills
 
-## Protect data
+### Upgrade the Vector search index
 
-Back up MongoDB, PostgreSQL, Qdrant, original documents, and the evaluation service data. Store the signing and encryption keys independently from backups. Restore to an isolated deployment and confirm that a test account can open data and render a trace. Keep Compose volumes when you stop or update the service.
+If an existing deployment has indexed documents, stop the old API and worker before the upgrade. Back up PostgreSQL, Qdrant and the original documents. Keep the data stores running and run `vector-migrate-index` using the new backend environment. For Compose, use `docker compose --profile app run --rm --no-deps --build api vector-migrate-index`. The migration copies the existing dense and sparse vectors without calling the embedding model and preserves logical chunk IDs, versions and visibility metadata. The new API and worker can start after the migration verifies the active index.
 
-## Release
+Keep the previous index as a rollback copy through acceptance. The new deployment only queries and writes `vector_chunks`. Back up before cleanup. A fresh deployment creates its index on startup.
 
-1. Freeze the candidate and review tracked changes for credentials and generated data.
-2. Run the [delivery checks](../tests/README.en.md) and the [guided demo](../examples/README.en.md).
-3. Check the published source and third-party notices.
-4. Record the commit and any unverified integration in the release notes.
-5. Publish a GitHub pre-release after the candidate reaches `main`.
+Back up MongoDB, PostgreSQL, Qdrant volumes, and original documents in `data/originals`. Evaluation datasets, traces, and runs are in PostgreSQL.
+
+- **Separate key custody:** Store signing keys (`JWT_SECRET`, `VRAG_JWT_SECRET`) and encryption keys (`CREDS_KEY`, `VRAG_FERNET_KEY`) separately from data backups; encrypted database DSNs and saved model API keys cannot be recovered without the original keys.
+- **Restore verification:** Periodically restore backups into an isolated environment and verify with a test account that knowledge search, database connections, and trace rendering work as expected. Preserve Compose volumes when stopping or updating containers (avoid `docker compose down -v`).
+
+## Release checklist
+
+1. Freeze the release candidate and audit tracked files to ensure no credentials, private keys, or generated artifacts are committed.
+2. Run the suites in the [test catalog](../tests/README.en.md) and walk through the [guided demo](../examples/README.en.md).
+3. Verify distributed sources against [third-party notices](third-party.en.md).
+4. Record the target commit SHA and any external integrations requiring customer-supplied credentials in the [release notes](release-notes.en.md).
+5. Merge the candidate into `main` and publish the GitHub pre-release.

@@ -1,40 +1,41 @@
-# Guided Vector RAG demo
+# Guided Vector RAG Demo
 
 [简体中文](README.md) · **English**
-Start the demo with the [root quick start](../README.en.md). Use a new local account and the fixtures in this directory. The database and SAP fixture contain fictional data.
 
-| Step | Action | Expected result |
+Start the stack with [Run the local demo](../README.en.md#run-the-local-demo), register a local demo account, and walk through the workflows below using the disposable fixtures in this directory (both the order database and SAP service serve synthetic data):
+
+| Step | Action | Expected outcome |
 | --- | --- | --- |
-| 1. Account | At `http://127.0.0.1:3080`, register and sign in with a local demo account. In Account → Security, set up an authenticator or three recovery questions. Use Forgot password with the demo account. | Workspace opens. Recovery verifies identity before it shows the new-password page. |
-| 2. Chat | Add an OpenAI-compatible model in Settings → Models. Use base URL `http://demo-model:18990/v1` and fixture key `vector-demo-model`. Test the connection, select `vector-demo-chat`, and set it as the default. Ask a short question. | The connection test lists the demo model, and the composer streams a response from it. A real provider can replace the fixture for a model-quality demonstration. |
-| 3. Knowledge base | Create a knowledge base, upload [order-policy.md](fixtures/order-policy.md), and wait for indexing. Attach the knowledge base and ask “What approval is required for SO-1042?” | Retrieval finds the USD 1,000 rule and the answer can cite the source. Inspect the retrieved document and citation. |
-| 4. Database | Add the PostgreSQL example connection and select `public.orders`. Probe schema, start a sync, and query `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`. | The source exposes one matching order, with status `awaiting_approval` and amount USD 1,200. |
-| 5. Agent and skill | Open the Vector Agent workspace and bind the demo knowledge base and database. Select the built-in `sql-analytics` Skill. Ask “Look up SO-1042 in the database and find the approval policy.” | Inspect the selected assets, tool steps, and citations. Use [order-review](skills/order-review/SKILL.md) as a template for an additional Skill. |
-| 6. SAP MCP | Start a new Agent turn with `/mcp:sap-demo Look up SO-1042`. To check just the fixture protocol, run the script below. | The tool `get_sales_order` returns the synthetic order status and amount. The fixture has read-only access to synthetic data. |
-| 7. Evaluation dashboard | Open Evaluation Dashboard → Traces after running chat and retrieval. Open a trace and inspect spans. In Datasets and Experiments, add the SO-1042 question with its expected answer. Open Evaluators to attach a suitable evaluator and run an experiment. | Traces show application work. A scored experiment requires a configured evaluator and, for model judges, a working model credential. |
-| 8. Evaluation assistant | Select the evaluation project and the same model from the shared model picker. For the fixture, ask “List evaluation tools” and inspect the tool event. With your own model, use a trace-analysis draft on the current project. | The fixture requests the evaluation service tool catalog. Native web access requires the selected model transport to provide a web capability. |
-| 9. External connection | Sign in with an account permitted to manage the external connection. Set the region and project credentials in the evaluation dashboard, save, run the connection test, and start a new chat. | With the [metrics relay](../docs/environment.en.md#enable-external-metrics-export) enabled, check the new run's timing and counts in the external monitoring service. Check its full trace in the evaluation service. |
+| 1. Account and recovery | Register and sign in at `http://127.0.0.1:3080`. Configure an authenticator app or three recovery questions under **Settings → Account → Security**, then sign out and exercise **Forgot password**. | The workspace loads normally, and account recovery verifies identity before revealing the password-reset form. |
+| 2. Model catalog and chat | Add an OpenAI-compatible provider under **Settings → Models** (`http://demo-model:18990/v1`, key `vector-demo-model`), test connectivity, set `vector-demo-chat` as default, and send a prompt. | The connection test discovers the demo model and chat streams a response. Swap in a real provider whenever you want to evaluate live generation quality. |
+| 3. Knowledge base and citations | Create a knowledge base, upload [`order-policy.md`](fixtures/order-policy.md), and wait for `published` status. Attach it in chat and ask `What approval is required for SO-1042?` | Retrieval surfaces the USD 1,000 finance-approval threshold and attaches an inline citation you can open to inspect the passage. |
+| 4. Read-only database | Connect the sample PostgreSQL instance below, allowlist `public.orders`, probe its schema, trigger a sync, and query `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`. | Returns one matching row with status `awaiting_approval` and amount `1200.00` USD. |
+| 5. Agent and skill | Bind both the knowledge base and database in Vector Agent, enable the built-in `sql-analytics` Skill, and ask `Look up SO-1042 in the database and find the approval policy.` | One turn combines SQL lookup and policy retrieval, displaying tool steps, SQL receipts, and citations. See [`order-review`](skills/order-review/SKILL.md) as a custom Skill template. |
+| 6. SAP MCP tool | Start a new turn with `/mcp:sap-demo Look up SO-1042` (or verify the MCP transport directly with the script below). | `get_sales_order` returns the synthetic order status and amount with read-only access to fixture data. |
+| 7. Traces and experiments | Open **Evaluation Dashboard → Traces** to inspect the turn's spans, then add the `SO-1042` prompt and expected answer under **Datasets and Experiments** and run an evaluator. | Spans capture each pipeline stage; attaching an active evaluator (with valid credentials for LLM judges) produces per-example scores. |
+| 8. Evaluation assistant | Pick an evaluation project and select a model from the shared catalog. Send `List evaluation tools` to the demo model (or ask your own model to diagnose project traces). | The demo model invokes the evaluation tool catalog; external web browsing depends on the chosen model transport. |
+| 9. External metrics relay | Sign in as an account authorized to manage external connections, configure region and project keys in the dashboard, test connectivity, and run a chat turn. | With the [external metrics relay](../docs/environment.en.md#enable-external-metrics-export) enabled, latency and count metrics export externally while full traces stay in the internal dashboard. |
 
 ## Connect the example database
 
-The Compose database is `demo-orders:5432/vector_orders`. Use the read-only user `vector_example_read` and example password from [orders.sql](fixtures/orders.sql). The fixture publishes its TLS certificate to `backend/external-db-certs/demo-orders.crt` at startup. The generated demo environment sets `PGSSLROOTCERT` to the path inside the API and worker containers. If you created the demo environment before TLS was added, set `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` in `backend/.env` and recreate `demo-orders`.
+Inside Compose, the sample database runs at `demo-orders:5432/vector_orders` with read-only user `vector_example_read` (password in [`orders.sql`](fixtures/orders.sql)). On startup, `demo-orders` writes its TLS certificate to `backend/external-db-certs/demo-orders.crt`, and `examples/configure.py` sets `PGSSLROOTCERT` inside the API and worker containers. For environments generated before TLS was added, set `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` in `backend/.env` and recreate `demo-orders`.
 
-Allow the Compose network CIDR in `VRAG_EXTERNAL_DB_CIDRS` in `backend/.env`. Recreate the API and worker before probing. Find the CIDR with:
+Allowlist the Compose subnet in `VRAG_EXTERNAL_DB_CIDRS` inside `backend/.env`, then recreate the API and worker containers:
 
 ```sh
 docker network inspect vector-rag_default --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
 docker compose --profile demo --profile app up -d --force-recreate api worker
 ```
 
-Use `updated_at` for the sync cursor. For an API running outside Compose, connect to `127.0.0.1:55433` and set `PGSSLROOTCERT` to the absolute path of the generated certificate in the host environment.
+Use `updated_at` as the incremental sync watermark. When running the Vector API directly on the host, connect to `127.0.0.1:55433` and point `PGSSLROOTCERT` to the absolute host path of `demo-orders.crt`.
 
-Run the automated database check from `backend/` after you configure the network and start the demo:
+Once running, verify database connectivity and sync end to end from `backend/`:
 
 ```sh
 uv run python ../examples/check_orders.py
 ```
 
-The check creates a temporary demo account, verifies order SO-1042, and waits for the sync job. It archives the source and removes the database connection after the check. Add `--url` for a different gateway port. Add `--host 127.0.0.1:55433` when the API runs on the host.
+The script registers a disposable demo user, queries `SO-1042`, awaits the sync job, and cleans up the source and database connection before exiting (pass `--url` for a custom gateway port, or `--host 127.0.0.1:55433` when the API runs on the host).
 
 ## Check the SAP fixture directly
 
@@ -44,31 +45,19 @@ uv sync --locked
 uv run python ../examples/check_sap_mcp.py
 ```
 
-The check opens a real MCP session and calls the synthetic read-only tool. To demonstrate authentication, set a temporary `VECTOR_DEMO_SAP_TOKEN` in a separate terminal and run `uv run python ../examples/sap_mcp.py` from `backend/`. Set the same token in the check terminal. It verifies HTTP 401 without the token and a successful MCP tool call with it. The packaged Agent walkthrough uses the internal fixture endpoint. For production, use an approved SAP integration and its authorized credentials.
+The script opens a live MCP client session and calls the synthetic read-only tool. To verify Bearer authentication, export a temporary `VECTOR_DEMO_SAP_TOKEN` in one terminal and start `uv run python ../examples/sap_mcp.py` from `backend/`, then export the same token in a second terminal and run `check_sap_mcp.py`—confirming HTTP 401 without the token and a valid MCP call with it. Replace the fixture with an authorized SAP integration in production.
 
 ## Try the Agent web tool
 
-In the Vector Agent workspace, ask the demo model to read `https://www.iana.org/help/example-domains`. Inspect the `vector_fetch_webpage` step. The step reports the HTTP status and text length when DNS resolves the reference page to an allowed public address.
+Send `Read https://www.iana.org/help/example-domains` in Vector Agent. When DNS resolves the target to a permitted public IP and outbound HTTPS is reachable, the `vector_fetch_webpage` step reports the HTTP status code and extracted text length.
 
 ## Run the automated backend walkthrough
 
-The [backend demo](../backend/demo/README.en.md) runs independently of the web demo. It exercises ingestion, sync, retrieval, Agent turns, evaluation, and trace collection against local PostgreSQL and Qdrant. It uses a deterministic model fixture and writes an ignored report.
+The standalone [backend demo](../backend/demo/README.en.md) runs API, worker, and local model/OTLP services as separate processes against PostgreSQL and Qdrant, exercising ingestion, sync, retrieval, Agent modes, and evaluation before writing an untracked JSON report.
 
 ## Run a regression through Vector
 
-Create a dataset in Evaluation Hub with `input.question` and
-`output.expected_answer` in each example. In the Vector API and worker
-settings, set `VRAG_PHOENIX_API_URL`, `VRAG_PHOENIX_EVAL_DATASET_ID`, and
-`VRAG_PHOENIX_EVAL_OWNER`. Set the owner to the Vector user ID of the test
-account with a configured model. Restart the API and worker.
-
-Use the test account's Vector bearer token in the `Authorization` header
-for these requests.
-
-1. Read `GET /v1/eval/phoenix/dataset` and copy its `version_id`.
-2. Send `POST /v1/eval/runs` with
-   `{"engine":"phoenix","dataset_version_id":"<version_id>"}`.
-3. Read `GET /v1/eval/runs/<eval_id>` until the run finishes.
-4. Open the dataset's experiments in Evaluation Hub. Use
-   `phoenix.experiment_id` from the Vector run to identify the experiment.
-   Inspect the task output and its `passed` and `citation_accuracy` scores.
+1. Open **Evaluation Hub → Datasets & experiments**. Enter questions, reference answers, and expected file paths, then save the dataset.
+2. Select that dataset and start an evaluation. Vector's worker reads the frozen samples and stores scores and traces in PostgreSQL.
+3. For a graph comparison, run the same RAG dataset with graph retrieval off and on. Open **Compare runs** and review Recall@K, ranking metrics, and p95 latency.
+4. The equivalent authenticated endpoints are `POST /v1/eval/datasets`, `POST /v1/eval/datasets/{id}/runs`, and `GET /v1/eval/runs/{eval_id}`. The run endpoint accepts `use_graph: false` for the baseline and `use_graph: true` for graph retrieval.
