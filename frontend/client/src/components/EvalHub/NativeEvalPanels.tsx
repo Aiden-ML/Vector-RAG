@@ -14,6 +14,7 @@ import {
 import {
   vectorApi,
   type EvalCompareResponse,
+  type EvalDataset,
   type EvalRunDetail,
   type EvalRunSummary,
   type TelemetrySummary,
@@ -298,14 +299,16 @@ export function NativeTelemetryPanel() {
 
 export function NativeEvalRunsPanel() {
   const [runs, setRuns] = useState<EvalRunSummary[]>([]);
+  const [datasets, setDatasets] = useState<EvalDataset[]>([]);
+  const [datasetId, setDatasetId] = useState('');
+  const dataset = datasets.find((item) => item.id === datasetId);
+  const [useGraph, setUseGraph] = useState(false);
   const [selected, setSelected] = useState<EvalRunDetail | null>(null);
   const [name, setName] = useState('RAG 基准评测');
   const [target, setTarget] = useState<'rag' | 'agent'>('rag');
   const [useLlmJudge, setUseLlmJudge] = useState(false);
   const [asyncRun, setAsyncRun] = useState(false);
-  const [cases, setCases] = useState<Array<{ question: string; ground_truth: string }>>([
-    { question: '', ground_truth: '' },
-  ]);
+  const [cases, setCases] = useState([{ question: '', ground_truth: '', expected_paths: '' }]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -321,22 +324,70 @@ export function NativeEvalRunsPanel() {
     loadRuns();
   }, [loadRuns]);
 
-  const handleSubmit = async () => {
-    const valid = cases.filter((c) => c.question.trim());
-    if (!valid.length) {
+  useEffect(() => {
+    void vectorApi
+      .listEvalDatasets()
+      .then(setDatasets)
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  const validCases = () =>
+    cases
+      .filter((c) => c.question.trim())
+      .map((c) => ({
+        question: c.question.trim(),
+        ground_truth: c.ground_truth.trim() || undefined,
+        expected_paths: c.expected_paths.split(',').map((path) => path.trim()).filter(Boolean),
+      }));
+
+  const saveDataset = async () => {
+    const samples = validCases();
+    if (!samples.length) {
       setError('请至少填写一条测试问题');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
+      const saved = await vectorApi.createEvalDataset({
+        name: name.trim() || 'RAG Eval',
+        target,
+        cases: samples,
+      });
+      setDatasets((previous) => [saved, ...previous]);
+      setDatasetId(saved.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存评测数据集失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    const valid = validCases();
+    if (!dataset && !valid.length) {
+      setError('请至少填写一条测试问题');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      if (dataset) {
+        await vectorApi.runEvalDataset(dataset.id, {
+          name: name.trim() || dataset.name,
+          use_graph: dataset.target === 'rag' ? useGraph : undefined,
+          use_llm_judge: useLlmJudge,
+        });
+        await loadRuns();
+        return;
+      }
       const detail = await vectorApi.createEvalRun({
         name: name.trim() || 'RAG Eval',
         target,
-        cases: valid.map((c) => ({
-          question: c.question.trim(),
-          ground_truth: c.ground_truth.trim() || undefined,
-        })),
+        cases:
+          target === 'rag' && useGraph
+            ? valid.map((c) => ({ ...c, mode: 'hybrid_graph' }))
+            : valid,
         use_llm_judge: useLlmJudge,
         async_run: asyncRun,
       });
@@ -360,33 +411,55 @@ export function NativeEvalRunsPanel() {
   };
 
   return (
-    <div className="grid h-full grid-cols-1 gap-4 overflow-auto p-5 text-text-primary lg:grid-cols-3">
-      <div className="space-y-3 rounded-xl border border-border-light bg-surface-secondary p-4">
+    <div className="text-text-primary grid h-full grid-cols-1 gap-4 overflow-auto p-5 lg:grid-cols-3">
+      <div className="border-border-light bg-surface-secondary space-y-3 rounded-xl border p-4">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold">
           <FlaskConical className="h-4 w-4 text-emerald-500" />
           新建批量评测
         </h2>
-        {error && (
-          <div className="rounded bg-red-500/10 p-2 text-xs text-red-400">{error}</div>
-        )}
+        {error && <div className="rounded bg-red-500/10 p-2 text-xs text-red-400">{error}</div>}
         <div className="space-y-2 text-xs">
+          <select
+            aria-label="选择评测数据集"
+            value={datasetId}
+            onChange={(event) => setDatasetId(event.target.value)}
+            className="border-border-medium bg-surface-primary w-full rounded-lg border px-3 py-1.5"
+          >
+            <option value="">手动输入评测样本</option>
+            {datasets.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.cases.length} 条
+              </option>
+            ))}
+          </select>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="评测名称"
-            className="w-full rounded-lg border border-border-medium bg-surface-primary px-3 py-1.5"
+            className="border-border-medium bg-surface-primary w-full rounded-lg border px-3 py-1.5"
           />
           <div className="flex gap-2">
             <select
               value={target}
+              disabled={Boolean(dataset)}
               onChange={(e) => setTarget(e.target.value as 'rag' | 'agent')}
-              className="flex-1 rounded-lg border border-border-medium bg-surface-primary px-2.5 py-1.5"
+              className="border-border-medium bg-surface-primary flex-1 rounded-lg border px-2.5 py-1.5"
             >
               <option value="rag">目标：RAG 引擎</option>
               <option value="agent">目标：Agent 平台</option>
             </select>
           </div>
           <div className="flex items-center gap-4 pt-1">
+            {(dataset?.target ?? target) === 'rag' && (
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={useGraph}
+                  onChange={(e) => setUseGraph(e.target.checked)}
+                />
+                启用图检索
+              </label>
+            )}
             <label className="flex items-center gap-1.5">
               <input
                 type="checkbox"
@@ -398,62 +471,87 @@ export function NativeEvalRunsPanel() {
             <label className="flex items-center gap-1.5">
               <input
                 type="checkbox"
-                checked={asyncRun}
+                checked={Boolean(dataset) || asyncRun}
+                disabled={Boolean(dataset)}
                 onChange={(e) => setAsyncRun(e.target.checked)}
               />
               后台异步执行
             </label>
           </div>
-          <div className="space-y-2 pt-2">
-            <div className="flex items-center justify-between">
-              <span className="font-medium">评测样本 ({cases.length})</span>
-              <button
-                type="button"
-                onClick={() => setCases((p) => [...p, { question: '', ground_truth: '' }])}
-                className="inline-flex items-center gap-1 text-emerald-500 hover:underline"
-              >
-                <Plus className="h-3.5 w-3.5" /> 添加样本
-              </button>
-            </div>
-            {cases.map((c, idx) => (
-              <div key={idx} className="space-y-1 rounded-lg border border-border-light p-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-text-secondary">样本 #{idx + 1}</span>
-                  {cases.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setCases((p) => p.filter((_, i) => i !== idx))}
-                      className="text-text-secondary hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-                <input
-                  value={c.question}
-                  onChange={(e) =>
-                    setCases((p) =>
-                      p.map((item, i) => (i === idx ? { ...item, question: e.target.value } : item)),
-                    )
-                  }
-                  placeholder="测试问题 (question)"
-                  className="w-full rounded border border-border-medium bg-surface-primary px-2 py-1"
-                />
-                <input
-                  value={c.ground_truth}
-                  onChange={(e) =>
-                    setCases((p) =>
-                      p.map((item, i) =>
-                        i === idx ? { ...item, ground_truth: e.target.value } : item,
-                      ),
-                    )
-                  }
-                  placeholder="参考答案 (ground_truth，可选)"
-                  className="w-full rounded border border-border-medium bg-surface-primary px-2 py-1"
-                />
+          {!dataset && (
+            <div className="space-y-2 pt-2">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">评测样本 ({cases.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setCases((p) => [...p, { question: '', ground_truth: '', expected_paths: '' }])}
+                  className="inline-flex items-center gap-1 text-emerald-500 hover:underline"
+                >
+                  <Plus className="h-3.5 w-3.5" /> 添加样本
+                </button>
               </div>
-            ))}
-          </div>
+              {cases.map((c, idx) => (
+                <div key={idx} className="border-border-light space-y-1 rounded-lg border p-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-text-secondary text-[11px]">样本 #{idx + 1}</span>
+                    {cases.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setCases((p) => p.filter((_, i) => i !== idx))}
+                        className="text-text-secondary hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    value={c.question}
+                    onChange={(e) =>
+                      setCases((p) =>
+                        p.map((item, i) =>
+                          i === idx ? { ...item, question: e.target.value } : item,
+                        ),
+                      )
+                    }
+                    placeholder="测试问题 (question)"
+                    className="border-border-medium bg-surface-primary w-full rounded border px-2 py-1"
+                  />
+                  <input
+                    value={c.ground_truth}
+                    onChange={(e) =>
+                      setCases((p) =>
+                        p.map((item, i) =>
+                          i === idx ? { ...item, ground_truth: e.target.value } : item,
+                        ),
+                      )
+                    }
+                    placeholder="参考答案 (ground_truth，可选)"
+                    className="border-border-medium bg-surface-primary w-full rounded border px-2 py-1"
+                  />
+                  <input
+                    value={c.expected_paths}
+                    onChange={(e) =>
+                      setCases((p) =>
+                        p.map((item, i) => (i === idx ? { ...item, expected_paths: e.target.value } : item)),
+                      )
+                    }
+                    placeholder="预期召回文件路径（以逗号分隔）"
+                    className="border-border-medium bg-surface-primary w-full rounded border px-2 py-1"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          {!dataset && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void saveDataset()}
+              className="border-border-medium rounded-lg border px-3 py-1.5"
+            >
+              保存为数据集
+            </button>
+          )}
           <button
             type="button"
             disabled={submitting}
@@ -467,13 +565,13 @@ export function NativeEvalRunsPanel() {
       </div>
 
       <div className="space-y-4 lg:col-span-2">
-        <div className="overflow-auto rounded-xl border border-border-light bg-surface-secondary">
-          <div className="flex items-center justify-between border-b border-border-light px-4 py-2.5">
+        <div className="border-border-light bg-surface-secondary overflow-auto rounded-xl border">
+          <div className="border-border-light flex items-center justify-between border-b px-4 py-2.5">
             <span className="text-sm font-medium">历史评测记录 ({runs.length})</span>
             <button
               type="button"
               onClick={loadRuns}
-              className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary"
+              className="text-text-secondary hover:text-text-primary inline-flex items-center gap-1 text-xs"
             >
               <RefreshCw className="h-3.5 w-3.5" /> 刷新
             </button>
@@ -488,7 +586,7 @@ export function NativeEvalRunsPanel() {
                 <th className="px-3 py-2">综合分</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border-light">
+            <tbody className="divide-border-light divide-y">
               {runs.map((r) => {
                 const rid = r.eval_id || r.id || '';
                 const selId = selected ? selected.eval_id || selected.id : '';
@@ -496,7 +594,7 @@ export function NativeEvalRunsPanel() {
                   <tr
                     key={rid}
                     onClick={() => inspectRun(rid)}
-                    className={`cursor-pointer hover:bg-surface-hover ${
+                    className={`hover:bg-surface-hover cursor-pointer ${
                       selId === rid ? 'bg-surface-hover' : ''
                     }`}
                   >
@@ -519,16 +617,16 @@ export function NativeEvalRunsPanel() {
         </div>
 
         {selected && (
-          <div className="rounded-xl border border-border-light bg-surface-secondary p-4 text-xs">
+          <div className="border-border-light bg-surface-secondary rounded-xl border p-4 text-xs">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-semibold">{selected.name} · 指标与样本诊断</span>
-              <span className="font-mono text-text-secondary">
+              <span className="text-text-secondary font-mono">
                 {selected.eval_id || selected.id}
               </span>
             </div>
             <div className="mb-3 flex flex-wrap gap-2">
               {Object.entries(selected.metrics || {}).map(([k, v]) => (
-                <span key={k} className="rounded bg-surface-tertiary px-2 py-1 font-mono">
+                <span key={k} className="bg-surface-tertiary rounded px-2 py-1 font-mono">
                   {k}: {typeof v === 'number' ? v.toFixed(3) : String(v)}
                 </span>
               ))}
@@ -537,7 +635,7 @@ export function NativeEvalRunsPanel() {
               {(selected.samples || []).map((s, idx) => (
                 <pre
                   key={idx}
-                  className="overflow-auto rounded bg-surface-tertiary p-2 text-[11px]"
+                  className="bg-surface-tertiary overflow-auto rounded p-2 text-[11px]"
                 >
                   {JSON.stringify(s, null, 2)}
                 </pre>

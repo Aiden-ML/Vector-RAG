@@ -226,12 +226,14 @@ export default function DataAssetsPage() {
   );
 
   const handleDeleteKb = useCallback(
-    (kbId: string) => {
-      if (backendConnectedRef.current) {
-        void vectorApi
-          .deleteSource(kbId)
-          .then(() => refreshFromBackend())
-          .catch(() => undefined);
+    async (kbId: string) => {
+      try {
+        await vectorApi.deleteSource(kbId);
+      } catch (error) {
+        setBackendError(
+          error instanceof Error ? `知识库删除失败：${error.message}` : '知识库删除失败',
+        );
+        return;
       }
       setDrawerTarget((curr) => (curr?.kind === 'kb' && curr.id === kbId ? null : curr));
       updateHub((prev) => {
@@ -245,6 +247,7 @@ export default function DataAssetsPage() {
           jobs: prev.jobs.filter((j) => !(j.assetKind === 'kb' && j.assetId === kbId)),
         };
       });
+      await refreshFromBackend();
     },
     [updateHub, selectedKbId, refreshFromBackend],
   );

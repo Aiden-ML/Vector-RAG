@@ -24,6 +24,7 @@ from .models import (
 from .object_store import logical_path
 from .parsing import CODE_LANGUAGES, supported
 from .queue import cancel_jobs
+from .rag.graph_schema import GraphOntology
 
 router = APIRouter(prefix="/v1/data")
 SourceKind = Literal["file", "code", "database"]
@@ -43,6 +44,7 @@ class SourceConfig(Input):
     chunk_size: int | None = Field(default=None, ge=256, le=4096)
     chunk_overlap: int | None = Field(default=None, ge=0, le=512)
     min_chunk_size: int | None = Field(default=None, ge=64, le=2048)
+    graph_ontology: GraphOntology | None = None
 
 
 class SourceInput(Input):
@@ -105,6 +107,11 @@ async def rename_source(source_id: UUID, body: SourceUpdate, user: User, runtime
         if body.config is not None:
             merged: dict[str, Any] = dict(source.config or {})
             merged.update(body.config.model_dump(exclude_none=True))
+            if (
+                "graph_ontology" in body.config.model_fields_set
+                and body.config.graph_ontology is None
+            ):
+                merged.pop("graph_ontology", None)
             source.config = merged
         return fields(source, SOURCE_FIELDS)
 
@@ -289,7 +296,7 @@ async def read_lineage(doc_id: UUID, version: int, user: User, runtime: Runtime,
             "version": fields(entry, VERSION_FIELDS),
             "provenance": entry.provenance,
             "cleaning_report": report.report if report else None,
-            "qdrant_collection": "enterprise_chunks",
+            "qdrant_collection": runtime.vectors.collection,
             "chunks": [
                 {
                     **fields(child, "id parent_id position content_hash locator"),

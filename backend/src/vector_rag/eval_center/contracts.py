@@ -7,7 +7,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 from ..api_support import Input
-from ..rag.contracts import VectorSearchFilters
+from ..rag.contracts import DEFAULT_USE_RERANK, VectorSearchFilters
+from ..rag.graph_schema import GraphTraversalOptions
 
 VectorTraceKind = Literal[
     "rag_search",
@@ -84,6 +85,9 @@ class VectorEvalCaseInput(Input):
     """单条评测问题，可附参考答案、检索目标、拒答或对抗场景标记。"""
 
     question: str = Field(min_length=1, max_length=2000)
+    answer_mode: Literal["answer", "verify_claim"] = "answer"
+    expected_quotes: dict[UUID, list[str]] = Field(default_factory=dict, max_length=20)
+
     ground_truth: str | None = Field(default=None, max_length=4000)
     expected_keywords: list[str] = Field(default_factory=list, max_length=20)
     expected_paths: list[str] = Field(default_factory=list, max_length=20)
@@ -92,12 +96,21 @@ class VectorEvalCaseInput(Input):
     is_adversarial: bool = False
     forbidden_substrings: list[str] = Field(default_factory=list, max_length=20)
     mode: str = "hybrid"
-    use_rerank: bool = False
+    use_rerank: bool = DEFAULT_USE_RERANK
     rewrite_query: bool = False
     filters: VectorSearchFilters | None = None
+    graph_options: GraphTraversalOptions | None = None
 
     @model_validator(mode="after")
     def validate_question(self):
+        if self.expected_quotes and (
+            self.answer_mode != "verify_claim"
+            or any(
+                not quotes or any(not quote.strip() for quote in quotes)
+                for quotes in self.expected_quotes.values()
+            )
+        ):
+            raise ValueError("标准证据句仅用于事实核验，且不能为空")
         if not self.question.strip():
             raise ValueError("Evaluation question must not be blank")
         return self
@@ -121,6 +134,28 @@ class VectorEvalRunRequest(Input):
     thresholds: VectorEvalThresholds = Field(default_factory=VectorEvalThresholds)
     use_llm_judge: bool = False
     async_run: bool = False
+
+
+class VectorEvalDatasetInput(Input):
+    """创建一份可用于重复实验的评测数据集快照。"""
+
+    name: str = Field(min_length=1, max_length=200)
+    target: Literal["rag", "agent"] = "rag"
+    cases: list[VectorEvalCaseInput] = Field(min_length=1, max_length=50)
+
+
+class VectorEvalDatasetDetail(VectorEvalDatasetInput):
+    """返回当前账户的数据集及其不可变标识。"""
+
+    id: UUID
+
+
+class VectorEvalDatasetRunInput(Input):
+    """在同一份样本上选择基准或图检索配置运行实验。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    use_llm_judge: bool = False
+    use_graph: bool | None = None
 
 
 class VectorVersionGateRequest(Input):
@@ -174,6 +209,7 @@ class VectorEvalRunSummary(BaseModel):
     """已保存的评测运行摘要。"""
 
     eval_id: UUID
+    dataset_id: UUID | None = None
     name: str
     target: str
     doc_id: UUID | None = None
@@ -221,7 +257,7 @@ class VectorEvalCompareResponse(BaseModel):
 class VectorEvalCapabilitiesResponse(BaseModel):
     """评测及运行追踪能力的公开摘要。"""
 
-    engine: str = "Vector Eval & Observability (Ragas + OpenTelemetry + Arize Phoenix)"
+    engine: str = "Vector Eval & Observability"
     ragas_version: str
     telemetry_enabled: bool
     phoenix_enabled: bool

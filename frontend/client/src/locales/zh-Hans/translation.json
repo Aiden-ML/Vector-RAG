@@ -437,6 +437,8 @@
   "com_nav_about_commit": "提交",
   "com_nav_about_diagnostics_copy": "复制诊断信息",
   "com_nav_about_diagnostics_description": "在提交支持问题时，请复制此代码块，以便维护人员准确识别您当前运行的具体构建版本。",
+  "com_nav_about_report_issue": "问题反馈",
+  "com_nav_about_repository": "GitHub 仓库",
   "com_nav_about_version": "版本",
   "com_nav_account_settings": "账户设置",
   "com_nav_advanced_prompts": "高级提示词编辑器",

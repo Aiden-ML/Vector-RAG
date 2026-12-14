@@ -145,9 +145,15 @@ async def test_incremental_skip_and_delete_projection(api, runtime):
     assert versions[0]["skipped_chunks"] == 1
     filters = document_filter(owner["X-User-ID"], UUID(second["doc_id"]))
     points, _ = await platform.vectors.client.scroll(COLLECTION, scroll_filter=filters)
-    assert {point.payload["version"] for point in points if point.payload["is_active"]} == {2}
+    assert {
+        point.payload["meta"]["version"] for point in points if point.payload["meta"]["is_active"]
+    } == {2}
     candidates = [
-        (UUID(point.payload["doc_id"]), point.payload["version"], UUID(point.payload["chunk_id"]))
+        (
+            UUID(point.payload["meta"]["doc_id"]),
+            point.payload["meta"]["version"],
+            UUID(point.payload["meta"]["chunk_id"]),
+        )
         for point in points
     ]
     async with platform.sessions() as session:
@@ -191,7 +197,10 @@ async def test_project_failure_keeps_committed_version_searchable(
         filters = document_filter(owner["X-User-ID"], doc_id)
         filters.must.extend([field("status", "published"), field("is_active", True)])
         points, _ = await platform.vectors.client.scroll(COLLECTION, scroll_filter=filters)
-        candidates = [(doc_id, point.payload["version"], UUID(str(point.id))) for point in points]
+        candidates = [
+            (doc_id, point.payload["meta"]["version"], UUID(point.payload["meta"]["chunk_id"]))
+            for point in points
+        ]
         async with platform.sessions() as session:
             visible = await visible_chunk_ids(session, owner["X-User-ID"], candidates)
         return {version for _, version, point_id in candidates if point_id in visible}
@@ -218,7 +227,9 @@ async def test_project_failure_keeps_committed_version_searchable(
     points, _ = await platform.vectors.client.scroll(
         COLLECTION, scroll_filter=document_filter(owner["X-User-ID"], doc_id)
     )
-    assert {point.payload["version"] for point in points if point.payload["is_active"]} == {2}
+    assert {
+        point.payload["meta"]["version"] for point in points if point.payload["meta"]["is_active"]
+    } == {2}
     assert (await api.get(f"{PREFIX}/jobs/{failed_job['id']}", headers=owner)).json()[
         "status"
     ] == "succeeded"
@@ -297,10 +308,10 @@ async def test_terminal_index_failure_cleans_partial_points_for_its_version(
         assert await run_once(platform)
     assert writes == 2
     partial, _ = await platform.vectors.client.scroll(COLLECTION, scroll_filter=filters, limit=100)
-    assert sum(point.payload["version"] == 2 for point in partial) == 64
+    assert sum(point.payload["meta"]["version"] == 2 for point in partial) == 64
     await _drain(platform)
     remaining, _ = await platform.vectors.client.scroll(COLLECTION, scroll_filter=filters)
-    assert remaining and {point.payload["version"] for point in remaining} == {1}
+    assert remaining and {point.payload["meta"]["version"] for point in remaining} == {1}
     retry = await api.post(f"{PREFIX}/jobs/{second['job_id']}/retry", headers=owner)
     assert retry.status_code == 202
     await _drain(platform)
@@ -354,4 +365,4 @@ async def test_reupload_same_path_revives_deleted_document_and_erases_old_versio
     points, _ = await platform.vectors.client.scroll(
         COLLECTION, scroll_filter=document_filter(owner["X-User-ID"], doc_id)
     )
-    assert points and {point.payload["version"] for point in points} == {2}
+    assert points and {point.payload["meta"]["version"] for point in points} == {2}

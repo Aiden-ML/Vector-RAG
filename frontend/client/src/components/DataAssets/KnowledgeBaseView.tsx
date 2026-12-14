@@ -38,7 +38,7 @@ import type {
 } from './types';
 import { AVAILABLE_PROJECTS, AVAILABLE_SUBAGENTS } from './data';
 import { DarkCheckbox } from './Controls';
-import { vectorApi } from '~/services/vectorApi';
+import { vectorApi, type RagRetrievalMode, type VectorEvidence } from '~/services/vectorApi';
 import { cn } from '~/utils';
 
 export type KbSubTab = 'docs' | 'chunking' | 'recall' | 'permissions';
@@ -59,6 +59,14 @@ const STRATEGY_LABELS: Record<ChunkStrategy, string> = {
   fixed_overlap: '固定长度 + 重叠',
   heading_paragraph: '按标题 / 段落结构',
   semantic: '语义自适应切分',
+};
+
+const RECALL_API_MODES: Record<RetrievalMode, RagRetrievalMode> = {
+  vector: 'dense',
+  bm25: 'sparse',
+  hybrid: 'hybrid',
+  hybrid_rerank: 'hybrid',
+  hybrid_graph: 'hybrid_graph',
 };
 
 const ROLE_PERMISSIONS_DEFAULT = [
@@ -153,8 +161,14 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
   // 检索验证请求的状态
   const [recallLoading, setRecallLoading] = useState(false);
   const [recallError, setRecallError] = useState<string | null>(null);
+  const [graphCandidateCount, setGraphCandidateCount] = useState<number | null>(null);
   const [realRecallHits, setRealRecallHits] = useState<
-    Array<{ docName: string; chunk: KnowledgeChunk; score: number }>
+    Array<{
+      docName: string;
+      chunk: KnowledgeChunk;
+      score: number;
+      graphPath: VectorEvidence['graph_path'];
+    }>
   >([]);
   const [reindexing, setReindexing] = useState(false);
 
@@ -329,20 +343,20 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
     if (!activeKb || !recallQuery.trim()) return;
     setRecallLoading(true);
     setRecallError(null);
+    setGraphCandidateCount(null);
     setRecallRan(true);
     try {
-      const apiMode =
-        recallMode === 'vector' ? 'dense' : recallMode === 'bm25' ? 'sparse' : 'hybrid';
       const res = await vectorApi.ragSearch({
         query: recallQuery.trim(),
         filters: { source_ids: [activeKb.id] },
         use_rerank: recallMode === 'hybrid_rerank',
-        mode: apiMode,
+        mode: RECALL_API_MODES[recallMode],
         top_k: 6,
       });
       const hits = res.evidences.map((h, idx) => ({
-        docName: h.file_path || h.doc_id || '文档片段',
+        docName: String(h.locator?.file_path || h.file_path || h.doc_id || '文档片段'),
         score: h.rerank_score ?? h.score,
+        graphPath: h.graph_path,
         chunk: {
           id: h.chunk_id || `hit-${idx}`,
           index: idx + 1,
@@ -353,6 +367,9 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
           enabled: true,
         },
       }));
+      if (res.trace.mode === 'hybrid_graph') {
+        setGraphCandidateCount(res.trace.graph_candidate_count ?? 0);
+      }
       setRealRecallHits(hits);
     } catch (err) {
       setRealRecallHits([]);
@@ -977,6 +994,9 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
               </button>
             </div>
 
+            <p className="text-text-secondary mb-3 text-xs">
+              切片操作仅用于预览。更新知识库内容时，请将修改后的文件上传到同一知识库的原路径。
+            </p>
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               <div className="border-border-light bg-surface-primary/40 rounded-xl border p-4">
                 <div className="text-text-secondary mb-2.5 text-xs font-semibold">解析文本</div>
@@ -1057,7 +1077,7 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                             onClick={() => handleSaveChunkEdit(inspectedDoc.id, chunk.id)}
                             className="bg-text-primary text-surface-canvas rounded-lg px-2.5 py-1 text-xs font-medium"
                           >
-                            保存
+                            应用到预览
                           </button>
                         </div>
                       </div>
@@ -1329,14 +1349,20 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                 [
                   { id: 'vector', label: '向量' },
                   { id: 'bm25', label: 'BM25' },
+                  { id: 'hybrid', label: '混合' },
                   { id: 'hybrid_rerank', label: '混合 + Rerank' },
+                  { id: 'hybrid_graph', label: '混合 + 图召回' },
                 ] as const
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   data-testid={`recall-mode-${m.id}`}
-                  onClick={() => setRecallMode(m.id)}
+                  aria-pressed={recallMode === m.id}
+                  onClick={() => {
+                    setRecallMode(m.id);
+                    setGraphCandidateCount(null);
+                  }}
                   className={cn(
                     'rounded-md px-2.5 py-1 text-xs font-medium',
                     recallMode === m.id ? 'bg-[#6EEDDE]/15 text-[#6EEDDE]' : 'text-text-secondary',
@@ -1381,11 +1407,16 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
               {recallError}
             </div>
           )}
+          {graphCandidateCount === 0 && (
+            <p role="status" className="text-text-secondary text-xs">
+              未命中当前知识库中的已登记关系。本次显示常规混合检索结果。
+            </p>
+          )}
 
           <div className="divide-border-light/40 divide-y">
             {recallResults.length === 0 && !recallLoading && !recallError && (
               <div className="text-text-tertiary py-6 text-center text-xs">
-                输入问题并点击「测试」执行真实向量/混合检索
+                输入问题并点击「测试」验证当前检索方式
               </div>
             )}
             {recallResults.map((hit, idx) => (
@@ -1400,6 +1431,12 @@ const KnowledgeBaseView = memo(function KnowledgeBaseView({
                   </span>
                 </div>
                 <p className="text-text-secondary text-xs leading-relaxed">{hit.chunk.content}</p>
+                {hit.graphPath && hit.graphPath.length > 0 && (
+                  <p className="text-text-secondary mt-1 text-xs">
+                    图路径 {hit.graphPath[0].entity_key} →{' '}
+                    {hit.graphPath.map((step) => step.related_key).join(' → ')}
+                  </p>
+                )}
               </div>
             ))}
           </div>

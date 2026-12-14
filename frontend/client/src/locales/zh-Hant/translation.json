@@ -421,6 +421,8 @@
   "com_nav_about_commit": "Commit",
   "com_nav_about_diagnostics_copy": "複製診斷資訊",
   "com_nav_about_diagnostics_description": "提出支援問題時請複製此區塊，讓維護者能確認你正在執行的確切組建版本。",
+  "com_nav_about_report_issue": "問題回報",
+  "com_nav_about_repository": "GitHub 儲存庫",
   "com_nav_about_version": "版本",
   "com_nav_account_settings": "帳號設定",
   "com_nav_advanced_prompts": "進階提示詞編輯器",

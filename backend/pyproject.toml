@@ -39,15 +39,23 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.29,<2",
     "ragas>=0.4,<1",
     "arize-phoenix-client>=5,<6",
+    "qdrant-haystack==13.0.0",
+    "jina-haystack==2.0.1",
+    "tiktoken>=0.8,<1",
 ]
 
 [project.scripts]
 vector-worker = "vector_rag.worker:main"
 vector-import = "vector_rag.import_dir:main"
+vector-migrate-index = "vector_rag.migrate_index:main"
 vector-api = "vector_rag.main:main"
 vector-agent-os = "vector_rag.agent.os_app:main"
 vector-mcp = "vector_rag.agent.mcp_server:main"
 vector-redact-index = "vector_rag.remediation:main"
+
+[project.optional-dependencies]
+fact-verifier = ["torch>=2.6,<3", "transformers>=4.53,<5", "safetensors>=0.5,<1"]
+bge-m3 = ["onnxruntime>=1.20,<2", "tokenizers>=0.21,<1", "numpy>=1.26,<3"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.14,<1"]

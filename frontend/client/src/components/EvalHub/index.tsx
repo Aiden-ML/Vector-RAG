@@ -1,374 +1,44 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useSetAtom } from 'jotai';
+import { useState } from 'react';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { SettingsTabValues } from 'librechat-data-provider';
-import { Activity, FlaskConical, LayoutGrid, Loader2, PanelRight, Scale } from 'lucide-react';
 import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
-import { ComposerModelPicker } from '~/components/Chat/Input/Composer/VectorPermissionsAndEffort';
 import { openSettingsAtom } from '~/components/Nav/Settings';
-import useVectorModels from '~/components/Nav/SettingsTabs/Models/useVectorModels';
-import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import { useGetStartupConfig } from '~/data-provider';
-import { lazyWithRecovery } from '~/lib/assets/lazy';
 import { cn } from '~/utils';
 import {
-  applyPhoenixBrandingAndLocale,
-  applyPhoenixTheme,
-  ensurePhoenixAssistantModelHost,
-  installPhoenixSettingsInterceptor,
-  isPhoenixAssistantEnabled,
-  isPhoenixAssistantSettingsChange,
-  isPhoenixNativeAssistantOpen,
-  localizeSubtree,
-  preparePhoenixAssistantRouting,
-  syncAssistantHeroCopy,
-  syncPhoenixInnerTopbarDocking,
-  togglePhoenixNativeAssistant,
-} from './phoenixBridge';
-import {
-  EVAL_ASSISTANT_MODEL_STORAGE_KEY,
-  installPhoenixAssistantAuth,
-} from './phoenixAssistantAuth';
+  NativeEvalComparePanel,
+  NativeEvalRunsPanel,
+  NativeTelemetryPanel,
+  NativeVersionGatePanel,
+} from './NativeEvalPanels';
+import EvalAssistant, { evalAssistantEnabledAtom } from './EvalAssistant';
 
-const PhoenixRegression = lazyWithRecovery(() => import('./PhoenixRegression'));
-
-type EvalSectionId = 'dashboards' | 'tracing' | 'datasets' | 'evaluators';
-
-interface EvalSectionTab {
-  id: EvalSectionId;
-  path: string;
-  matchPrefix: string[];
-  labelZh: string;
-  labelEn: string;
-  icon: typeof LayoutGrid;
-}
-
-const EVAL_SECTIONS: EvalSectionTab[] = [
-  {
-    id: 'dashboards',
-    path: '/phoenix/dashboards',
-    matchPrefix: ['/phoenix/dashboards'],
-    labelZh: '指标大盘',
-    labelEn: 'Dashboards',
-    icon: LayoutGrid,
-  },
-  {
-    id: 'tracing',
-    path: '/phoenix/projects',
-    matchPrefix: ['/phoenix/projects'],
-    labelZh: '链路追踪',
-    labelEn: 'Tracing',
-    icon: Activity,
-  },
+const tabs = [
+  { id: 'dashboards', zh: '指标与轨迹', en: 'Metrics & traces', Component: NativeTelemetryPanel },
   {
     id: 'datasets',
-    path: '/phoenix/datasets',
-    matchPrefix: ['/phoenix/datasets', '/phoenix/experiments'],
-    labelZh: '评测集与实验',
-    labelEn: 'Datasets & Experiments',
-    icon: FlaskConical,
+    zh: '数据集与实验',
+    en: 'Datasets & experiments',
+    Component: NativeEvalRunsPanel,
   },
-  {
-    id: 'evaluators',
-    path: '/phoenix/evaluators',
-    matchPrefix: ['/phoenix/evaluators'],
-    labelZh: '评测器',
-    labelEn: 'Evaluators',
-    icon: Scale,
-  },
+  { id: 'compare', zh: '实验对比', en: 'Compare runs', Component: NativeEvalComparePanel },
+  { id: 'evaluators', zh: '发布评测', en: 'Release evaluation', Component: NativeVersionGatePanel },
 ];
 
-function detectIsDark(): boolean {
-  return document.documentElement.classList.contains('dark');
-}
-
-function resolveSectionFromPath(pathname: string): EvalSectionId {
-  for (const tab of EVAL_SECTIONS) {
-    if (tab.matchPrefix.some((p) => pathname.startsWith(p))) {
-      return tab.id;
-    }
-  }
-  return 'dashboards';
-}
-
 export interface EvalHubPageProps {
-  /** 由根布局控制可见性，离开评测路由时继续保留嵌入页面。 */
+  /** 路由隐藏后保留当前页状态。 */
   visible?: boolean;
 }
 
 export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
-  const isSmallScreen = useDrawerViewport();
   const { i18n } = useTranslation();
-  const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase().startsWith('zh');
+  const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').startsWith('zh');
+  const [active, setActive] = useState(tabs[0]);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const isAssistantEnabled = useAtomValue(evalAssistantEnabledAtom);
   const openSettings = useSetAtom(openSettingsAtom);
   const { data: startupConfig } = useGetStartupConfig();
-  const { data: models } = useVectorModels();
-  const modelCatalogRef = useRef(models);
-  modelCatalogRef.current = models;
-
-  const [isDark, setIsDark] = useState<boolean>(() => detectIsDark());
-  const [activeSection, setActiveSection] = useState<EvalSectionId>('dashboards');
-  const [iframeSrc, setIframeSrc] = useState<string>('/phoenix/dashboards');
-  const [frameReady, setFrameReady] = useState<boolean>(false);
-  const [phoenixReachable, setPhoenixReachable] = useState<'checking' | 'online' | 'unavailable'>(
-    'checking',
-  );
-  const [phoenixError, setPhoenixError] = useState<string | null>(null);
-  const [nativeAssistantOpen, setNativeAssistantOpen] = useState<boolean>(false);
-  const [assistantModelHost, setAssistantModelHost] = useState<HTMLElement | null>(null);
-  const [assistantEnabled, setAssistantEnabled] = useState(isPhoenixAssistantEnabled);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-
-  const checkPhoenix = useCallback(async (signal?: AbortSignal) => {
-    setPhoenixReachable('checking');
-    setPhoenixError(null);
-    try {
-      const response = await fetch('/phoenix/healthz', { signal, cache: 'no-store' });
-      if (response.ok) {
-        preparePhoenixAssistantRouting();
-        setPhoenixReachable('online');
-        return;
-      }
-      setPhoenixError(String(response.status));
-    } catch {
-      if (signal?.aborted) return;
-    }
-    setPhoenixReachable('unavailable');
-    setFrameReady(false);
-  }, []);
-
-  useEffect(() => {
-    // 路由切换时保留看板及已就绪的嵌入页面。
-    const controller = new AbortController();
-    void checkPhoenix(controller.signal);
-    return () => controller.abort();
-  }, [checkPhoenix]);
-
-  useEffect(() => {
-    const onSettingsUpdate = (event: StorageEvent) => {
-      if (isPhoenixAssistantSettingsChange(event)) {
-        setAssistantEnabled(isPhoenixAssistantEnabled());
-        // 嵌入页面启动时读取浏览器偏好，因此这里保留当前路由。
-        iframeRef.current?.contentWindow?.location.reload();
-      }
-    };
-    window.addEventListener('storage', onSettingsUpdate);
-    return () => window.removeEventListener('storage', onSettingsUpdate);
-  }, []);
-
-  const handleOpenEvalAssistantSettings = useCallback(() => {
-    openSettings({ tab: 'evalAssistant' });
-  }, [openSettings]);
-
-  // 测量选中导航项的位置。
-  const navContainerRef = useRef<HTMLDivElement>(null);
-  const tabButtonRefs = useRef<Record<EvalSectionId, HTMLButtonElement | null>>({
-    dashboards: null,
-    tracing: null,
-    datasets: null,
-    evaluators: null,
-  });
-  const [pillRect, setPillRect] = useState<{ left: number; width: number }>({ left: 0, width: 0 });
-
-  const observerRef = useRef<MutationObserver | null>(null);
-  const isMutatingRef = useRef(false);
-  const isZhRef = useRef(isZh);
-  const isDarkRef = useRef(isDark);
-  isZhRef.current = isZh;
-  isDarkRef.current = isDark;
-
-  const measureSlidingPill = useCallback(() => {
-    const btn = tabButtonRefs.current[activeSection];
-    if (!btn) return;
-    setPillRect({
-      left: btn.offsetLeft,
-      width: btn.offsetWidth,
-    });
-  }, [activeSection]);
-
-  useLayoutEffect(() => {
-    if (!visible) return;
-    measureSlidingPill();
-  }, [visible, activeSection, isZh, measureSlidingPill]);
-
-  const syncAssistant = useCallback(() => {
-    const doc = iframeRef.current?.contentDocument;
-    if (doc) {
-      syncAssistantHeroCopy(doc, isZhRef.current);
-    }
-    setAssistantModelHost(doc ? ensurePhoenixAssistantModelHost(doc) : null);
-  }, []);
-
-  useEffect(() => {
-    if (!visible) return;
-    window.addEventListener('resize', measureSlidingPill);
-    return () => window.removeEventListener('resize', measureSlidingPill);
-  }, [visible, measureSlidingPill]);
-
-  useEffect(() => {
-    if (!visible || !frameReady) return;
-    syncAssistant();
-  }, [visible, frameReady, nativeAssistantOpen, syncAssistant]);
-
-  useEffect(() => {
-    const sync = () => setIsDark(detectIsDark());
-    const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    return () => obs.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const doc = iframeRef.current?.contentDocument;
-    if (doc) {
-      applyPhoenixTheme(doc, isDark);
-    }
-  }, [isDark]);
-
-  useEffect(() => {
-    const doc = iframeRef.current?.contentDocument;
-    if (!doc) return;
-    isMutatingRef.current = true;
-    try {
-      applyPhoenixBrandingAndLocale(doc, isZh);
-    } finally {
-      isMutatingRef.current = false;
-    }
-  }, [isZh]);
-
-  const handleIframeLoad = useCallback(() => {
-    observerRef.current?.disconnect();
-
-    const iframe = iframeRef.current;
-    const doc = iframe?.contentDocument;
-    const win = iframe?.contentWindow;
-    if (!iframe || !doc || !win) return;
-
-    installPhoenixAssistantAuth(iframe, () => {
-      try {
-        const selectedId = window.localStorage.getItem(EVAL_ASSISTANT_MODEL_STORAGE_KEY);
-        return modelCatalogRef.current?.find((model) => model.id === selectedId)?.id;
-      } catch {
-        return undefined;
-      }
-    });
-    applyPhoenixTheme(doc, isDarkRef.current);
-    installPhoenixSettingsInterceptor(doc, handleOpenEvalAssistantSettings);
-    isMutatingRef.current = true;
-    try {
-      applyPhoenixBrandingAndLocale(doc, isZhRef.current);
-    } finally {
-      isMutatingRef.current = false;
-    }
-
-    const path = win.location.pathname || '/phoenix/dashboards';
-    // 嵌入页面跳到自己的设置路径时，返回看板并打开统一设置。
-    if (path.startsWith('/phoenix/settings')) {
-      win.history.replaceState({}, '', '/phoenix/dashboards');
-      win.dispatchEvent(new (win as Window & typeof globalThis).PopStateEvent('popstate'));
-      handleOpenEvalAssistantSettings();
-    } else {
-      setActiveSection(resolveSectionFromPath(path));
-    }
-    setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
-    syncAssistant();
-    setFrameReady(true);
-
-    if (!doc.body) return;
-
-    const pendingNodes = new Set<Node>();
-    let timerId: number | null = null;
-
-    const flushPending = () => {
-      timerId = null;
-      if (!doc.body) return;
-      isMutatingRef.current = true;
-      try {
-        pendingNodes.forEach((node) => {
-          if (node.isConnected) {
-            localizeSubtree(node, isZhRef.current);
-          }
-        });
-        pendingNodes.clear();
-        syncPhoenixInnerTopbarDocking(doc);
-      } finally {
-        isMutatingRef.current = false;
-      }
-
-      try {
-        setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
-        syncAssistant();
-        const nextPath = win.location.pathname;
-        if (nextPath && nextPath.startsWith('/phoenix/settings')) {
-          win.history.replaceState({}, '', '/phoenix/dashboards');
-          win.dispatchEvent(new (win as Window & typeof globalThis).PopStateEvent('popstate'));
-          handleOpenEvalAssistantSettings();
-        } else if (nextPath) {
-          setActiveSection(resolveSectionFromPath(nextPath));
-        }
-      } catch {
-        // 路由变更过程中，嵌入页面可能已销毁。
-      }
-    };
-
-    const obs = new MutationObserver((mutations) => {
-      if (isMutatingRef.current) return;
-      for (const m of mutations) {
-        m.addedNodes.forEach((n) => pendingNodes.add(n));
-      }
-      if (pendingNodes.size > 0 && timerId === null) {
-        timerId = window.setTimeout(flushPending, 90);
-      }
-    });
-
-    obs.observe(doc.body, { childList: true, subtree: true });
-    observerRef.current = obs;
-  }, [handleOpenEvalAssistantSettings, syncAssistant]);
-
-  useEffect(() => {
-    return () => {
-      observerRef.current?.disconnect();
-    };
-  }, []);
-
-  const handleSelectSection = (tab: EvalSectionTab) => {
-    setActiveSection(tab.id);
-
-    try {
-      const iframe = iframeRef.current;
-      const win = iframe?.contentWindow;
-      const doc = iframe?.contentDocument;
-      if (win && doc && frameReady) {
-        if (win.location.pathname !== tab.path) {
-          win.history.pushState({}, '', tab.path);
-          win.dispatchEvent(new (win as Window & typeof globalThis).PopStateEvent('popstate'));
-        }
-        window.setTimeout(() => {
-          if (doc.body) {
-            syncPhoenixInnerTopbarDocking(doc);
-          }
-        }, 120);
-        return;
-      }
-    } catch {
-      // 无法切换嵌入页面的历史记录时，通过更新 iframe 地址导航。
-    }
-
-    setFrameReady(false);
-    setIframeSrc(tab.path);
-  };
-
-  const handleToggleNativeAssistant = () => {
-    const iframe = iframeRef.current;
-    const win = iframe?.contentWindow;
-    const doc = iframe?.contentDocument;
-    if (!win || !doc) return;
-    togglePhoenixNativeAssistant(win, doc);
-    window.setTimeout(() => {
-      setNativeAssistantOpen(isPhoenixNativeAssistantOpen(doc));
-      syncPhoenixInnerTopbarDocking(doc);
-      syncAssistant();
-    }, 150);
-  };
 
   return (
     <div
@@ -378,150 +48,55 @@ export default function EvalHubPage({ visible = true }: EvalHubPageProps) {
         visible ? 'flex' : 'hidden',
       )}
     >
-      {/* 看板顶栏 */}
       <header
         data-testid="eval-hub-topbar"
-        className="border-border-light bg-surface-canvas grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-4"
+        className="border-border-light flex shrink-0 items-center gap-3 overflow-x-auto border-b px-3 py-2"
       >
-        <div className="flex items-center">{isSmallScreen && <OpenSidebar />}</div>
-
-        {/* 当前评测视图的切换入口 */}
-        <div
-          ref={navContainerRef}
-          role="tablist"
-          aria-label={isZh ? '评测模块导航' : 'Evaluation Modules'}
-          className="border-border-light bg-surface-primary/85 relative inline-flex max-w-full items-center overflow-x-auto rounded-xl border p-1"
-        >
-          {pillRect.width > 0 && (
-            <div
-              data-testid="eval-nav-sliding-pill"
-              aria-hidden="true"
-              className="border-border-medium/70 bg-surface-hover pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg border shadow-sm transition-all duration-200 ease-out"
-              style={{
-                width: `${pillRect.width}px`,
-                transform: `translateX(${pillRect.left}px)`,
-              }}
-            />
-          )}
-
-          {EVAL_SECTIONS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeSection === tab.id;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabButtonRefs.current[tab.id] = el;
-                }}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`eval-nav-${tab.id}`}
-                onClick={() => handleSelectSection(tab)}
-                className={cn(
-                  'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors duration-150',
-                  active ? 'text-[#6EEDDE]' : 'text-text-secondary hover:text-text-primary',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{isZh ? tab.labelZh : tab.labelEn}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 评测助手开关 */}
-        <div className="flex items-center justify-end gap-2">
-          {startupConfig?.langfuseConnectionAccess === true && (
+        <OpenSidebar testId="eval-open-sidebar" />
+        <nav className="flex flex-1 items-center gap-1" aria-label={isZh ? '评测' : 'Evaluation'}>
+          {tabs.map((tab) => (
             <button
+              key={tab.id}
               type="button"
-              className="border-border-light hover:bg-surface-hover rounded-xl border px-3 py-1.5 text-xs"
-              onClick={() => openSettings({ tab: SettingsTabValues.LANGFUSE })}
-            >
-              Langfuse
-            </button>
-          )}
-          {assistantEnabled && (
-            <button
-              type="button"
-              data-testid="eval-assistant-toggle"
-              aria-pressed={nativeAssistantOpen}
-              onClick={handleToggleNativeAssistant}
+              data-testid={`eval-nav-${tab.id}`}
+              aria-pressed={active.id === tab.id}
+              onClick={() => setActive(tab)}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium whitespace-nowrap transition-colors',
-                nativeAssistantOpen
-                  ? 'border-border-medium bg-surface-hover text-[#6EEDDE]'
-                  : 'border-border-light bg-surface-primary/80 text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+                'hover:bg-surface-secondary rounded-lg px-3 py-1.5 text-sm whitespace-nowrap',
+                active.id === tab.id && 'bg-surface-secondary',
               )}
             >
-              <PanelRight className="h-3.5 w-3.5" />
-              <span>{isZh ? '评测助手' : 'Assistant'}</span>
+              {isZh ? tab.zh : tab.en}
             </button>
-          )}
-        </div>
-      </header>
-      {visible && activeSection === 'datasets' && (
-        <Suspense fallback={null}>
-          <PhoenixRegression />
-        </Suspense>
-      )}
-
-      {/* 切换到其他功能页时保留已就绪的评测页面。 */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {phoenixReachable === 'unavailable' ? (
-          <div
-            role="alert"
-            className="bg-surface-canvas text-text-secondary flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs"
+          ))}
+        </nav>
+        {startupConfig?.langfuseConnectionAccess === true && (
+          <button
+            type="button"
+            className="hover:bg-surface-secondary rounded-lg px-3 py-1.5 text-sm"
+            onClick={() => openSettings({ tab: SettingsTabValues.LANGFUSE })}
           >
-            <span>
-              {isZh ? '评测服务暂不可用' : 'Evaluation service is unavailable'}
-              {phoenixError ? ` (HTTP ${phoenixError})` : ''}
-            </span>
-            <button
-              type="button"
-              className="text-text-primary underline"
-              onClick={() => void checkPhoenix()}
-            >
-              {isZh ? '重试' : 'Retry'}
-            </button>
-          </div>
-        ) : phoenixReachable === 'checking' ? (
-          <div className="bg-surface-canvas text-text-secondary flex flex-1 items-center justify-center gap-2 text-xs">
-            <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-            <span>{isZh ? '正在连接评测服务…' : 'Connecting to evaluation service…'}</span>
-          </div>
-        ) : (
-          <>
-            {!frameReady && (
-              <div className="bg-surface-canvas text-text-secondary absolute inset-0 z-10 flex items-center justify-center gap-2 text-xs">
-                <Loader2 className="h-4 w-4 animate-spin text-[#6EEDDE]" />
-                <span>{isZh ? '正在加载评测引擎…' : 'Loading Evaluation Engine…'}</span>
-              </div>
-            )}
-            <iframe
-              ref={iframeRef}
-              data-testid="eval-phoenix-iframe"
-              title="VectorRAG Evaluation Engine"
-              src={iframeSrc}
-              onLoad={handleIframeLoad}
-              className={cn(
-                'h-full w-full border-0 transition-opacity duration-150',
-                frameReady ? 'opacity-100' : 'opacity-0',
-              )}
-            />
-          </>
+            Langfuse
+          </button>
         )}
+        {isAssistantEnabled && (
+          <button
+            type="button"
+            aria-expanded={isAssistantOpen}
+            data-testid="eval-assistant-toggle"
+            className="hover:bg-surface-secondary rounded-lg px-3 py-1.5 text-sm whitespace-nowrap"
+            onClick={() => setIsAssistantOpen(!isAssistantOpen)}
+          >
+            {isZh ? '评测助手' : 'Evaluation assistant'}
+          </button>
+        )}
+      </header>
+      <div className="relative flex min-h-0 flex-1">
+        <main className="min-w-0 flex-1 overflow-auto">
+          <active.Component />
+        </main>
+        {isAssistantEnabled && isAssistantOpen && <EvalAssistant isZh={isZh} />}
       </div>
-      {visible && frameReady && assistantModelHost?.isConnected && (
-        <ComposerModelPicker
-          storageKey={EVAL_ASSISTANT_MODEL_STORAGE_KEY}
-          fallbackStorageKey={EVAL_ASSISTANT_MODEL_STORAGE_KEY}
-          testId="eval-assistant-model-trigger"
-          portalHost={assistantModelHost}
-          portalIframe={iframeRef.current}
-          allowDefault
-        />
-      )}
     </div>
   );
 }

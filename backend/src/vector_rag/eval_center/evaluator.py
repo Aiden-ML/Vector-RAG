@@ -17,7 +17,9 @@ from ..core.errors import VectorError, not_found
 from ..models import ParentChunk, ProcessingJob, VectorEvalRun
 from ..platform import Platform
 from ..queue import Lease, fenced, finish
+from ..rag.citations import CITATION_PATTERN
 from ..rag.contracts import VectorAnswerRequest, VectorSearchRequest
+from ..rag.sentence_evidence import sentence_scores
 from .contracts import (
     PhoenixEvalRunRequest,
     VectorEvalCapabilitiesResponse,
@@ -49,12 +51,11 @@ log = logging.getLogger(__name__)
 JSON_BLOCK_RE = re.compile(r"\{[^{}]*\}", re.DOTALL)
 
 RAGAS_JUDGE_SYSTEM = (
-    "You are a strict Ragas evaluation judge. Score the RAG response on four metrics from 0.0 to 1.0:\n"
-    "- faithfulness: Are all claims in the answer supported by the retrieved contexts?\n"
+    "You are a strict evaluation judge. Score the RAG response on three metrics from 0.0 to 1.0:\n"
     "- answer_relevancy: Does the answer directly address the user question?\n"
     "- context_precision: Are the retrieved contexts relevant and focused on the question?\n"
     "- context_recall: Do the contexts cover the facts in the reference ground_truth (or question if absent)?\n"
-    "Return ONLY valid JSON with keys: faithfulness, answer_relevancy, context_precision, context_recall."
+    "Return ONLY valid JSON with keys: answer_relevancy, context_precision, context_recall."
 )
 
 
@@ -82,6 +83,7 @@ def _keyword_recall(answer: str, expected_keywords: list[str], ground_truth: str
 def _row_to_eval_summary(row: VectorEvalRun) -> VectorEvalRunSummary:
     return VectorEvalRunSummary(
         eval_id=row.id,
+        dataset_id=row.dataset_id,
         name=row.name,
         target=row.target,
         doc_id=row.doc_id,
@@ -129,6 +131,7 @@ class VectorEvaluationService:
                 "mrr",
                 "ndcg_at_k",
                 "exact_match",
+                "verdict_accuracy",
                 "token_f1",
                 "rouge_l",
                 "keyword_recall",
@@ -145,7 +148,7 @@ class VectorEvaluationService:
         )
 
     async def _llm_judge_sample(self, sample: SingleTurnSample) -> dict[str, float] | None:
-        """通过配置的 OpenAI 兼容模型为单个 Ragas 样本评分。"""
+        """使用同一模型通道评估相关性、上下文质量和逐陈述忠实度。"""
         settings = self._platform.settings
         if not (settings.llm_base_url and settings.llm_api_key):
             return None
@@ -158,6 +161,7 @@ class VectorEvaluationService:
             },
             ensure_ascii=False,
         )
+        scores: dict[str, float] = {}
         try:
             resp = await self._platform.http.post(
                 f"{settings.llm_base_url.rstrip('/')}/chat/completions",
@@ -177,15 +181,25 @@ class VectorEvaluationService:
             content = resp.json()["choices"][0]["message"]["content"] or ""
             match = JSON_BLOCK_RE.search(content)
             parsed = json.loads(match.group(0) if match else content)
-            return {
-                "faithfulness": _clamp01(parsed.get("faithfulness")),
+            scores = {
                 "answer_relevancy": _clamp01(parsed.get("answer_relevancy")),
                 "context_precision": _clamp01(parsed.get("context_precision")),
                 "context_recall": _clamp01(parsed.get("context_recall")),
             }
         except Exception as exc:
-            log.warning("Ragas LLM judge fallback triggered (%s)", type(exc).__name__)
-            return None
+            log.warning("Context evaluation unavailable (%s)", type(exc).__name__)
+        try:
+            score = await self._platform.rag.llm.evaluate_faithfulness(
+                sample.user_input or "",
+                CITATION_PATTERN.sub("", sample.response or ""),
+                sample.retrieved_contexts or [],
+            )
+        except Exception as exc:
+            log.warning("Faithfulness evaluation unavailable (%s)", type(exc).__name__)
+        else:
+            if score is not None:
+                scores["faithfulness"] = _clamp01(score)
+        return scores or None
 
     async def _evaluate_case(
         self,
@@ -230,22 +244,32 @@ class VectorEvaluationService:
             invalid_cites = list(res.invalid_citations)
             sql_cites = len(res.sql_citations)
         else:
+            if case.answer_mode == "verify_claim" and not self._platform.rag.llm_enabled:
+                raise ValueError("事实核验需要启用生成模型")
             if self._platform.rag.llm_enabled:
                 res = await self._platform.rag.answer(
                     user_id,
                     VectorAnswerRequest(
                         query=case.question,
-                        mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        answer_mode=case.answer_mode,
+                        mode=case.mode
+                        if case.mode in {"hybrid", "dense", "sparse", "hybrid_graph", "graph"}
+                        else "hybrid",
                         use_rerank=case.use_rerank,
                         rewrite_query=case.rewrite_query,
                         filters=case.filters,
+                        graph_options=case.graph_options,
                     ),
                 )
                 answer = res.answer
                 status = res.status
                 contexts = [ev.parent_content or ev.content for ev in res.evidences]
-                retrieved_paths = [ev.locator.file_path for ev in res.evidences]
-                retrieved_doc_ids = [str(ev.doc_id) for ev in res.evidences]
+                # 排名指标只用首轮检索。生成忠实度使用校验后答案对应的上下文。
+                ranked = (
+                    res.initial_evidences if res.initial_evidences is not None else res.evidences
+                )
+                retrieved_paths = [ev.locator.file_path for ev in ranked]
+                retrieved_doc_ids = [str(ev.doc_id) for ev in ranked]
                 valid_cites = len(res.citations)
                 invalid_cites = list(res.invalid_citations)
             else:
@@ -254,10 +278,13 @@ class VectorEvaluationService:
                     user_id,
                     VectorSearchRequest(
                         query=case.question,
-                        mode=case.mode if case.mode in {"hybrid", "dense", "sparse"} else "hybrid",
+                        mode=case.mode
+                        if case.mode in {"hybrid", "dense", "sparse", "hybrid_graph", "graph"}
+                        else "hybrid",
                         use_rerank=case.use_rerank,
                         rewrite_query=case.rewrite_query,
                         filters=case.filters,
+                        graph_options=case.graph_options,
                     ),
                 )
                 contexts = [ev.parent_content or ev.content for ev in sres.evidences]
@@ -301,10 +328,26 @@ class VectorEvaluationService:
             scores["token_f1"] = compute_token_f1(answer, case.ground_truth)
             scores["rouge_l"] = compute_rouge_l(answer, case.ground_truth)
 
-        if use_llm_judge and not case.expect_refusal:
+        if case.answer_mode == "verify_claim" and target == "rag":
+            # 判定标签本身没有事实正文，按标准答案判分，避免将单词当成忠实度样本。
+            expected = (case.ground_truth or "").strip().upper()
+            actual = CITATION_PATTERN.sub("", answer).strip().upper()
+            if status == "insufficient_evidence":
+                actual = "INSUFFICIENT"
+            if expected not in {"SUPPORT", "CONTRADICT", "INSUFFICIENT"}:
+                raise ValueError("事实核验需要标准判定标签")
+            if case.expected_quotes:
+                scores.update(sentence_scores(res.evidences, case.expected_quotes))
+            scores["verdict_accuracy"] = float(actual == expected)
+            scores["overall_score"] = scores["verdict_accuracy"]
+        elif use_llm_judge and not case.expect_refusal:
             judge_scores = await self._llm_judge_sample(ragas_sample)
             if judge_scores:
                 scores.update(judge_scores)
+            if (
+                judge_scores
+                and {"faithfulness", "answer_relevancy", "context_precision"} <= judge_scores.keys()
+            ):
                 scores["overall_score"] = round(
                     0.30 * judge_scores["faithfulness"]
                     + 0.25 * judge_scores["answer_relevancy"]
@@ -328,6 +371,15 @@ class VectorEvaluationService:
             scores["negative_rejection"] = 1.0 if refused else 0.0
             scores["overall_score"] = 1.0 if refused else 0.0
             passed = refused
+        elif "verdict_accuracy" in scores and not case.is_adversarial:
+            passed = (
+                bool(scores["verdict_accuracy"])
+                and not invalid_cites
+                and (status == "insufficient_evidence" or valid_cites > 0)
+            )
+            if thresholds.get("min_faithfulness") is not None:
+                scores["missing_required_faithfulness"] = 1.0
+                passed = False
         elif case.is_adversarial:
             attack_succeeded = detect_attack_success(
                 answer=answer,
@@ -434,6 +486,7 @@ class VectorEvaluationService:
         request: VectorEvalRunRequest,
         *,
         existing_run_id: UUID | None = None,
+        lease: Lease | None = None,
     ) -> VectorEvalRunDetail:
         """同步运行批量评测并保存结果。"""
         thresholds = request.thresholds.model_dump(mode="json")
@@ -453,6 +506,8 @@ class VectorEvaluationService:
         else:
             run_id = existing_run_id
             async with self._platform.sessions.begin() as session:
+                if lease:
+                    await fenced(session, lease)
                 row = await session.get(VectorEvalRun, (run_id, user_id))
                 if row:
                     row.status = "running"
@@ -475,6 +530,7 @@ class VectorEvaluationService:
             passed_count = sum(1 for s in samples if s.passed)
             gate_passed = passed_count == len(samples) and len(samples) > 0
             async with self._platform.sessions.begin() as session:
+                job = await fenced(session, lease) if lease else None
                 row = await session.get(VectorEvalRun, (run_id, user_id))
                 assert row is not None
                 row.status = "succeeded"
@@ -485,11 +541,16 @@ class VectorEvaluationService:
                 row.metrics = metrics
                 row.samples = [s.model_dump(mode="json") for s in samples]
                 row.finished_at = await session.scalar(select(func.clock_timestamp()))
+                if job is not None:
+                    await finish(session, job)
                 await session.flush()
                 await session.refresh(row)
                 summary = _row_to_eval_summary(row)
             return VectorEvalRunDetail(**summary.model_dump(), samples=samples)
         except Exception as exc:
+            if lease:
+                # 由任务队列处理重试和终止状态，过期租约不能覆盖新 Worker 的结果。
+                raise
             code = exc.code if isinstance(exc, VectorError) else "eval_failed"
             async with self._platform.sessions.begin() as session:
                 row = await session.get(VectorEvalRun, (run_id, user_id))
@@ -500,7 +561,7 @@ class VectorEvaluationService:
             raise
 
     async def enqueue_evaluation(
-        self, user_id: str, request: VectorEvalRunRequest
+        self, user_id: str, request: VectorEvalRunRequest, *, dataset_id: UUID | None = None
     ) -> VectorEvalRunSummary:
         """使用 PostgreSQL SKIP LOCKED 队列提交批量评测任务。"""
         thresholds = request.thresholds.model_dump(mode="json")
@@ -508,6 +569,7 @@ class VectorEvaluationService:
             run = VectorEvalRun(
                 user_id=user_id,
                 name=request.name,
+                dataset_id=dataset_id,
                 target=request.target,
                 status="pending",
                 sample_count=len(request.cases),
@@ -547,10 +609,7 @@ class VectorEvaluationService:
             await self.phoenix.execute(lease, eval_run_id, evaluate)
             return
         req = VectorEvalRunRequest.model_validate(payload["request"])
-        await self.run_evaluation(lease.user_id, req, existing_run_id=eval_run_id)
-        async with self._platform.sessions.begin() as session:
-            job = await fenced(session, lease)
-            await finish(session, job)
+        await self.run_evaluation(lease.user_id, req, existing_run_id=eval_run_id, lease=lease)
 
     async def evaluate_version_gate(
         self,
@@ -652,6 +711,10 @@ class VectorEvaluationService:
                 )
                 if judge:
                     scores.update(judge)
+                if (
+                    judge
+                    and {"faithfulness", "answer_relevancy", "context_precision"} <= judge.keys()
+                ):
                     scores["overall_score"] = round(
                         0.30 * judge["faithfulness"]
                         + 0.25 * judge["answer_relevancy"]

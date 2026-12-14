@@ -66,10 +66,13 @@ async def runtime(tmp_path, isolated_database_url):
         return httpx.Response(
             200,
             json={
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
                 "data": [
                     {"index": index, "embedding": [1.0] + [0.0] * 1023}
-                    for index, _ in enumerate(data["input"])
-                ]
+                    for index, _ in enumerate(
+                        data["input"] if isinstance(data["input"], list) else [data["input"]]
+                    )
+                ],
             },
         )
 

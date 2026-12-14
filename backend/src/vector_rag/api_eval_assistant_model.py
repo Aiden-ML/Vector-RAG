@@ -1,20 +1,70 @@
 """通过统一模型目录处理评测助手的模型查询和对话请求。"""
 
+import json
 from typing import Annotated
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import Field
 from sqlalchemy import select
 from starlette.responses import StreamingResponse
 
 from .agent.anthropic_transport import AnthropicMessagesTransport
-from .api_support import Runtime
+from .api_support import Input, Runtime, User
 from .core.auth import is_owner_id, verified_bearer_claims
 from .core.errors import VectorError
 from .models import UserModel
 
 router = APIRouter(prefix="/v1/eval/assistant-model")
+
+
+class VectorEvalAssistantInput(Input):
+    """使用共享模型目录分析当前账户的评测运行。"""
+
+    message: str = Field(min_length=1, max_length=4000)
+    model_id: UUID | None = None
+    eval_id: UUID | None = None
+
+
+@router.post("/analyze")
+async def analyze_evaluation(body: VectorEvalAssistantInput, user: User, runtime: Runtime):
+    """只读分析当前账户的评测汇总。模型使用主界面的同一套模型配置。"""
+    context = "No evaluation run was selected."
+    if body.eval_id:
+        run = await runtime.eval_center.get_run(user, body.eval_id)
+        context = (
+            f"Target: {run.target}; status: {run.status}; passed: {run.passed_count}/"
+            f"{run.sample_count}; metrics: {run.metrics}; thresholds: {run.thresholds}."
+        )
+    response = await _model_completion(
+        user,
+        body.model_id,
+        {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You analyze Vector RAG evaluation results. Answer in the user's language. "
+                        "Ground conclusions in supplied metrics; identify missing evidence. "
+                        "Do not claim to have changed data or run tests. " + context
+                    ),
+                },
+                {"role": "user", "content": body.message},
+            ],
+            "stream": False,
+        },
+        runtime,
+    )
+    try:
+        content = json.loads(response.body)["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+        raise VectorError(
+            "model_response_invalid", "The model returned no usable answer", 502
+        ) from None
+    return {"answer": content}
 
 
 def assistant_actor(request: Request, runtime: Runtime) -> tuple[str, UUID | None]:
@@ -59,6 +109,10 @@ async def complete(configuration_id: UUID, body: dict, actor: AssistantActor, ru
     user, selected_id = actor
     if selected_id is not None and selected_id != configuration_id:
         raise VectorError("forbidden", "The assistant was delegated a different model", 403)
+    return await _model_completion(user, configuration_id, body, runtime)
+
+
+async def _model_completion(user: str, configuration_id: UUID | None, body: dict, runtime: Runtime):
     model = await runtime.agent.resolve_user_model(user, configuration_id=configuration_id)
     if model is None:
         raise VectorError("model_unconfigured", "The Vector model is unavailable", 409)

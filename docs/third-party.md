@@ -1,22 +1,25 @@
 # 第三方许可说明
 
 **简体中文** · [English](third-party.en.md)
-Vector RAG 的网页应用和网关基于 LibreChat 修改开发。原版权声明和 [MIT 许可证](../frontend/LICENSE)随源码保留。
 
-Vector 使用 Agno 的 Agent 执行框架、Haystack 的异步管线、dlt 的增量采集和 Ragas 的评测数据类型。会话和工具编排、文档版本与引用、数据源同步规则及评分流程由 Vector 自己实现，入口见[后端架构](../backend/docs/ARCHITECTURE.md)。
+Vector RAG 的 Web 工作台与接入网关基于 LibreChat 二次开发，原始版权声明与 [MIT 许可证](../frontend/LICENSE)随前端源码完整保留。
 
-## 评测服务
+后端使用 Agno 执行 Agent 循环，在 Vector 进程内通过 Haystack 完成普通文档切分、嵌入、Qdrant 写入与检索、提示渲染、精排序和对话生成。CocoIndex 和 Tree-sitter 用于代码切分与 AST 定位，dlt 用于增量抽取，Ragas 提供评测样本结构。Vector 负责租户隔离、图关系遍历、两阶段发布、引用核验、SQL 权限和评测流程。模块入口见[后端技术架构](../backend/docs/ARCHITECTURE.md)。
 
-评测中台基于 Arize Phoenix 23.0.0 开发，对应[上游提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)。仓库内的[服务源码](../backend/phoenix-evaluation)包含 Vector 对评测助手的路由扩展，并保留上游的 [Elastic License 2.0 许可](../backend/phoenix-evaluation/LICENSE)和[权利声明](../backend/phoenix-evaluation/IP_NOTICE)。Compose 从这份源码构建 Python 服务，看板静态文件从同版本发布包提取并校验哈希。宿主机安装使用同一份源码，详见[环境指南](environment.md)。
+## 基于 Phoenix 的评测服务
 
-Langfuse 是可选的外部指标接收服务。其余依赖及对应版本见 Python 和 Node 锁文件。
+Vector RAG 的 [Phoenix 评测服务](../backend/phoenix-evaluation)基于 Arize Phoenix 23.0.0 二次开发，加入了 Vector 的模型委托路由。上游基线为[提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)，[Elastic License 2.0](../backend/phoenix-evaluation/LICENSE) 和[知识产权声明](../backend/phoenix-evaluation/IP_NOTICE)随服务源码分发。默认部署通过 Vector 的 API 和 Worker 执行评测，可按配置接入 Phoenix 的数据集和实验。
+
+Langfuse 为可选的外部运行指标接收端。其余第三方运行库与精确锁定版本详见 `backend/uv.lock` 与 `frontend/package-lock.json`。
 
 ## 随包分发的网页字体
 
-| 字体 | 用途 | 许可声明 |
+| 字体家族 | 界面用途 | 许可证文件 |
 | --- | --- | --- |
-| Inter | 通用界面和登录页 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inter-OFL.txt) |
-| Roboto Mono | 默认等宽字体 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/roboto-mono-OFL.txt) |
-| Inconsolata | 可选的 ClickHouse 衍生主题 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inconsolata-OFL.txt) |
+| Inter | 正文界面与登录页字体 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inter-OFL.txt) |
+| Roboto Mono | 默认等宽代码与轨迹字体 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/roboto-mono-OFL.txt) |
+| Inconsolata | 可选主题等宽字体 | [SIL OFL 1.1](../frontend/packages/client/src/theme/fonts/inconsolata-OFL.txt) |
 
-遵守 OFL 条款时，可商用和重新分发。分发字体时应一并保留许可声明。回退字体列表中的系统字体由用户设备提供。具体条款见 [SIL 开放字体许可证常见问题](https://openfontlicense.org/ofl-faq/)。
+在遵守 SIL OFL 1.1 条款并随字体文件一并保留许可声明的前提下，上述字体可自由商用与再分发；CSS 回退栈中列出的系统字体由终端用户操作系统自行提供。详细条款说明可参考 [SIL 开放字体许可证 FAQ](https://openfontlicense.org/ofl-faq/)。
+
+可选的本地事实核验支持两类社区模型：通用中英文三分类 NLI 模型（如基于 MIT 许可发布的 [mDeBERTa-v3-base-xnli-multilingual-nli-2mil7](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7)），以及 [MultiVerS](https://github.com/dwadden/multivers) 的 Longformer 联合分类检查点。仓库本身不随包分发任何模型权重，部署前请按实际使用场景核对对应模型与数据集许可。

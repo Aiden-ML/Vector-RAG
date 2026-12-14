@@ -7,6 +7,8 @@ from .core.config import Settings
 from .core.crypto import CredentialCipher
 from .core.db import create_sessions
 from .core.embeddings import EmbeddingClient, SparseEncoder
+from .core.m3_embeddings import M3_COLLECTION, M3EmbeddingClient
+from .graph_index import GraphEntityIndex
 from .object_store import LocalObjectStore
 from .vectors import VectorIndex
 
@@ -22,9 +24,15 @@ class Platform:
         worker: bool = False,
     ):
         self.settings = settings
+        self.model_transport = transport
         self.engine, self.sessions = create_sessions(settings, worker=worker)
         self.http = httpx.AsyncClient(timeout=20, transport=transport, trust_env=False)
         key = settings.qdrant_api_key
+        self.embedding = (
+            M3EmbeddingClient(settings.bge_m3_model_path, settings.embedding_batch_size)
+            if settings.bge_m3_model_path
+            else EmbeddingClient(settings, transport)
+        )
         self.vectors = VectorIndex(
             AsyncQdrantClient(
                 url=settings.qdrant_url,
@@ -32,9 +40,12 @@ class Platform:
                 timeout=10,
                 check_compatibility=False,
                 trust_env=False,
-            )
+            ),
+            settings.qdrant_url,
+            key.get_secret_value() if key else None,
+            collection=M3_COLLECTION if settings.bge_m3_model_path else None,
         )
-        self.embedding = EmbeddingClient(settings, self.http)
+        self.graph_entities = GraphEntityIndex(self.vectors.client)
         self.sparse = SparseEncoder()
         self.objects = LocalObjectStore(settings.originals_path)
         self.cipher = CredentialCipher(settings.fernet_key)
@@ -86,11 +97,16 @@ class Platform:
         async with self.sessions.begin() as session:
             await lock(session, "qdrant-schema")
             await self.vectors.ensure()
+            await self.graph_entities.ensure()
 
     async def close(self) -> None:
         """关闭外部客户端，发送剩余轨迹并释放 PostgreSQL 连接池。"""
         if self._telemetry is not None:
             self._telemetry.shutdown()
+        if self._rag is not None:
+            await self._rag.llm.close()
         await self.http.aclose()
+        await self.embedding.close()
+        await self.vectors.close()
         await self.vectors.client.close()
         await self.engine.dispose()

@@ -16,7 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 VERSION_STATES = ("pending", "processing", "evaluating", "published", "failed", "deleted")
@@ -157,6 +157,55 @@ class ChildChunk(VersionChild, Base):
     )
 
 
+class RagRelationship(Owned, Created, Base):
+    """记录实体之间的关系，以及证明该关系的活动切片。"""
+
+    __tablename__ = "rag_relationships"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "doc_id", "version", "chunk_id"],
+            [
+                "child_chunks.user_id",
+                "child_chunks.doc_id",
+                "child_chunks.version",
+                "child_chunks.id",
+            ],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("user_id", "entity_key", "related_key", "relation", "chunk_id"),
+        Index("ix_rag_relationships_owner_chunk", "user_id", "chunk_id"),
+        Index("ix_rag_relationships_owner_target", "user_id", "related_key"),
+    )
+    entity_key: Mapped[str] = mapped_column(String(160))
+    related_key: Mapped[str] = mapped_column(String(160))
+    relation: Mapped[str] = mapped_column(String(64))
+    entity_aliases: Mapped[list[str]] = mapped_column(
+        ARRAY(String(160)), server_default=text("'{}'"), default=list
+    )
+    related_aliases: Mapped[list[str]] = mapped_column(
+        ARRAY(String(160)), server_default=text("'{}'"), default=list
+    )
+    entity_type: Mapped[str | None] = mapped_column(String(40))
+    related_type: Mapped[str | None] = mapped_column(String(40))
+    evidence_quote: Mapped[str | None] = mapped_column(Text)
+    polarity: Mapped[str | None] = mapped_column(String(16))
+    qualifiers: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    doc_id: Mapped[UUID]
+    version: Mapped[int]
+    chunk_id: Mapped[UUID]
+
+
+class VectorEvalDataset(Owned, Created, Base):
+    """为可重复运行的评测保存一份不可变样本。"""
+
+    __tablename__ = "vector_eval_datasets"
+    name: Mapped[str] = mapped_column(String(200))
+    target: Mapped[str] = mapped_column(String(16))
+    cases: Mapped[list] = mapped_column(JSONB)
+
+
 class ProcessingJob(Owned, Created, Base):
     __tablename__ = "processing_jobs"
     __table_args__ = (
@@ -281,6 +330,11 @@ class VectorEvalRun(Owned, Created, Base):
 
     __tablename__ = "vector_eval_runs"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["dataset_id", "user_id"],
+            ["vector_eval_datasets.id", "vector_eval_datasets.user_id"],
+            name="fk_eval_run_dataset",
+        ),
         CheckConstraint("target IN ('rag','agent','version_gate')", name="ck_vector_eval_target"),
         CheckConstraint(
             "status IN ('pending','running','succeeded','failed')", name="ck_vector_eval_status"
@@ -288,6 +342,7 @@ class VectorEvalRun(Owned, Created, Base):
         Index("ix_vector_eval_runs_owner_recent", "user_id", "created_at", "id"),
     )
     name: Mapped[str] = mapped_column(String(200))
+    dataset_id: Mapped[UUID | None]
     target: Mapped[str] = mapped_column(String(32))
     doc_id: Mapped[UUID | None]
     version: Mapped[int | None]

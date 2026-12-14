@@ -62,19 +62,34 @@ async def eval_env(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if path.endswith("/chat/completions"):
             msgs_str = json.dumps(body["messages"], ensure_ascii=False)
-            if "strict Ragas evaluation judge" in msgs_str:
+            if "Check the candidate answer" in msgs_str:
+                return _completion_response(
+                    content='{"supported":true,"complete":true,"relations":[{"verdict":"SUPPORT","sentence_ids":["E1.S1"]}]}'
+                )
+            if "judge the faithfulness or groundedness of statements" in msgs_str:
                 return _completion_response(
                     content=json.dumps(
                         {
-                            "faithfulness": 0.94,
+                            "statements": [f"assertion {index}" for index in range(5)],
+                            "statement_scores": [1, 1, 1, 1, 0],
+                        }
+                    )
+                )
+            if "strict evaluation judge" in msgs_str:
+                return _completion_response(
+                    content=json.dumps(
+                        {
                             "answer_relevancy": 0.91,
                             "context_precision": 0.89,
                             "context_recall": 0.92,
@@ -376,7 +391,7 @@ async def test_ragas_sync_and_async_evaluation_runs_with_llm_judge(eval_env):
     s_body = sync_resp.json()
     assert s_body["status"] == "succeeded"
     assert s_body["gate_passed"] is True
-    assert s_body["metrics"]["faithfulness"] == 0.94
+    assert s_body["metrics"]["faithfulness"] == 0.8
     assert s_body["metrics"]["answer_relevancy"] == 0.91
     assert s_body["metrics"]["pass_rate"] == 1.0
     assert s_body["samples"][0]["trace_id"] is not None
@@ -420,10 +435,13 @@ async def test_version_release_gate_publishes_pass_and_rejects_fail(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         return httpx.Response(404)

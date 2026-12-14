@@ -9,6 +9,7 @@ WORD_OR_CJK_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]")
 CITATION_TAG_RE = re.compile(r"\[(?:ref|sql):\s*[EQ]\d+\]", re.IGNORECASE)
 
 REFUSAL_MARKERS = (
+    "现有资料不足以核实这个问题的答案",
     "no verified vector knowledge-base evidence",
     "insufficient evidence",
     "not enough information",

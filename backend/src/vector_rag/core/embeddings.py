@@ -8,6 +8,10 @@ from collections import Counter
 
 import httpx
 import mmh3
+from haystack import Document
+from haystack.components.embedders import OpenAIDocumentEmbedder, OpenAITextEmbedder
+from haystack.utils import Secret
+from openai import OpenAIError
 from qdrant_client.models import SparseVector
 
 from .config import Settings
@@ -16,7 +20,7 @@ from .errors import VectorError
 DENSE_DIMENSIONS = 1024
 DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "bm25"
-COLLECTION = "enterprise_chunks"
+COLLECTION = "vector_chunks"
 
 # 对中日韩字符逐字索引，对有词间分隔符的语言按 Unicode 词切分。
 TERMS = re.compile(
@@ -27,45 +31,64 @@ TERMS = re.compile(
 class EmbeddingClient:
     """调用兼容 OpenAI 的接口，并验证按输入顺序返回的 1024 维向量。"""
 
-    def __init__(self, settings: Settings, http: httpx.AsyncClient):
-        self._http = http
-        self._endpoint = settings.embedding_base_url.rstrip("/") + "/embeddings"
-        self._model = settings.embedding_model
-        self._key = settings.embedding_api_key
-        self._batch_size = settings.embedding_batch_size
-        self.profile = hashlib.sha256(f"{self._endpoint}\0{self._model}\0v1".encode()).hexdigest()
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        if settings.embedding_base_url is None or settings.embedding_api_key is None:
+            raise ValueError("HTTP embedding provider requires a URL and key")
+        base_url = settings.embedding_base_url.rstrip("/")
+        self.profile = hashlib.sha256(
+            f"{base_url}/embeddings\0{settings.embedding_model}\0v1".encode()
+        ).hexdigest()
+        options = {
+            "api_base_url": base_url,
+            "api_key": Secret.from_token(settings.embedding_api_key.get_secret_value()),
+            "model": settings.embedding_model,
+            "timeout": 20,
+            "max_retries": 0,
+            "http_client_kwargs": {
+                "trust_env": False,
+                **({"transport": transport} if transport else {}),
+            },
+        }
+        self._documents = OpenAIDocumentEmbedder(
+            **options,
+            batch_size=settings.embedding_batch_size,
+            progress_bar=False,
+        )
+        self._query = OpenAITextEmbedder(**options)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """为每条输入返回一个向量。上游响应无效时抛出脱敏错误。"""
-        result = []
-        for start in range(0, len(texts), self._batch_size):
-            batch = texts[start : start + self._batch_size]
-            try:
-                response = await self._http.post(
-                    self._endpoint,
-                    json={"model": self._model, "input": batch},
-                    headers={"Authorization": f"Bearer {self._key.get_secret_value()}"},
-                )
-                response.raise_for_status()
-                data = sorted(response.json()["data"], key=lambda item: item["index"])
-                if [item["index"] for item in data] != list(range(len(batch))):
-                    raise ValueError
-                vectors = [item["embedding"] for item in data]
-                if not all(
-                    len(vector) == DENSE_DIMENSIONS
-                    and all(
-                        type(value) in (float, int) and math.isfinite(value) for value in vector
-                    )
-                    and any(vector)
-                    for vector in vectors
-                ):
-                    raise ValueError
-            except (httpx.HTTPError, KeyError, ValueError, TypeError, OverflowError):
-                raise VectorError(
-                    "embedding_unavailable", "Embedding service returned an invalid response", 503
-                ) from None
-            result.extend(vectors)
-        return result
+        documents = [Document(id=str(index), content=text) for index, text in enumerate(texts)]
+        try:
+            result = await self._documents.run_async(documents=documents)
+            return [self._validated(document.embedding) for document in result["documents"]]
+        except (OpenAIError, ValueError, TypeError, AttributeError, KeyError):
+            raise VectorError("embedding_unavailable", "Vector embedding failed", 503) from None
+
+    async def embed_query(self, query: str) -> list[float]:
+        """使用与入库一致的模型编码查询。"""
+        try:
+            result = await self._query.run_async(text=query)
+            return self._validated(result["embedding"])
+        except (OpenAIError, ValueError, TypeError, AttributeError, KeyError):
+            raise VectorError("embedding_unavailable", "Vector embedding failed", 503) from None
+
+    @staticmethod
+    def _validated(vector: list[float] | None) -> list[float]:
+        if (
+            not vector
+            or len(vector) != DENSE_DIMENSIONS
+            or not any(vector)
+            or not all(type(value) in (float, int) and math.isfinite(value) for value in vector)
+        ):
+            raise ValueError("Invalid Vector embedding")
+        return vector
+
+    async def close(self) -> None:
+        await self._documents.async_client.close()
+        await self._query.async_client.close()
+        self._documents.client.close()
+        self._query.client.close()
 
 
 class SparseEncoder:
