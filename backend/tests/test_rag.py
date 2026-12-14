@@ -61,7 +61,7 @@ def test_rag_config_rejects_partial_llm_or_rerank_settings():
         rerank_api_key="rerank-key",
     )
     assert valid.llm_model == "deepseek-chat"
-    assert valid.rerank_model == "BAAI/bge-reranker-v2-m3"
+    assert valid.rerank_model == "Qwen/Qwen3-Reranker-0.6B"
 
 
 def test_citation_verifier_and_prompt_builder():

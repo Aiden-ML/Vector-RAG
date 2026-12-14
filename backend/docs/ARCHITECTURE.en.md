@@ -11,9 +11,11 @@ If you are investigating an answer, start with [Retrieval and answers](#retrieva
 | Area | Entry point | Responsibility |
 | --- | --- | --- |
 | Ingestion and publication | [Worker](../src/vector_rag/worker.py) | Claim jobs, publish versions, and retry failures |
+| Database access | [Sync](../src/vector_rag/db_sync.py) · [Read-only SQL](../src/vector_rag/sql_gateway.py) | Read external rows, track checkpoints and lineage, and validate and bound queries |
 | Retrieval | [Retrieval module](../src/vector_rag/rag/) | Retrieve candidates, verify versions, and rank results |
 | Conversation | [Agent module](../src/vector_rag/agent/) | Prepare context, invoke tools, and persist results |
 | Evaluation | [Evaluation module](../src/vector_rag/eval_center/) | Pin dataset versions, queue runs, and record scores |
+| Evaluation service | [Source build](../vendor/evaluation/Dockerfile) · [Vector assistant extension](../vendor/evaluation/src/phoenix/server/vector_assistant.py) | Serve the internal dashboard and evaluation API and route assistant calls through the account's shared model settings |
 
 ## Startup
 

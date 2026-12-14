@@ -4,7 +4,7 @@ on:
   push:
     branches: [test/-compose-acceptance]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Install backend test runner
+        run: python -m pip install uv==0.11.15
       - name: Install browser test dependencies
         working-directory: frontend
         run: |
@@ -37,4 +39,5 @@ jobs:
       - name: Build and verify production Compose
         env:
           VECTOR_DELIVERY_CHECK_PUBLIC_WEB: '1'
+          VECTOR_DELIVERY_CHECK_BACKEND: '1'
         run: bash tests/delivery/check-compose.sh
