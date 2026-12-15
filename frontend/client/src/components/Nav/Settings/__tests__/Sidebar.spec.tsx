@@ -2,7 +2,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import userEvent from '@testing-library/user-event';
 import { SettingsTabValues } from 'librechat-data-provider';
 import type { SettingsContextValue } from '../types';
-import { render, screen } from 'test/layout-test-utils';
+import { fireEvent, render, screen } from 'test/layout-test-utils';
 import Sidebar from '../Sidebar';
 
 const ctx: SettingsContextValue = {
@@ -75,6 +75,14 @@ describe('Sidebar', () => {
   it('hides the Langfuse tab without Langfuse connection access', () => {
     setup({ langfuseConnectionAccess: false });
     expect(screen.queryByText('Langfuse')).not.toBeInTheDocument();
+  });
+
+  it('ignores login autofill while a model dialog has focus', () => {
+    const { onQueryChange } = setup();
+    const search = screen.getByRole('textbox');
+    fireEvent.input(search, { target: { value: 'user@example.com' } });
+    expect(onQueryChange).not.toHaveBeenCalled();
+    expect(search).toHaveValue('');
   });
 
   it('forwards typing to onQueryChange', async () => {

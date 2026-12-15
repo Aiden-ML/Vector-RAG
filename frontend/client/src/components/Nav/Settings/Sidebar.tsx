@@ -36,15 +36,28 @@ export default function Sidebar({
         stacked && !hideTabs && 'flex-1',
       )}
     >
-      <div className="relative shrink-0">
+      <form
+        role="search"
+        autoComplete="off"
+        onSubmit={(event) => event.preventDefault()}
+        className="relative shrink-0"
+      >
         <Search
           className="text-text-tertiary pointer-events-none absolute inset-s-2 top-1/2 h-4 w-4 -translate-y-1/2"
           aria-hidden="true"
         />
         <input
           type="text"
+          name="settings-search"
+          autoComplete="off"
           value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
+          onChange={(event) => {
+            // Background login autofill must not replace an open settings panel with search results.
+            const input = event.currentTarget;
+            if (input.ownerDocument.activeElement === input) {
+              onQueryChange(input.value);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Escape' && query.length > 0) {
               e.preventDefault();
@@ -66,7 +79,7 @@ export default function Sidebar({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
-      </div>
+      </form>
       {!hideTabs && (
         <Tabs.List
           aria-label={localize('com_nav_settings')}
