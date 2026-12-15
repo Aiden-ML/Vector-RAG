@@ -21,6 +21,15 @@ from vector_rag.platform import Platform
 AGENT_PREFIX = "/v1/agent"
 
 
+def _grounding_response(body):
+    """给工具流程测试提供独立的证据核验响应，避免把核验请求当成新一轮对话。"""
+    if "Check the candidate answer" not in (body["messages"][0].get("content") or ""):
+        return None
+    return _completion_response(
+        content='{"supported":true,"complete":true,"relations":[{"verdict":"SUPPORT","sentence_ids":["E1.S1"]}]}'
+    )
+
+
 def _completion_response(
     *,
     content: str | None = None,
@@ -164,13 +173,18 @@ async def agent_env(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if path.endswith("/chat/completions"):
+            if review := _grounding_response(body):
+                return review
             state["llm_requests"].append(body)
             responder = state["responder"]
             if responder is not None:
@@ -443,6 +457,7 @@ async def test_agent_rag_first_mode_and_fabricated_citation_detection(agent_env)
         json={
             "message": "How does Vector authenticate production requests?",
             "mode": "rag_first",
+            "strict_citations": False,
             "enable_memory": False,
         },
     )

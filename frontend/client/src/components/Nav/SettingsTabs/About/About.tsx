@@ -1,11 +1,22 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import copy from 'copy-to-clipboard';
+import { ArrowUpRight, Github, MessageSquare } from 'lucide-react';
 import { CopyButton } from '@librechat/chat/components';
 import type { TStartupConfig } from 'librechat-data-provider';
 import { useGetStartupConfig } from '~/data-provider';
 import { useLocalize } from '~/hooks';
 
 const UNKNOWN_PLACEHOLDER = '—';
+const PROJECT_REPOSITORY = 'https://github.com/Aiden-ML/Vector-RAG';
+
+const PROJECT_LINKS = [
+  { href: PROJECT_REPOSITORY, label: 'com_nav_about_repository', Icon: Github },
+  {
+    href: `${PROJECT_REPOSITORY}/issues`,
+    label: 'com_nav_about_report_issue',
+    Icon: MessageSquare,
+  },
+] as const;
 
 function formatBuildDate(raw: string | null | undefined): string {
   if (!raw) {
@@ -21,9 +32,7 @@ function formatBuildDate(raw: string | null | undefined): string {
     .replace(/\.\d{3}Z$/, ' UTC');
 }
 
-function buildDiagnosticsBlob(
-  buildInfo: TStartupConfig['buildInfo'] | undefined,
-): string {
+function buildDiagnosticsBlob(buildInfo: TStartupConfig['buildInfo'] | undefined): string {
   const lines: string[] = [
     'Vector RAG',
     `Commit: ${buildInfo?.commit ?? UNKNOWN_PLACEHOLDER}`,
@@ -51,10 +60,7 @@ function About() {
 
   const buildInfo = startupConfig?.buildInfo;
 
-  const diagnosticsBlob = useMemo(
-    () => buildDiagnosticsBlob(buildInfo),
-    [buildInfo],
-  );
+  const diagnosticsBlob = useMemo(() => buildDiagnosticsBlob(buildInfo), [buildInfo]);
 
   useEffect(
     () => () => {
@@ -79,6 +85,58 @@ function About() {
 
   return (
     <div className="text-text-primary flex flex-col text-sm">
+      <div className="border-border-light mb-5 flex flex-col items-center gap-5 border-b px-2 pt-3 pb-6">
+        <div className="flex w-full flex-col items-center gap-1.5">
+          <img
+            src="assets/vector-rag-icon.svg"
+            alt=""
+            width={64}
+            height={64}
+            className="dark:hidden"
+          />
+          <img
+            src="assets/vector-rag-icon-dark.svg"
+            alt=""
+            width={64}
+            height={64}
+            className="hidden dark:block"
+          />
+          <h3 className="w-52 max-w-full">
+            <span className="sr-only">Vector RAG</span>
+            <img
+              src="assets/vector-rag-wordmark.svg"
+              alt=""
+              width={514}
+              height={90}
+              className="h-auto w-full dark:hidden"
+            />
+            <img
+              src="assets/vector-rag-wordmark-dark.svg"
+              alt=""
+              width={514}
+              height={90}
+              className="hidden h-auto w-full dark:block"
+            />
+          </h3>
+        </div>
+
+        <div className="flex flex-wrap justify-center gap-2">
+          {PROJECT_LINKS.map(({ href, label, Icon }) => (
+            <a
+              key={href}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="border-border-light bg-surface-secondary text-text-primary hover:bg-surface-tertiary focus-visible:ring-border-heavy inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              {localize(label)}
+              <ArrowUpRight aria-hidden="true" className="text-text-secondary size-3 shrink-0" />
+            </a>
+          ))}
+        </div>
+      </div>
+
       <dl className="divide-border-light flex flex-col divide-y">
         <Row
           label={localize('com_nav_about_commit')}

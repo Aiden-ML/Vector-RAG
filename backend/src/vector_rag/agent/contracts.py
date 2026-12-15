@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..api_support import Input
 from ..rag.contracts import (
+    DEFAULT_TOP_K,
+    DEFAULT_USE_RERANK,
     VectorCitation,
     VectorEvidence,
     VectorSearchFilters,
@@ -36,8 +38,8 @@ class VectorAgentChatRequest(Input):
     session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
     mode: VectorAgentMode = "auto"
     permission_mode: VectorPermissionMode = "full_auto"
-    top_k: int = Field(default=5, ge=1, le=20)
-    use_rerank: bool = False
+    top_k: int = Field(default=DEFAULT_TOP_K, ge=1, le=20)
+    use_rerank: bool = DEFAULT_USE_RERANK
     rewrite_query: bool = False
     strict_citations: bool = True
     enable_memory: bool = True
@@ -309,7 +311,7 @@ class VectorMCPServerSummary(BaseModel):
 class VectorAgentCapabilitiesResponse(BaseModel):
     """Agent 运行能力的公开摘要，省略敏感配置。"""
 
-    engine: str = "Vector Agent (Agno + Haystack + Qdrant + MCP)"
+    engine: str = "Vector Agent"
     agno_version: str
     db_schema: str
     llm_enabled: bool

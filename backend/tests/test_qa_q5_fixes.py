@@ -9,7 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from test_agent import AGENT_PREFIX, _completion_response
+from test_agent import AGENT_PREFIX, _completion_response, _grounding_response
 from test_ingestion import _drain, _source, _upload
 from test_rag import _deterministic_vector
 
@@ -32,13 +32,18 @@ async def q5_env(tmp_path):
             return httpx.Response(
                 200,
                 json={
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
                     "data": [
                         {"index": idx, "embedding": _deterministic_vector(text)}
-                        for idx, text in enumerate(body["input"])
-                    ]
+                        for idx, text in enumerate(
+                            body["input"] if isinstance(body["input"], list) else [body["input"]]
+                        )
+                    ],
                 },
             )
         if path.endswith("/chat/completions"):
+            if review := _grounding_response(body):
+                return review
             messages = body["messages"]
             msgs_str = json.dumps(messages, ensure_ascii=False)
             tool_msgs = [m for m in messages if m.get("role") == "tool"]

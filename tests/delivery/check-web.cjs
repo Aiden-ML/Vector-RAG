@@ -241,27 +241,16 @@ async function checkDatabase(page, ordersPort) {
       console.log('PASS browser opens and dismisses the database connection form');
     }
     await page.getByRole('button', { name: /评测看板|Evaluation Hub/i }).click();
-    const iframe = page.getByTestId('eval-phoenix-iframe');
-    const frame = page.frameLocator('[data-testid="eval-phoenix-iframe"]');
-    await expect(iframe).toBeVisible({ timeout: 20000 });
-    for (const [id, path] of [
-      ['tracing', 'projects'],
-      ['datasets', 'datasets'],
-      ['evaluators', 'evaluators'],
-    ]) {
-      await page.getByTestId('eval-nav-' + id).click();
-      await expect
-        .poll(() => page.frames().some((f) => f.url().includes('/phoenix/' + path)), {
-          timeout: 20000,
-        })
-        .toBe(true);
-      await expect(frame.locator('[data-testid="content"]')).toBeVisible({
-        timeout: 20000,
-      });
-      console.log('PASS browser native Phoenix ' + path);
-    }
+    await expect(page.getByTestId('eval-hub-page')).toBeVisible({ timeout: 20000 });
+    await page.getByTestId('eval-nav-datasets').click();
+    await expect(page.getByRole('heading', { name: '新建批量评测' })).toBeVisible();
+    await page.getByTestId('eval-nav-compare').click();
+    await expect(page.getByTestId('eval-nav-compare')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('eval-nav-evaluators').click();
+    await expect(page.getByRole('button', { name: '运行版本发布门禁' })).toBeVisible();
     await page.getByTestId('eval-assistant-toggle').click();
-    await expect(page.getByTestId('eval-assistant-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('eval-assistant-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('eval-assistant-model-trigger')).toBeVisible();
     console.log('PASS browser evaluation assistant toggles');
   } catch (error) {
     console.error('Browser URL:', page.url());

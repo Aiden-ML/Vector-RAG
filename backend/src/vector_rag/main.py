@@ -18,7 +18,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .api_catalog import router as catalog_router
 from .core.config import get_settings
-from .core.embeddings import COLLECTION
 from .core.errors import VectorError
 from .platform import Platform
 
@@ -91,6 +90,7 @@ def create_app(platform: Platform | None = None) -> FastAPI:
         runtime = Platform(get_settings())
         app.state.platform = runtime
         try:
+            await runtime.ensure_vectors()
             yield
         finally:
             await runtime.close()
@@ -158,7 +158,9 @@ def create_app(platform: Platform | None = None) -> FastAPI:
             async with asyncio.timeout(3):
                 async with asyncio.TaskGroup() as checks:
                     checks.create_task(postgres())
-                    checks.create_task(runtime.vectors.client.get_collection(COLLECTION))
+                    checks.create_task(
+                        runtime.vectors.client.get_collection(runtime.vectors.collection)
+                    )
         except Exception:
             raise VectorError(
                 "dependency_unavailable", "PostgreSQL or the Qdrant collection is unavailable", 503

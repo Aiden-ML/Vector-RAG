@@ -72,4 +72,21 @@ describe('vectorApi client', () => {
       expect.objectContaining({ headers: expect.any(Headers) }),
     );
   });
+
+  it('submits graph recall with the selected knowledge-base scope', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const query = {
+      query: 'ORD-42 合同条款',
+      mode: 'hybrid_graph' as const,
+      filters: { source_ids: ['kb-a'] },
+    };
+
+    await vectorApi.ragSearch(query);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/v1/rag/search',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(query) }),
+    );
+  });
 });
