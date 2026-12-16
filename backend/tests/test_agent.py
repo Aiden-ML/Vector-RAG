@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, select
 from test_ingestion import PREFIX, _drain, _source, _upload
 from test_rag import _deterministic_vector
 
+from vector_rag.agent.contracts import VectorAgentChatRequest
 from vector_rag.agent.os_app import create_agent_os_app
 from vector_rag.core.config import Settings
 from vector_rag.main import create_app
@@ -470,6 +471,31 @@ async def test_agent_rag_first_mode_and_fabricated_citation_detection(agent_env)
     assert [c["ref_id"] for c in data["citations"]] == ["E1"]
     assert data["invalid_citations"] == ["E99", "Q99"]
     assert "invalid_citations_detected" in data["warnings"]
+
+
+async def test_plain_chat_streams_provider_chunks_before_final(agent_env):
+    """普通聊天逐段转发模型输出，最终事件不再重复发送整段增量。"""
+    platform, _, state = agent_env
+    parts = ["第一段", "，第二段", "。"]
+    state["responder"] = lambda body: _stream_completion_response(content_parts=parts)
+    project_id = uuid4().hex[:24]
+    owner = "stream_" + uuid4().hex
+    request = VectorAgentChatRequest(
+        message="Hello", stream_plain_text=True, enable_memory=False, project_id=project_id
+    )
+    events = [event async for event in platform.agent.stream_chat(owner, request)]
+    deltas = [
+        json.loads(event.split("data: ", 1)[1])["text"]
+        for event in events
+        if event.startswith("event: delta")
+    ]
+    assert deltas == parts
+    [saved] = await platform.agent.list_sessions(owner)
+    assert saved.project_id == project_id
+    assert (await platform.agent.get_session(owner, saved.session_id)).project_id == project_id
+    assert not await platform.agent.list_sessions("other_" + uuid4().hex)
+    assert events[-1].startswith("event: final")
+    assert json.loads(events[-1].split("data: ", 1)[1])["answer"] == "".join(parts)
 
 
 async def test_agent_sse_stream_chat(agent_env):

@@ -214,9 +214,9 @@ class VectorLLMClient:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self._model = settings.llm_model
         self._json_options = {"response_format": {"type": "json_object"}}
-        if urlsplit(
-            settings.llm_base_url or ""
-        ).hostname == "api.deepseek.com" and self._model.startswith("deepseek-v4"):
+        if urlsplit(settings.llm_base_url or "").hostname == "api.deepseek.com" and (
+            self._model.startswith("deepseek-v4") or self._model == "deepseek-flash"
+        ):
             # 判定的输出预算只用于 JSON，避免推理内容耗尽预算。
             self._json_options["extra_body"] = {"thinking": {"type": "disabled"}}
         self._default_max_tokens = settings.llm_max_tokens

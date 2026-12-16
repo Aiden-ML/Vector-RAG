@@ -32,6 +32,8 @@ from vector_rag.sql_gateway import check_select
         "SELECT * INTO exported FROM events",
         "SELECT 1",
         "SELECT RANDOM() FROM events",
+        "SELECT id FROM events WHERE id > 0 AND RANDOM() > 0",
+        "SELECT id FROM events WHERE id = 1 OR id IN (SELECT id FROM private_events)",
         "SELECT * FROM events UNION SELECT * FROM events",
     ],
 )
@@ -58,6 +60,7 @@ def test_sql_preserves_safe_selects_and_caps_rows(dialect):
         "SELECT DATE_TRUNC('day', created_at), COALESCE(title, 'N/A') FROM events",
         "SELECT id FROM events WHERE created_at >= NOW() - INTERVAL '7 days'",
         "SELECT id FROM events WHERE created_at <= CURRENT_DATE",
+        "SELECT id FROM events WHERE (id = 1 OR id = 2) AND created_at < '2025-02-01'",
         "SELECT id, meta->>'channel' FROM events",
     ):
         assert check_select(query, dialect, allowlist).tables == {("fixture", "events")}
