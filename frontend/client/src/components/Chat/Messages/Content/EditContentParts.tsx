@@ -11,6 +11,7 @@ import {
 import type { StoredContentPart, TMessageContentParts } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import { usePlaygroundMessageEdit } from '~/components/Chat/Playground/state';
+import { useTargetContext } from '~/Providers/TargetContext';
 import { useMessagePartsHost } from '~/Providers/MessagePartsHostContext';
 import useGetAddedConvo from '~/hooks/Conversations/useGetAddedConvo';
 import { useLocalize } from '~/hooks';
@@ -47,6 +48,7 @@ export default function EditContentParts({
   renderReadOnlyPart,
 }: EditContentPartsProps) {
   const localize = useLocalize();
+  const { vectorMessages, rerunVector } = useTargetContext();
   const { useChatDirection, useMessagesEditing } = useMessagePartsHost();
   const chatDirection = useChatDirection();
   const { conversation, ask, getMessages, setMessages } = useMessagesEditing();
@@ -98,7 +100,7 @@ export default function EditContentParts({
     () => changedParts.some((part) => (drafts[part.index] ?? '').trim() === ''),
     [changedParts, drafts],
   );
-  const editedMessage = findMessageById(getMessages(), messageId);
+  const editedMessage = findMessageById(vectorMessages ?? getMessages(), messageId);
   const isBusy = isSubmitting || isSaving;
   /** A rerun replays the parent as the turn's user message, so a model turn with no
    *  user turn behind it — chained onto another model turn, or left at the root by an
@@ -113,7 +115,7 @@ export default function EditContentParts({
   const canRerun =
     !playground &&
     (editedMessage?.isCreatedByUser === true ||
-      findRerunParent(getMessages(), editedMessage?.parentMessageId) != null);
+      findRerunParent(vectorMessages ?? getMessages(), editedMessage?.parentMessageId) != null);
   /** Only meaningful while a rerun is on offer: it explains why this one is held
    *  back until the edits are saved. A save-only editor reports unsaved changes
    *  instead of an unavailable action's precondition. */
@@ -218,6 +220,16 @@ export default function EditContentParts({
     if (!editedMessage || rerunRequiresSave || hasBlankEdit || isBusy) {
       return;
     }
+    if (rerunVector) {
+      const question = editedMessage.isCreatedByUser
+        ? editableParts
+            .filter((part) => part.type === ContentTypes.TEXT)
+            .map((part) => drafts[part.index])
+            .join('\n')
+        : undefined;
+      if (rerunVector(messageId, question) !== false) enterEdit(true);
+      return;
+    }
     const firstChange = changedParts[0];
     const messages = getMessages();
 
@@ -320,6 +332,7 @@ export default function EditContentParts({
     enterEdit(true);
   }, [
     ask,
+    rerunVector,
     changedParts,
     drafts,
     editedMessage,

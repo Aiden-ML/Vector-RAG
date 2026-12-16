@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState, useMemo, memo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
-import { useQuery } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { InfiniteQueryObserverResult } from '@tanstack/react-query';
 import type { ConversationListResponse } from 'librechat-data-provider';
 import type { List } from 'react-virtualized';
@@ -37,7 +35,8 @@ import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import { Conversations } from '~/components/Conversations';
 import { cn, collectPinnedConversations } from '~/utils';
 import SearchBar from '~/components/Nav/SearchBar';
-import { vectorApi } from '~/services/vectorApi';
+import useVectorHistory from '~/hooks/Chat/useVectorHistory';
+import VectorChatLink from '~/components/Conversations/VectorChatLink';
 import store from '~/store';
 
 const chatsHeaderTrailing = <ChatFilterMenu />;
@@ -47,8 +46,6 @@ const ConversationsSection = memo(() => {
   const isSmallScreen = useDrawerViewport();
   const { setSidebarOpen } = useSidebarToggle();
   const { isAuthenticated, user } = useAuthContext();
-  const navigate = useNavigate();
-  const { search: locationSearch } = useLocation();
   useTitleGeneration(isAuthenticated, useSignedInTransport());
 
   const [isChatsExpanded, setIsChatsExpanded] = useLocalStorage('chatsExpanded', true);
@@ -63,18 +60,9 @@ const ConversationsSection = memo(() => {
   useFreshLocalDay();
   const search = useRecoilValue(store.search);
   const showVectorChats =
-    isAuthenticated && !!user?.id && isChatsExpanded && !isArchivedView &&
+    isAuthenticated && !!user?.id && isChatsExpanded &&
     !tags.length && !Object.values(facetParams).some(Boolean) && !search.query;
-  const { data: vectorSessions } = useQuery({
-    queryKey: ['vector-agent-chat-history', user?.id],
-    queryFn: () => vectorApi.listAgentSessions(25),
-    enabled: showVectorChats,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const vectorChats = showVectorChats
-    ? vectorSessions?.filter((session) => /^[a-f0-9-]{36}$/.test(session.session_id))
-    : undefined;
+  const { data: history } = useVectorHistory(showVectorChats, isArchivedView);
   /** Settled only once the role has loaded, so an allowed account keeps today's first list
    *  query instead of fetching every chat and then again without its project chats. */
   const projects = useProjectsAccess();
@@ -95,9 +83,8 @@ const ConversationsSection = memo(() => {
    *  that nothing sits outside a project. */
   const hasProjects =
     !projectsOff && (!projectsLoaded || (projectsData?.pages[0]?.projects?.length ?? 0) > 0);
-  /** By default each project chat shows only under its project. Turning the preference on
-   *  lists it under Chats too, badged with its folder, for users who look for recent work
-   *  there first. Search and the archived view stay whole either way: both are places the user
+  /** Project chats appear in both lists by default. If hidden under Chats,
+   *  search and the archived view stay whole: both are places the user
    *  goes to find something, and a project chat that appears in neither list nor result
    *  would have no way back. So does a list whose projects failed to load, which would
    *  otherwise hide every project chat behind a section that cannot show them, and so does
@@ -108,6 +95,10 @@ const ConversationsSection = memo(() => {
     !isArchivedView &&
     !search.debouncedQuery &&
     !(projectsFailed && projectsData == null);
+
+  const vectorChats = showVectorChats
+    ? history?.filter((row) => !scopeToUnassigned || !row.chatProjectId || !hasProjects)
+    : undefined;
 
   const {
     data,
@@ -301,30 +292,11 @@ const ConversationsSection = memo(() => {
                 accountHasProjects={scopeToUnassigned && hasProjects}
                 additionalChats={vectorChats?.length ? (
                   <ul className="px-3 pb-1">
-                    {vectorChats.map((session) => {
-                      const href = `/chat?vectorSession=${encodeURIComponent(session.session_id)}`;
-                      const selected = new URLSearchParams(locationSearch).get('vectorSession') === session.session_id;
-                      return (
-                        <li key={session.session_id}>
-                          <Link
-                            to={href}
-                            aria-current={selected ? 'page' : undefined}
-                            title={session.title ?? undefined}
-                            className={cn(
-                              'hover:bg-surface-hover block truncate rounded-lg px-2.5 py-1.5',
-                              selected && 'bg-surface-hover',
-                            )}
-                            onClick={(event) => {
-                              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                              event.preventDefault();
-                              toggleNav(() => navigate(href));
-                            }}
-                          >
-                            {session.title || 'Vector Agent 对话'}
-                          </Link>
-                        </li>
-                      );
-                    })}
+                    {vectorChats.map((row) => (
+                      <li key={row.conversationId}>
+                        <VectorChatLink row={row} toggleNav={toggleNav} />
+                      </li>
+                    ))}
                   </ul>
                 ) : undefined}
                 scrollViewport={scrollViewport}

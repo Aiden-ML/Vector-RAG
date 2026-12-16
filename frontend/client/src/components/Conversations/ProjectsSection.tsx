@@ -50,6 +50,8 @@ import { useAskBeforeLeaving } from '~/components/Workspace/Page/guard';
 import { clearMessagesCache, cn, rowActionClasses } from '~/utils';
 import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
 import { Collapse } from '~/components/ui';
+import useVectorHistory, { projectHistory } from '~/hooks/Chat/useVectorHistory';
+import VectorChatLink from './VectorChatLink';
 import Convo from './Convo';
 import store from '~/store';
 
@@ -99,11 +101,13 @@ const ProjectChatsInline = memo(function ProjectChatsInline({
     { staleTime: 30000, cacheTime: 300000, enabled: expanded },
   );
 
-  const conversations = useMemo<TConversation[]>(
-    () =>
-      (data?.pages.flatMap((page) => page.conversations) ?? []).filter(Boolean) as TConversation[],
-    [data?.pages],
-  );
+  const history = useVectorHistory(expanded);
+  const conversations = useMemo(() => {
+    const native = (data?.pages.flatMap((page) => page.conversations) ?? []).filter(
+      Boolean,
+    ) as TConversation[];
+    return projectHistory(native, history.data, projectId);
+  }, [data?.pages, history.data, projectId]);
   const hasMore =
     conversations.length > INLINE_CHAT_LIMIT ||
     (data?.pages[data.pages.length - 1]?.nextCursor ?? null) != null;
@@ -115,7 +119,7 @@ const ProjectChatsInline = memo(function ProjectChatsInline({
     return null;
   }
 
-  if (isLoading && conversations.length === 0) {
+  if ((isLoading || history.isFetching) && conversations.length === 0) {
     return (
       <div data-testid={`project-chats-loading-${projectId}`} aria-busy="true">
         <span className="sr-only">{localize('com_ui_loading')}</span>
@@ -128,7 +132,7 @@ const ProjectChatsInline = memo(function ProjectChatsInline({
 
   /** Chats scopes itself to chats outside any project, so a project whose own list failed
    *  says so and offers a retry rather than reading as empty. */
-  if (isError && conversations.length === 0) {
+  if ((isError || history.isError) && conversations.length === 0) {
     return (
       <div
         className="text-text-secondary flex items-center gap-1 py-1.5 ps-2 text-xs"
@@ -136,7 +140,15 @@ const ProjectChatsInline = memo(function ProjectChatsInline({
         role="alert"
       >
         <span>{localize('com_ui_chats_load_error')}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => refetch()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            void refetch();
+            void history.refetch();
+          }}
+        >
           {localize('com_ui_retry')}
         </Button>
       </div>
@@ -153,16 +165,20 @@ const ProjectChatsInline = memo(function ProjectChatsInline({
 
   return (
     <div data-testid={`project-chats-${projectId}`}>
-      {visible.map((convo) => (
-        <Convo
-          key={convo.conversationId}
-          conversation={convo}
-          retainView={noop}
-          toggleNav={toggleNav}
-          isGenerating={activeJobIds.has(convo.conversationId ?? '')}
-          draggable
-        />
-      ))}
+      {visible.map((convo) =>
+        convo.vectorHref ? (
+          <VectorChatLink key={convo.conversationId} row={convo} toggleNav={toggleNav} />
+        ) : (
+          <Convo
+            key={convo.conversationId}
+            conversation={convo}
+            retainView={noop}
+            toggleNav={toggleNav}
+            isGenerating={activeJobIds.has(convo.conversationId ?? '')}
+            draggable
+          />
+        ),
+      )}
       {hasMore && (
         <Button
           type="button"

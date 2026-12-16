@@ -1,3 +1,4 @@
+import useVectorHistory from '~/hooks/Chat/useVectorHistory';
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as Ariakit from '@ariakit/react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -201,7 +202,21 @@ export default function ProjectsView() {
       sortDirection: sortBy === 'name' ? 'asc' : 'desc',
     });
 
-  const projects = useMemo(() => data?.pages.flatMap((page) => page.projects) ?? [], [data?.pages]);
+  const { data: history } = useVectorHistory();
+  const projects = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { chatProjectId } of history ?? []) {
+      if (chatProjectId) counts.set(chatProjectId, (counts.get(chatProjectId) ?? 0) + 1);
+    }
+    return (
+      data?.pages.flatMap((page) =>
+        page.projects.map((project) => ({
+          ...project,
+          conversationCount: project.conversationCount + (counts.get(project._id) ?? 0),
+        })),
+      ) ?? []
+    );
+  }, [data?.pages, history]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
