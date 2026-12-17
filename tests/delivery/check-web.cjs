@@ -52,7 +52,12 @@ async function checkChat(page, fixtureUrl) {
   await expect(page).toHaveURL(/vectorSession=/);
 
   await page.reload();
-  await expect(page.getByRole('link', { name: question, exact: true })).toBeVisible();
+  // The sidebar keeps a short title while the transcript retains the complete message.
+  const sessionId = new URL(page.url()).searchParams.get('vectorSession');
+  expect(sessionId).toBeTruthy();
+  const historyLink = page.getByRole('link', { name: question.slice(0, 32), exact: true }).first();
+  await expect(historyLink).toBeVisible();
+  await expect(historyLink).toHaveAttribute('href', new RegExp('vectorSession=' + sessionId));
   await expect(conversation.getByText(question, { exact: true })).toBeVisible();
   await expect(conversation.getByText(answer, { exact: true })).toBeVisible();
   console.log('PASS browser model selection, answer streaming and chat history after reload');
