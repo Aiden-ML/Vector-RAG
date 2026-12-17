@@ -5,9 +5,9 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import timedelta
-from time import monotonic
+from time import monotonic, time_ns
 from uuid import UUID, uuid4
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -150,6 +150,17 @@ class VectorTelemetryHub:
             with suppress(Exception):
                 self._langfuse_provider.shutdown()
 
+    @contextmanager
+    def _recorded_span(self, name: str, start_ns: int, end_ns: int):
+        """复用已完成请求的起止时间，避免将导出开销误记为调用延迟。"""
+        with self._otel_tracer.start_as_current_span(
+            name, start_time=start_ns, end_on_exit=False
+        ) as span:
+            try:
+                yield span
+            finally:
+                span.end(end_time=end_ns)
+
     def _emit_otel(
         self,
         *,
@@ -157,6 +168,7 @@ class VectorTelemetryHub:
         status: str,
         query: str,
         answer: str,
+        latency_ms: int,
         prompt_tokens: int,
         completion_tokens: int,
         total_tokens: int,
@@ -167,7 +179,9 @@ class VectorTelemetryHub:
         if self._otel_tracer is None:
             return uuid4().hex
         try:
-            with self._otel_tracer.start_as_current_span(f"vector.{kind}") as root:
+            end_ns = time_ns()
+            start_ns = end_ns - max(0, latency_ms) * 1_000_000
+            with self._recorded_span(f"vector.{kind}", start_ns, end_ns) as root:
                 root.set_attribute(
                     "openinference.span.kind",
                     "AGENT" if kind.startswith("agent") else "CHAIN",
@@ -187,7 +201,9 @@ class VectorTelemetryHub:
                     root.set_status(Status(StatusCode.ERROR))
 
                 for child in spans:
-                    with self._otel_tracer.start_as_current_span(child.span_name) as cspan:
+                    child_start = min(end_ns, start_ns + max(0, child.start_ms) * 1_000_000)
+                    child_end = min(end_ns, child_start + max(0, child.duration_ms) * 1_000_000)
+                    with self._recorded_span(child.span_name, child_start, child_end) as cspan:
                         cspan.set_attribute("openinference.span.kind", child.openinference_kind)
                         cspan.set_attribute("vector.component", child.component)
                         cspan.set_attribute("vector.duration_ms", child.duration_ms)
@@ -246,6 +262,7 @@ class VectorTelemetryHub:
             status=status,
             query=query,
             answer=answer,
+            latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
