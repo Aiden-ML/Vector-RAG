@@ -77,7 +77,7 @@ Local checks cover functionality. Production concurrency, customer feedback and 
 | Review storage schemas, pipelines, and HTTP API routes | [Backend architecture](backend/docs/ARCHITECTURE.en.md) |
 | Run health checks, back up volumes, or cut a release | [Maintenance and release](docs/maintenance.en.md) |
 | Run unit, integration, system, and Compose delivery suites | [Test catalog](tests/README.en.md) |
-| Review pre-release scope and external integration boundaries | [Release notes](docs/release-notes.en.md) |
+| Review features, verification scope and external integrations | [Features and verification scope](docs/release-notes.en.md) |
 
 Repository layout: [`frontend/`](frontend/) hosts the web application and gateway; [`backend/`](backend/) contains the Vector API, worker, ingestion pipeline, hybrid retrieval, Agent runtime, and evaluation services; [`examples/`](examples/) provides demo configuration and fixtures; [`tests/`](tests/) documents test suites and Compose acceptance checks.
 

@@ -36,5 +36,5 @@ Back up MongoDB, PostgreSQL, Qdrant, `VRAG_ORIGINALS_PATH` and the separate `pho
 1. Freeze the release candidate and audit tracked files to ensure no credentials, private keys, or generated artifacts are committed.
 2. Run the suites in the [test catalog](../tests/README.en.md) and walk through the [guided demo](../examples/README.en.md).
 3. Verify distributed sources against [third-party notices](third-party.en.md).
-4. Record the target commit SHA and any external integrations requiring customer-supplied credentials in the [release notes](release-notes.en.md).
+4. Record the target commit SHA and any external integrations requiring customer-supplied credentials in the [verification notes](release-notes.en.md).
 5. Merge the candidate into `main` and publish the GitHub pre-release.
