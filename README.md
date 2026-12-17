@@ -77,7 +77,7 @@ docker compose --profile demo --profile app up --build -d
 | 了解存储模型、核心流水线与后端 HTTP 接口 | [后端技术架构](backend/docs/ARCHITECTURE.md) |
 | 日常巡检、数据卷备份与版本发布流程 | [维护与发布](docs/maintenance.md) |
 | 执行单元、集成、系统与 Compose 交付验收测试 | [测试目录](tests/README.md) |
-| 查看当前预发布范围与外部集成边界 | [发布说明](docs/release-notes.md) |
+| 查看功能、验证范围与外部集成边界 | [功能与验证范围](docs/release-notes.md) |
 
 仓库顶层目录划分：[`frontend/`](frontend/) 为 Web 工作台与接入网关；[`backend/`](backend/) 包含 Vector API、后台 Worker、数据接入、混合检索、Agent 运行时与评测服务；[`examples/`](examples/) 提供一键演示配置与测试夹具；[`tests/`](tests/) 汇总分层测试与生产 Compose 验收脚本。
 
