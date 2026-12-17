@@ -63,14 +63,28 @@ function formatCompactCount(total: number): string {
   return total.toLocaleString();
 }
 
-function parseDocSizeMb(sizeLabel: string): number {
-  const m = sizeLabel.match(/([\d.]+)\s*(MB|KB|GB)/i);
-  if (!m) return 0;
-  const val = Number(m[1]);
-  const unit = m[2].toUpperCase();
-  if (unit === 'GB') return val * 1024;
-  if (unit === 'KB') return val / 1024;
-  return val;
+/** 仅汇总当前已发布版本，按浏览器本地时区划分发布日。 */
+function publicationTrend(state: DataHubState, range: TimeRange) {
+  const now = new Date();
+  const hourly = range === 'today';
+  const length = hourly ? now.getHours() + 1 : range === '7d' ? 7 : 30;
+  const docs = state.knowledgeBases.flatMap((kb) => kb.documents).filter((doc) => doc.status === 'ready');
+  return Array.from({ length }, (_, index) => {
+    const start = new Date(now);
+    start.setHours(hourly ? index : 0, 0, 0, 0);
+    if (!hourly) start.setDate(start.getDate() - length + index + 1);
+    const end = new Date(start);
+    end.setHours(end.getHours() + (hourly ? 1 : 24));
+    const published = docs.filter((doc) => {
+      const date = new Date(doc.metadata?.published_at ?? '');
+      return date >= start && date < end;
+    });
+    return {
+      label: hourly ? `${index}:00` : `${start.getMonth() + 1}/${start.getDate()}`,
+      documents: published.length,
+      newChunks: published.reduce((sum, doc) => sum + doc.chunkCount, 0),
+    };
+  });
 }
 
 const DataCockpit = memo(function DataCockpit({
@@ -84,7 +98,6 @@ const DataCockpit = memo(function DataCockpit({
 }: DataCockpitProps) {
   const [catalogFilter, setCatalogFilter] = useState<'all' | 'kb' | 'table' | 'alert'>('all');
   const [catalogSearch, setCatalogSearch] = useState('');
-  const [chartMode, setChartMode] = useState<'growth' | 'quality'>('growth');
   const [connectorTab, setConnectorTab] = useState<'all' | 'db' | 'mcp'>('all');
   const [showLogModal, setShowLogModal] = useState(false);
 
@@ -94,7 +107,6 @@ const DataCockpit = memo(function DataCockpit({
     const allDocs = state.knowledgeBases.flatMap((kb) => kb.documents);
     const docCount = allDocs.length;
     const failedDocs = allDocs.filter((d) => d.status === 'failed').length;
-    const kbStorageMb = allDocs.reduce((sum, d) => sum + parseDocSizeMb(d.sizeLabel), 0);
     const kbCalls7d = state.knowledgeBases.reduce((sum, kb) => sum + kb.calls7d, 0);
 
     const allTables = state.databases.flatMap((s) => s.tables);
@@ -117,18 +129,12 @@ const DataCockpit = memo(function DataCockpit({
     const sqlSharePct = totalCalls7d > 0 ? Math.round((dbCalls7d / totalCalls7d) * 100) : 0;
     const mcpSharePct = totalCalls7d > 0 ? Math.max(0, 100 - ragSharePct - sqlSharePct) : 0;
 
-    const currentTrend = state.trends[timeRange];
-    const latestPoint = currentTrend[currentTrend.length - 1];
-    const hasAssets = docCount > 0 || allTables.length > 0;
-    const qualityPassPct = latestPoint?.qualityPassPct ?? (hasAssets ? 100 : 0);
-    const freshnessPct = latestPoint?.freshnessPct ?? (hasAssets ? 100 : 0);
-    const latestIngested = (latestPoint?.newChunks ?? 0) + (latestPoint?.syncedRowsK ?? 0);
-
     return {
       kbCount: state.knowledgeBases.length,
       docCount,
       failedDocs,
-      kbStorageLabel: `${kbStorageMb.toFixed(1)} MB`,
+      chunks: allDocs.filter((doc) => doc.status === 'ready').reduce((sum, doc) => sum + doc.chunkCount, 0),
+      published: allDocs.filter((doc) => doc.status === 'ready').length,
       kbCalls7d,
       sourceCount: state.databases.length,
       dbOnline,
@@ -144,11 +150,8 @@ const DataCockpit = memo(function DataCockpit({
       mcpSharePct,
       onlineConnectors: dbOnline + mcpOnline,
       totalConnectors: state.databases.length + mcpList.length,
-      qualityPassPct,
-      freshnessPct,
-      latestIngested,
     };
-  }, [state, timeRange]);
+  }, [state]);
 
   // 未连接的资源置顶，其余资源在定高卡片内滚动。
   const connectorRows = useMemo(() => {
@@ -256,7 +259,7 @@ const DataCockpit = memo(function DataCockpit({
     });
   }, [catalog, catalogFilter, catalogSearch]);
 
-  const trendData = state.trends[timeRange];
+  const trendData = useMemo(() => publicationTrend(state, timeRange), [state, timeRange]);
   const alertCount = catalog.filter((r) => r.health !== 'healthy').length;
   const accessLogs = state.accessLogs ?? [];
 
@@ -312,9 +315,9 @@ const DataCockpit = memo(function DataCockpit({
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-text-tertiary shrink-0 text-xs whitespace-nowrap">占用空间</span>
+                    <span className="text-text-tertiary shrink-0 text-xs whitespace-nowrap">已发布切片</span>
                     <span className="text-text-secondary font-mono text-xs whitespace-nowrap tabular-nums">
-                      {metrics.kbStorageLabel}
+                      {metrics.chunks}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between">
@@ -398,92 +401,49 @@ const DataCockpit = memo(function DataCockpit({
             {/* 数据规模、处理质量和更新时间 */}
             <div className="flex h-[304px] min-w-0 flex-col justify-between gap-3">
               <div className="flex h-[96px] flex-col items-center justify-center px-2 text-center">
-                <div className="text-text-tertiary mb-1 text-xs">数据总规模</div>
+                <div className="text-text-tertiary mb-1 text-xs">业务数据表总行数</div>
                 <div
                   data-testid="cockpit-asset-scale"
                   className="text-text-primary font-mono text-4xl font-bold tracking-tight tabular-nums"
                 >
-                  {metrics.totalRows == null ? '未统计' : formatCompactCount(metrics.totalRows)}
+                  {metrics.totalRows == null ? '部分表行数不可用' : metrics.totalRows.toLocaleString('zh-CN')}
                 </div>
                 <div className="text-text-secondary mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs">
                   <span>
-                    清洗通过{' '}
+                    已发布文档{' '}
                     <strong className="text-text-primary font-mono tabular-nums">
-                      {metrics.qualityPassPct}%
+                      {metrics.published}
                     </strong>
                   </span>
                   <span>
-                    更新达标{' '}
+                    知识切片{' '}
                     <strong className="text-text-primary font-mono tabular-nums">
-                      {metrics.freshnessPct}%
+                      {metrics.chunks}
                     </strong>
                   </span>
                   <span>
-                    近期入库{' '}
+                    数据表{' '}
                     <strong className="text-text-primary font-mono tabular-nums">
-                      +{formatCompactCount(metrics.latestIngested)}
+                      {metrics.tableCount}
                     </strong>
                   </span>
                 </div>
               </div>
 
-              {/* 数据增长及清洗质量图表 */}
+              {/* 当前版本发布分布 */}
               <section className="border-border-light bg-surface-secondary/55 flex h-[196px] flex-col rounded-2xl border p-3.5">
                 <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-3.5">
-                    {chartMode === 'growth' ? (
-                      <>
                         <span className="text-text-secondary inline-flex items-center gap-1.5">
                           <span className="h-2 w-2 rounded-full bg-[#6EEDDE]" />
-                          新增切片
+                          发布切片
                         </span>
                         <span className="text-text-secondary inline-flex items-center gap-1.5">
                           <span className="h-2 w-2 rounded-full bg-[#60A5FA]" />
-                          新增记录 (K)
+                          发布文档
                         </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-text-secondary inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                          清洗通过 (%)
-                        </span>
-                        <span className="text-text-secondary inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-[#60A5FA]" />
-                          更新达标 (%)
-                        </span>
-                      </>
-                    )}
                   </div>
-
-                  <div className="border-border-light bg-surface-primary/60 inline-flex rounded-lg border p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      data-testid="chart-mode-growth"
-                      onClick={() => setChartMode('growth')}
-                      className={cn(
-                        'rounded-md px-2 py-0.5 font-medium transition-colors',
-                        chartMode === 'growth'
-                          ? 'bg-surface-hover text-text-primary'
-                          : 'text-text-tertiary hover:text-text-secondary',
-                      )}
-                    >
-                      入库增长
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="chart-mode-quality"
-                      onClick={() => setChartMode('quality')}
-                      className={cn(
-                        'rounded-md px-2 py-0.5 font-medium transition-colors',
-                        chartMode === 'quality'
-                          ? 'bg-surface-hover text-text-primary'
-                          : 'text-text-tertiary hover:text-text-secondary',
-                      )}
-                    >
-                      清洗与质量
-                    </button>
-                  </div>
+                  <span className="text-text-tertiary">当前版本发布时间分布</span>
                 </div>
 
                 <div className="min-h-0 flex-1 w-full">
@@ -515,7 +475,7 @@ const DataCockpit = memo(function DataCockpit({
                         tickLine={false}
                       />
                       <YAxis
-                        domain={chartMode === 'quality' ? [75, 100] : ['auto', 'auto']}
+                        allowDecimals={false} domain={[0, 'auto']}
                         tick={{ fill: '#94A3B8', fontSize: 11 }}
                         axisLine={false}
                         tickLine={false}
@@ -529,45 +489,22 @@ const DataCockpit = memo(function DataCockpit({
                           color: 'rgb(var(--text-primary))',
                         }}
                       />
-                      {chartMode === 'growth' ? (
-                        <>
                           <Area
                             type="monotone"
                             dataKey="newChunks"
-                            name="新增切片"
+                            name="发布切片"
                             stroke="#6EEDDE"
                             strokeWidth={2}
                             fill="url(#cockpitCyanGrad)"
                           />
                           <Area
                             type="monotone"
-                            dataKey="syncedRowsK"
-                            name="新增记录 (K)"
+                            dataKey="documents"
+                            name="发布文档"
                             stroke="#60A5FA"
                             strokeWidth={2}
                             fill="url(#cockpitBlueGrad)"
                           />
-                        </>
-                      ) : (
-                        <>
-                          <Area
-                            type="monotone"
-                            dataKey="qualityPassPct"
-                            name="清洗通过 (%)"
-                            stroke="#34D399"
-                            strokeWidth={2}
-                            fill="url(#cockpitEmeraldGrad)"
-                          />
-                          <Area
-                            type="monotone"
-                            dataKey="freshnessPct"
-                            name="更新达标 (%)"
-                            stroke="#60A5FA"
-                            strokeWidth={2}
-                            fill="url(#cockpitBlueGrad)"
-                          />
-                        </>
-                      )}
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>

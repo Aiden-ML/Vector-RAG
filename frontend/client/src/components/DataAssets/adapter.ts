@@ -68,11 +68,12 @@ function mapDocument(doc: VectorDocument): KnowledgeDocument {
     sizeLabel: `v${doc.active_version || doc.latest_version || 1}`,
     status,
     progress: status === 'ready' ? 100 : status === 'failed' ? 0 : 60,
-    chunkCount: 0,
+    chunkCount: doc.chunk_count ?? 0,
     enabled: !doc.deleted_at,
     updatedAt: doc.created_at ? new Date(doc.created_at).toLocaleString() : '刚刚',
     metadata: {
       source_id: doc.source_id,
+      published_at: doc.published_at ?? "",
       latest_version: String(doc.latest_version || 1),
       active_version: String(doc.active_version || 0),
     },
@@ -235,6 +236,26 @@ function mapJob(job: VectorJob): PipelineJobItem {
   };
 }
 
+/** 通过现有只读 SQL 白名单取行数，限制每次刷新成本，失败保留未知状态。 */
+async function countRows(connection: VectorDBConnection, source: DatabaseSource) {
+  if (source.status !== 'online' || source.tables.length > 8) return;
+  const quote = connection.dialect === 'mysql' ? '`' : '"';
+  for (const [index, table] of source.tables.entries()) {
+    const spec = connection.tables[index];
+    const parts = [spec.schema_name, spec.table_name];
+    if (!table.agentWhitelist || parts.some((part) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(part))) continue;
+    const name = parts.map((part) => quote + part + quote).join('.');
+    try {
+      const result = await vectorApi.runDbQuery(source.id, `SELECT COUNT(*) AS row_count FROM ${name}`);
+      const value = result.rows[0]?.[0];
+      if (/^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value))) table.rowCount = Number(value);
+    } catch {
+      // 无权读取或查询超时时仍展示其余资产。
+      continue;
+    }
+  }
+}
+
 export async function fetchRealDataHubState(): Promise<DataHubState> {
   const [sources, docs, dbConns, jobsRes, perms, caps, tracesRes, mcpServers] = await Promise.all([
     vectorApi.listSources(),
@@ -301,6 +322,8 @@ export async function fetchRealDataHubState(): Promise<DataHubState> {
   const databases = dbConns.map((c, idx) =>
     mapDbConnection(c, permMap.get(`db_connection:${c.id}`), idx === 0 ? sqlCalls : 0),
   );
+
+  await Promise.all(databases.slice(0, 3).map((source, index) => countRows(dbConns[index], source)));
 
   const jobs = (jobsRes.items || []).map(mapJob);
 
