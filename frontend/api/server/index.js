@@ -449,6 +449,19 @@ const startServer = async () => {
   const { createVectorApiProxy } = require('./middleware/vectorApiProxy');
   app.use('/v1', createVectorApiProxy());
   app.use('/internal/vector/langfuse', require('./routes/vectorLangfuse'));
+  // Only the loopback development server uses the unauthenticated local Phoenix container.
+  // Other deployments opt in by setting PHOENIX_URL to an authenticated Phoenix instance.
+  const phoenixUrl =
+    process.env.PHOENIX_URL ||
+    (['localhost', '127.0.0.1', '::1'].includes(host) ? 'http://127.0.0.1:6006' : undefined);
+  if (phoenixUrl) {
+    app.use(
+      '/phoenix',
+      createVectorApiProxy(phoenixUrl, { serviceName: 'phoenix', stripPrefix: '/phoenix' }),
+    );
+  } else {
+    app.use('/phoenix', (_req, res) => res.sendStatus(503));
+  }
   app.use('/api/agents/events/in', routes.ingress);
   app.use(excludeRumBodyParser(express.json({ limit: '3mb' })));
   app.use(excludeRumBodyParser(express.urlencoded({ extended: true, limit: '3mb' })));

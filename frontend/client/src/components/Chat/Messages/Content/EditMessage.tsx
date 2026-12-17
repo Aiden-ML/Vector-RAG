@@ -7,6 +7,7 @@ import { useUpdateMessageMutation } from 'librechat-data-provider/react-query';
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from 'react';
 import type { TEditProps } from '~/common';
 import { usePlaygroundMessageEdit } from '~/components/Chat/Playground/state';
+import { useTargetContext } from '~/Providers/TargetContext';
 import { useMessagePartsHost } from '~/Providers/MessagePartsHostContext';
 import useGetAddedConvo from '~/hooks/Conversations/useGetAddedConvo';
 import { cn, isSubmittableMessage } from '~/utils';
@@ -25,6 +26,7 @@ const EditMessage = ({
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const [saveError, setSaveError] = useState(false);
+  const { vectorMessages, rerunVector } = useTargetContext();
   const { useChatDirection, useMessagesEditing } = useMessagePartsHost();
   const { conversation, getMessages, setMessages } = useMessagesEditing();
 
@@ -69,7 +71,8 @@ const EditMessage = ({
     enterEdit,
   );
   const canRerun =
-    !playground && (isUserTurn || findRerunParent(getMessages(), parentMessageId) != null);
+    !playground &&
+    (isUserTurn || findRerunParent(vectorMessages ?? getMessages(), parentMessageId) != null);
   useEffect(() => {
     const textArea = textAreaRef.current;
     if (textArea) {
@@ -83,6 +86,10 @@ const EditMessage = ({
    *  returning false. Closing the editor regardless would throw the draft away for
    *  a rerun that never started, so a refused send leaves the editor as it was. */
   const resubmitMessage = (data: { text: string }) => {
+    if (rerunVector) {
+      if (rerunVector(messageId, data.text) !== false) enterEdit(true);
+      return;
+    }
     const submitted = ask(
       {
         text: data.text,
@@ -119,6 +126,10 @@ const EditMessage = ({
    *  required so Save cannot blank a response, and a response that is already empty (a
    *  cancellation before the first token) is exactly what needs rerunning. */
   const rerunResponse = () => {
+    if (rerunVector) {
+      if (rerunVector(messageId) !== false) enterEdit(true);
+      return;
+    }
     /** The same resolution the withheld button is gated on, so a rendered Rerun and
      *  the submission it runs cannot disagree about the turn being replayed. */
     const parentMessage = findRerunParent(getMessages(), parentMessageId);

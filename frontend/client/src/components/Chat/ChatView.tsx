@@ -32,6 +32,7 @@ import PlaygroundHost from './Playground/Host';
 import BranchChatView from './BranchChat/BranchChatView';
 import { branchSessionAtom } from './BranchChat/state';
 import useTarget from '~/hooks/Chat/target';
+import { VectorOriginal } from './VectorOriginal';
 import useVectorChat from '~/hooks/Chat/useVectorChat';
 import useVectorModels from '~/components/Nav/SettingsTabs/Models/useVectorModels';
 import { useAddedResponse } from '~/hooks';
@@ -136,7 +137,7 @@ function ChatViewScreen({
           <Header parentConversationId={parentConversationId} readOnly={readOnly} />
         )}
         renderBadge={(projectId) => <ProjectBadge projectId={projectId} />}
-        renderMessages={renderMessages}
+        renderMessages={vectorChat ? (props) => <VectorOriginal>{renderMessages(props)}</VectorOriginal> : renderMessages}
         landing={<Landing centerFormOnLanding={centerFormOnLanding} />}
         renderColumn={(column, { isLanding }) => (
           <OwnerTextProvider
@@ -320,9 +321,16 @@ function ChatViewPane({
     refetch: refetchModels,
   } = useVectorModels();
   const { search } = useLocation();
-  const isVectorSession = new URLSearchParams(search).has('vectorSession');
+  const params = new URLSearchParams(search);
+  const isVectorSession = params.has('vectorSession') || params.has('vectorDraft');
+  // Vector can answer in an empty project, but its API cannot apply project instructions or files.
+  const projectId = params.get('projectId') ?? chat.conversation?.chatProjectId;
+  const projectResolved = !projectId || project?._id === projectId;
+  const needsProjectContext = Boolean(
+    project?.hasInstructions || project?.instructions?.trim() || project?.fileCount || project?.file_ids?.length,
+  );
   const canUseVector =
-    index === 0 && !project && !isTemporary && !routePending && !routedConversation &&
+    index === 0 && projectResolved && !needsProjectContext && !isTemporary && !routePending && !routedConversation &&
     !addedChatHelpers.conversation && !target.denied && !target.missing &&
     !chat.conversation?.spec && !chat.conversation?.agent_id && !chat.conversation?.assistant_id;
   const vectorModel = canUseVector && (isVectorSession || !target.ready)
@@ -330,7 +338,7 @@ function ChatViewPane({
     : undefined;
   const needsDefaultVectorModel =
     canUseVector && !target.ready && modelsLoaded && !vectorModel;
-  const vectorChat = useVectorChat(vectorModel?.modelName);
+  const vectorChat = useVectorChat(vectorModel?.modelName, project?._id);
   const readiness = useMemo(
     () => ({
       ready: vectorModel
@@ -343,6 +351,11 @@ function ChatViewPane({
         ? false
         : target.failed || (addedChatHelpers.conversation != null && addedTarget.failed),
       sendVectorMessage: vectorModel ? vectorChat.send : undefined,
+      vectorMessages: vectorModel ? vectorChat.messages : undefined,
+      rerunVector: vectorModel ? vectorChat.rerun : undefined,
+      vectorDraftId: vectorModel
+        ? params.get('vectorSession') ?? params.get('vectorDraft') ?? projectId ?? undefined
+        : undefined,
       stopVectorMessage: vectorModel ? vectorChat.stop : undefined,
       isVectorRunning: !!vectorModel && vectorChat.running,
       needsDefaultVectorModel,
@@ -358,7 +371,7 @@ function ChatViewPane({
         if (addedChatHelpers.conversation) addedTarget.retry();
       },
     }),
-    [target, addedTarget, addedChatHelpers.conversation, canUseVector, modelsLoading, modelsFailed, needsDefaultVectorModel, refetchModels, vectorModel, vectorChat],
+    [search, projectId, target, addedTarget, addedChatHelpers.conversation, canUseVector, modelsLoading, modelsFailed, needsDefaultVectorModel, refetchModels, vectorModel, vectorChat],
   );
 
   return (

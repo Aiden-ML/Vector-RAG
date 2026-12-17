@@ -248,6 +248,8 @@ export interface VectorSource {
 }
 
 export interface VectorDocument {
+  chunk_count?: number;
+  published_at?: string | null;
   id: string;
   source_id: string;
   file_path: string;
@@ -592,6 +594,9 @@ export interface AgentToolStep {
 
 export interface AgentChatRequest {
   message: string;
+  stream_plain_text?: boolean;
+  stream_draft?: boolean;
+  project_id?: string;
   session_id?: string;
   mode?: AgentMode;
   permission_mode?: AgentPermissionMode;
@@ -624,7 +629,7 @@ export interface AgentChatResponse {
   answer: string;
   citations: Array<Record<string, unknown>>;
   invalid_citations: string[];
-  sql_citations: Array<Record<string, unknown>>;
+  sql_citations: string[];
   evidences: VectorEvidence[];
   sql_receipts: Array<Record<string, unknown>>;
   steps: AgentToolStep[];
@@ -638,7 +643,10 @@ export interface AgentChatResponse {
 }
 
 export interface AgentSessionSummary {
+  pinned?: boolean;
+  archived?: boolean;
   session_id: string;
+  project_id?: string | null;
   title: string | null;
   parent_session_id: string | null;
   branched_from_run_id: string | null;
@@ -1192,6 +1200,11 @@ export const vectorApi = {
     requestJson<AgentSessionSummary[]>(
       `/v1/agent/sessions/${encodeURIComponent(sessionId)}/branches`,
     ),
+  updateAgentSession: (sessionId: string, changes: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    requestJson<AgentSessionSummary>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    }),
   deleteAgentSession: (sessionId: string) =>
     requestJson<{ session_id: string; status: string }>(
       `/v1/agent/sessions/${encodeURIComponent(sessionId)}`,

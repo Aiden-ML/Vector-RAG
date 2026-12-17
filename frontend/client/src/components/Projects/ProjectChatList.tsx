@@ -13,7 +13,8 @@ import throttle from 'lodash/throttle';
 import { MessagesSquare } from 'lucide-react';
 import { Button, EmptyState, Spinner, useRemScale } from '@librechat/client';
 import { AutoSizer, CellMeasurer, CellMeasurerCache, List } from 'react-virtualized';
-import type { TConversation } from 'librechat-data-provider';
+import type { HistoryRow } from '~/hooks/Chat/useVectorHistory';
+import VectorChatLink from '~/components/Conversations/VectorChatLink';
 import type { MeasuredCellParent } from '~/components/Conversations/Conversations';
 import ConversationEndpointIcon from '~/components/Conversations/ConversationEndpointIcon';
 import { areConversationListItemFieldsEqual } from '~/components/Conversations/utils';
@@ -27,11 +28,11 @@ type ChatSortField = 'updatedAt' | 'createdAt';
 
 type FlattenedItem =
   | { type: 'date'; groupName: string }
-  | { type: 'convo'; convo: TConversation }
+  | { type: 'convo'; convo: HistoryRow }
   | { type: 'loading' };
 
 interface ProjectChatListProps {
-  conversations: TConversation[];
+  conversations: HistoryRow[];
   isLoading: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
@@ -76,7 +77,7 @@ const LoadingRow = memo(() => {
 LoadingRow.displayName = 'ProjectWorkspaceLoadingRow';
 
 const ConversationRow = memo(
-  ({ conversation, isGenerating }: { conversation: TConversation; isGenerating: boolean }) => {
+  ({ conversation, isGenerating }: { conversation: HistoryRow; isGenerating: boolean }) => {
     const { navigateToConvo } = useNavigateToConvo();
     const localize = useLocalize();
     const hour12 = useClockFormat();
@@ -231,10 +232,14 @@ const ProjectChatList = ({
       const convoKey = item.convo.conversationId ? `convo-${item.convo.conversationId}` : key;
       return (
         <MeasuredRow key={convoKey} {...rowProps} rowKey={convoKey}>
-          <ConversationRow
-            conversation={item.convo}
-            isGenerating={activeJobIds.has(item.convo.conversationId ?? '')}
-          />
+          {item.convo.vectorHref ? (
+            <VectorChatLink row={item.convo} />
+          ) : (
+            <ConversationRow
+              conversation={item.convo}
+              isGenerating={activeJobIds.has(item.convo.conversationId ?? '')}
+            />
+          )}
         </MeasuredRow>
       );
     },

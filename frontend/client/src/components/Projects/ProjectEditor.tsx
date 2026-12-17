@@ -63,7 +63,6 @@ export default function ProjectEditor({
   const {
     register,
     handleSubmit,
-    setFocus,
     formState: { errors },
   } = useForm<ProjectEditorForm>({
     defaultValues: {
@@ -109,16 +108,18 @@ export default function ProjectEditor({
     let observer: MutationObserver | undefined;
     const focus = (field: 'name' | 'description') => {
       observer?.disconnect();
+      // Focus synchronously so a deferred form callback cannot steal focus inside an inert pane.
+      const target = field === 'name' ? input : input.form?.querySelector('textarea');
       const pane = input.closest('[inert]');
       if (!pane) {
-        setFocus(field);
+        target?.focus();
         return;
       }
       // The mobile drawer keeps the workspace inert through its closing transition.
       observer = new MutationObserver(() => {
         if (!input.closest('[inert]')) {
           observer?.disconnect();
-          setFocus(field);
+          target?.focus();
         }
       });
       observer.observe(pane, { attributes: true, attributeFilter: ['inert'] });
@@ -130,7 +131,7 @@ export default function ProjectEditor({
       input.removeEventListener(workspaceFocusEvent, focusName);
       observer?.disconnect();
     };
-  }, [initialField, setFocus]);
+  }, [initialField]);
 
   const assignNameRef = (node: HTMLInputElement | null) => {
     nameRegistration.ref(node);

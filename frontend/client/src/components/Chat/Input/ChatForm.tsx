@@ -339,7 +339,7 @@ const ChatForm = memo(function ChatForm({
     // While a question pause is live the composer is the answer box: drafts
     // swap to the answer's own key, and the conversation draft is restored
     // when the question resolves.
-    draftId: answerMode.draftId,
+    draftId: answerMode.draftId ?? target.vectorDraftId,
   });
 
   const {

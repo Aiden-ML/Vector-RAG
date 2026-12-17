@@ -11,6 +11,9 @@ const mockConversation = jest.fn();
 const mockChatFormProps = jest.fn();
 const mockChatAgents = jest.fn();
 const mockTargetAgent = jest.fn();
+const mockTargetState = jest.fn();
+const mockVectorModels = jest.fn();
+const mockReadiness = jest.fn();
 const mockAskHostSaveDrafts = jest.fn();
 let mockMessages: unknown = null;
 
@@ -33,7 +36,13 @@ jest.mock('~/hooks/Chat/target', () => ({
     failed: false,
     retry: jest.fn(),
     agent: mockTargetAgent(),
+    ...mockTargetState(),
   }),
+}));
+
+jest.mock('~/components/Nav/SettingsTabs/Models/useVectorModels', () => ({
+  __esModule: true,
+  default: () => mockVectorModels() ?? {},
 }));
 
 jest.mock('~/data-provider', () => ({
@@ -102,6 +111,7 @@ jest.mock('../Input/ChatForm', () => ({
   __esModule: true,
   default: (props: Record<string, unknown>) => {
     mockChatFormProps(props);
+    mockReadiness(jest.requireActual('~/Providers/TargetContext').useTargetContext());
     mockAskHostSaveDrafts(jest.requireActual('@librechat/chat/react').useAskAnswerHost());
     mockChatAgents(jest.requireActual('~/Providers/AgentsMapContext').useAgentsMapContext());
     return <div />;
@@ -162,6 +172,58 @@ test('keeps the selected agent catalog skill scope when its chat summary arrives
   } finally {
     mockTargetAgent.mockReset();
   }
+});
+
+describe('Vector model selection in a project', () => {
+  const project = {
+    _id: 'a'.repeat(24),
+    name: 'Default',
+    conversationCount: 0,
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  beforeEach(() => {
+    mockParams.mockReturnValue({});
+    mockConversation.mockReturnValue({ chatProjectId: project._id });
+    mockTargetState.mockReturnValue({ ready: false, failed: true });
+    mockVectorModels.mockReturnValue({ isSuccess: true, data: [] });
+  });
+
+  afterEach(() => {
+    mockTargetState.mockReset();
+    mockVectorModels.mockReset();
+  });
+
+  it('enables sending as soon as a default model is selected', () => {
+    const { rerender } = render(<ChatView project={project} />);
+    expect(mockReadiness).toHaveBeenLastCalledWith(
+      expect.objectContaining({ needsDefaultVectorModel: true, failed: false }),
+    );
+    mockVectorModels.mockReturnValue({
+      isSuccess: true,
+      data: [{ isDefault: true, modelName: 'deepseek-flash' }],
+    });
+    rerender(<ChatView project={{ ...project }} />);
+    expect(mockReadiness).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ready: true,
+        failed: false,
+        sendVectorMessage: expect.any(Function),
+      }),
+    );
+  });
+
+  it.each([{ instructions: 'Keep context' }, { fileCount: 1 }])(
+    'does not silently discard project context %j',
+    (context) => {
+      mockVectorModels.mockReturnValue({ data: [{ isDefault: true, modelName: 'demo' }] });
+      render(<ChatView project={{ ...project, ...context }} />);
+      expect(mockReadiness).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ready: false, sendVectorMessage: undefined }),
+      );
+    },
+  );
 });
 
 describe('ChatView page heading', () => {

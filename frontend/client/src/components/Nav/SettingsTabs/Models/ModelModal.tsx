@@ -455,6 +455,12 @@ export function ModelModal({
               <div className="border-border-medium bg-surface-secondary/60 focus-within:border-border-heavy flex flex-1 items-center rounded-xl border px-3.5">
                 <input
                   type={showApiKey ? 'text' : 'password'}
+                  name="model-api-key"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   placeholder={
