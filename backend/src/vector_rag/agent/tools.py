@@ -49,6 +49,8 @@ class VectorTurnLedger:
 
     evidences: list[VectorEvidence] = field(default_factory=list)
     sql_receipts: list[VectorSQLReceipt] = field(default_factory=list)
+    # 仅供本轮重写复用，禁止把行数据写入持久化凭证或事件。
+    sql_previews: dict[str, str] = field(default_factory=dict, repr=False)
     steps: list[VectorAgentToolStep] = field(default_factory=list)
     artifacts_written: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -426,6 +428,7 @@ def build_vector_tools(
         )
         if len(payload) > MAX_SQL_PREVIEW_CHARS:
             payload = payload[:MAX_SQL_PREVIEW_CHARS] + "...[truncated]"
+        ledger.sql_previews[receipt.ref_id] = payload
         return payload
 
     async def vector_list_workspace_files(scope: str = "all", prefix: str = "") -> str:

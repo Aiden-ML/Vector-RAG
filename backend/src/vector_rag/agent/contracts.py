@@ -42,6 +42,15 @@ class VectorAgentChatRequest(Input):
     use_rerank: bool = DEFAULT_USE_RERANK
     rewrite_query: bool = False
     strict_citations: bool = True
+    stream_draft: bool = Field(
+        default=False, description="接收待核验草稿，客户端须标明状态并以 final 替换，失败时清除。"
+    )
+    stream_plain_text: bool = Field(
+        default=False, description="普通聊天实时输出，涉及检索证据的回复仍按引用策略核验。"
+    )
+    project_id: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{24}$", description="聊天项目归档标识，不授予资源访问权。"
+    )
     enable_memory: bool = True
     async_memory: bool = True
     enable_guardrails: bool = True
@@ -206,10 +215,27 @@ class VectorAgentChatResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class VectorSessionPatch(Input):
+    """仅更新显式提供的标题和侧栏状态。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    pinned: bool | None = None
+    archived: bool | None = None
+
+    @model_validator(mode="after")
+    def require_changes(self) -> "VectorSessionPatch":
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("No session changes supplied")
+        return self
+
+
 class VectorAgentSessionSummary(BaseModel):
     """PostgreSQL 中仅当前所有者可读的会话摘要。"""
 
     session_id: str
+    project_id: str | None = None
+    pinned: bool = False
+    archived: bool = False
     title: str | None = None
     parent_session_id: str | None = None
     branched_from_run_id: str | None = None

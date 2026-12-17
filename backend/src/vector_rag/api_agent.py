@@ -23,6 +23,7 @@ from .agent import (
     VectorAgentTaskSummary,
     VectorWorkspaceFileWriteRequest,
 )
+from .agent.contracts import VectorSessionPatch
 from .agent.memory_queue import (
     cancel_agent_task,
     enqueue_agent_task,
@@ -226,6 +227,14 @@ async def list_agent_session_branches(
 ) -> list[VectorAgentSessionSummary]:
     """列出当前账户指定会话的直接分支。"""
     return await runtime.agent.list_branches(user, session_id, limit=limit, offset=offset)
+
+
+@router.patch("/sessions/{session_id}", response_model=VectorAgentSessionSummary)
+async def update_agent_session(
+    session_id: str, body: VectorSessionPatch, user: User, runtime: Runtime
+) -> VectorAgentSessionSummary:
+    """更新自己的会话，其他账户和不存在的会话均返回 404。"""
+    return await runtime.agent.update_session(user, session_id, body)
 
 
 @router.delete("/sessions/{session_id}")

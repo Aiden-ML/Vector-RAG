@@ -114,7 +114,8 @@ def check_select(sql: str, dialect: str, allowlist: list[TableAccess]) -> Checke
                 raise _reject()
             if isinstance(node, exp.DataType) and node.this == exp.DataType.Type.USERDEFINED:
                 raise _reject()
-            if isinstance(node, exp.Func):
+            # SQLGlot 也把逻辑运算符归为 Func，两个操作数仍由 walk 逐项校验。
+            if isinstance(node, exp.Func) and not isinstance(node, (exp.And, exp.Or)):
                 if (
                     isinstance(node, exp.Anonymous)
                     and node.name.upper() == "NOW"
