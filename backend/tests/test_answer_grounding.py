@@ -12,6 +12,7 @@ from agno.run.agent import RunEvent
 from cryptography.fernet import Fernet
 
 from vector_rag.agent import service as agent_service
+from vector_rag.agent.answer_stream import AnswerStream
 from vector_rag.agent.contracts import VectorAgentChatRequest, VectorResolvedInvocations
 from vector_rag.agent.service import VectorAgentService, _verify_turn_citations
 from vector_rag.agent.tools import VectorTurnLedger, build_vector_tools, format_evidence_blocks
@@ -221,6 +222,37 @@ async def test_unseen_reference_and_malformed_verdict_cannot_release_a_draft(ver
     )
 
 
+@pytest.mark.parametrize("receipt", ["Q1", "Q99"])
+async def test_mixed_repair_requires_current_receipt_and_fresh_review(receipt):
+    revised = f"Fare [ref:E1]. Average [sql:{receipt}]"
+    complete = AsyncMock(
+        side_effect=[
+            ('{"supported":false}', VectorTokenUsage()),
+            (json.dumps({"answer": revised}), VectorTokenUsage()),
+            (
+                '{"supported":true,"relations":[{"verdict":"SUPPORT","sentence_ids":["E1.S1"]}]}',
+                VectorTokenUsage(),
+            ),
+        ]
+    )
+    result = await resolve_grounding(
+        SimpleNamespace(complete=complete),
+        "Fare and average?",
+        "Wrong [ref:E1] [sql:Q1]",
+        [evidence("E1", "Fare.")],
+        search=None,
+        sql_refs=("Q1",),
+        sql_previews={"Q1": "average", "Q2": "unrelated"},
+    )
+    assert json.loads(complete.await_args_list[1].args[0][1]["content"])["sql"] == {"Q1": "average"}
+    if receipt == "Q1":
+        assert complete.await_count == 3
+        assert result.text == revised
+        assert result.warnings == ["grounding_repaired"]
+    else:
+        assert result.text == GROUNDING_INSUFFICIENT_MESSAGE
+
+
 async def test_supported_partial_answer_survives_an_unsuccessful_followup():
     item = evidence("E1", "The film was released in 2015.")
     draft = "The film was released in 2015 [ref:E1]. The award year is unknown."
@@ -333,7 +365,31 @@ async def test_agent_grounding_uses_the_tool_excerpt_and_scoped_followup():
     assert _verify_turn_citations(result, ledger, strict_citations=True)[0] == "partial"
 
 
-async def test_agent_stream_withholds_rejected_answer(monkeypatch):
+def test_stream_distinguishes_markdown_from_a_split_citation():
+    request = VectorAgentChatRequest(message="hello", stream_plain_text=True)
+    stream = AnswerStream(request, VectorTurnLedger())
+    assert stream.push("Read [") == "Read "
+    assert stream.push("docs](url)") == "[docs](url)"
+    assert stream.push(" [re") == " "
+    assert stream.push("f:E1]") == ""
+    assert stream.push(" more") == ""
+    draft = "Read [docs](url) [ref:E1] more"
+    assert stream.finish(draft, draft) == "[ref:E1] more"
+    assert stream.finish(draft, GROUNDING_INSUFFICIENT_MESSAGE) == ""
+
+
+def test_draft_stream_preserves_split_reference_without_duplicate_final_delta():
+    request = VectorAgentChatRequest(message="hello", stream_plain_text=True, stream_draft=True)
+    stream = AnswerStream(request, VectorTurnLedger())
+    assert stream.push("Answer [re") == "Answer "
+    assert stream.push("f:E1]") == ""
+    assert stream.previewing
+    assert stream.draft_piece("f:E1]") == "[ref:E1]"
+    assert stream.finish("Answer [ref:E1]", "Revised") == ""
+
+
+@pytest.mark.parametrize("stream_plain_text", [False, True])
+async def test_agent_stream_withholds_rejected_answer(monkeypatch, stream_plain_text):
     question = "When was the award?"
     draft = "The award was in 2015. [ref:E1]"
     ledger = VectorTurnLedger(evidences=[evidence("E1", "The film was released in 2015.")])
@@ -384,7 +440,10 @@ async def test_agent_stream_withholds_rejected_answer(monkeypatch):
     events = [
         event
         async for event in service._stream_chat_inner(
-            "alice", VectorAgentChatRequest(message=question, session_id="session-1")
+            "alice",
+            VectorAgentChatRequest(
+                message=question, session_id="session-1", stream_plain_text=stream_plain_text
+            ),
         )
     ]
     assert all(draft not in event for event in events)
@@ -408,6 +467,31 @@ def model_settings():
         llm_api_key="fake",
         llm_model="test-model",
     )
+
+
+@pytest.mark.parametrize("host", ["api.deepseek.com", "selected.test.invalid"])
+async def test_flash_json_budget_is_reserved_for_verification_only(model_settings, host):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    settings = model_settings.model_copy(
+        update={"llm_model": "deepseek-flash", "llm_base_url": f"https://{host}/v1"}
+    )
+    llm = VectorLLMClient(settings, httpx.MockTransport(respond))
+    try:
+        messages = [{"role": "user", "content": "Return JSON"}]
+        await llm.complete(messages, json_object=True)
+        await llm.complete(messages)
+        if host == "api.deepseek.com":
+            assert requests[0]["thinking"] == {"type": "disabled"}
+        else:
+            assert "thinking" not in requests[0]
+        assert "thinking" not in requests[1]
+    finally:
+        await llm.close()
 
 
 async def test_agent_grounding_keeps_the_selected_model_route(model_settings):

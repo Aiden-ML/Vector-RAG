@@ -4,6 +4,8 @@ import { Constants } from 'librechat-data-provider';
 import { Folder, MessageCircle, Plus, X } from 'lucide-react';
 import type { TConversation } from 'librechat-data-provider';
 import { useConversationsInfiniteQuery, useProjectQuery } from '~/data-provider';
+import { useTargetContext } from '~/Providers/TargetContext';
+import { useVectorTabs } from '~/hooks/Chat/useVectorTabs';
 import { useChatContext } from '~/Providers';
 import { useNavigateToConvo, useNewConvo } from '~/hooks';
 import { cn } from '~/utils';
@@ -42,6 +44,16 @@ function normalizeScope(projectId?: string | null): string {
 }
 
 const ConversationTabBar = memo(function ConversationTabBar() {
+  const { vectorMessages } = useTargetContext();
+  return vectorMessages ? <VectorTabBar /> : <NativeTabBar />;
+});
+
+function VectorTabBar() {
+  const tabs = useVectorTabs();
+  return <TabStrip {...tabs} />;
+}
+
+function NativeTabBar() {
   const navigate = useNavigate();
   const { conversationId: routeConvoId } = useParams();
   const [searchParams] = useSearchParams();
@@ -52,9 +64,7 @@ const ConversationTabBar = memo(function ConversationTabBar() {
   const activeConvoId =
     routeConvoId && routeConvoId !== Constants.NEW_CONVO
       ? routeConvoId
-      : conversation?.conversationId && conversation.conversationId !== Constants.NEW_CONVO
-        ? conversation.conversationId
-        : Constants.NEW_CONVO;
+      : conversation?.conversationId || Constants.NEW_CONVO;
 
   const { data: allConvosData } = useConversationsInfiniteQuery({ isArchived: false });
   const allConvos = useMemo(
@@ -93,10 +103,7 @@ const ConversationTabBar = memo(function ConversationTabBar() {
   /** Strictly project-isolated conversations from the query cache. */
   const scopedConversations = useMemo(() => {
     const source = activeProjectId
-      ? [
-          ...(projectConvosData?.pages ?? []).flatMap((p) => p.conversations ?? []),
-          ...allConvos,
-        ]
+      ? [...(projectConvosData?.pages ?? []).flatMap((p) => p.conversations ?? []), ...allConvos]
       : allConvos;
     const seen = new Set<string>();
     return source.filter((c) => {
@@ -234,7 +241,9 @@ const ConversationTabBar = memo(function ConversationTabBar() {
             ? ({ projectId: activeProjectId } as Partial<TConversation>)
             : undefined,
         });
-        navigate(activeProjectId ? `/c/new?projectId=${encodeURIComponent(activeProjectId)}` : '/c/new');
+        navigate(
+          activeProjectId ? `/c/new?projectId=${encodeURIComponent(activeProjectId)}` : '/c/new',
+        );
         return;
       }
       const matched = scopedConversations.find((c) => c.conversationId === tab.conversationId);
@@ -244,7 +253,14 @@ const ConversationTabBar = memo(function ConversationTabBar() {
         navigate(`/c/${tab.conversationId}`);
       }
     },
-    [activeConvoId, activeProjectId, newConversation, navigate, scopedConversations, navigateToConvo],
+    [
+      activeConvoId,
+      activeProjectId,
+      newConversation,
+      navigate,
+      scopedConversations,
+      navigateToConvo,
+    ],
   );
 
   const handleCloseTab = useCallback(
@@ -276,14 +292,49 @@ const ConversationTabBar = memo(function ConversationTabBar() {
         ? ({ projectId: activeProjectId } as Partial<TConversation>)
         : undefined,
     });
-    navigate(activeProjectId ? `/c/new?projectId=${encodeURIComponent(activeProjectId)}` : '/c/new');
+    navigate(
+      activeProjectId ? `/c/new?projectId=${encodeURIComponent(activeProjectId)}` : '/c/new',
+    );
   }, [activeProjectId, newConversation, navigate]);
 
+  return (
+    <TabStrip
+      scopeKey={scopeKey}
+      activeProjectName={activeProjectName}
+      activeConvoId={activeConvoId}
+      currentTabs={currentTabs}
+      handleSelectTab={handleSelectTab}
+      handleCloseTab={handleCloseTab}
+      handleNewTab={handleNewTab}
+    />
+  );
+}
+
+/** 两种会话共用标签外观，各自管理历史和导航。 */
+function TabStrip({
+  scopeKey,
+  activeProjectName,
+  activeConvoId,
+  currentTabs,
+  handleSelectTab,
+  handleCloseTab,
+  handleNewTab,
+  busy = false,
+}: {
+  scopeKey: string;
+  activeProjectName: string | null;
+  activeConvoId: string;
+  currentTabs: ChatTabItem[];
+  handleSelectTab: (tab: ChatTabItem) => void;
+  handleCloseTab: (event: React.MouseEvent, id: string) => void;
+  handleNewTab: () => void;
+  busy?: boolean;
+}) {
   return (
     <div
       data-testid="conversation-tab-bar"
       data-project-scope={scopeKey}
-      className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto py-0.5 [&::-webkit-scrollbar]:hidden"
       role="tablist"
       aria-label="项目对话标签页"
     >
@@ -307,9 +358,10 @@ const ConversationTabBar = memo(function ConversationTabBar() {
             role="tab"
             aria-selected={isActive}
             data-testid={`chat-tab-${tab.conversationId}`}
-            onClick={() => handleSelectTab(tab)}
+            aria-disabled={busy && !isActive}
+            onClick={() => !busy && handleSelectTab(tab)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (!busy && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 handleSelectTab(tab);
               }
@@ -317,7 +369,7 @@ const ConversationTabBar = memo(function ConversationTabBar() {
             tabIndex={0}
             title={tab.title}
             className={cn(
-              'group/tab relative flex h-8 max-w-[13.5rem] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-normal transition-colors select-none',
+              'group/tab text-1xs relative flex h-8 max-w-[13.5rem] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-normal transition-colors select-none',
               isActive
                 ? 'bg-surface-secondary text-text-primary border-border-light border shadow-xs'
                 : 'text-text-secondary hover:bg-surface-hover/70 hover:text-text-primary border border-transparent',
@@ -335,10 +387,13 @@ const ConversationTabBar = memo(function ConversationTabBar() {
               <button
                 type="button"
                 aria-label={`关闭标签 ${tab.title}`}
+                disabled={busy && isActive}
                 onClick={(e) => handleCloseTab(e, tab.conversationId)}
                 className={cn(
                   'hover:bg-surface-tertiary text-text-tertiary hover:text-text-primary -mr-1 ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity',
-                  isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover/tab:opacity-75',
+                  isActive
+                    ? 'opacity-70 hover:opacity-100'
+                    : 'opacity-0 group-hover/tab:opacity-75',
                 )}
               >
                 <X className="h-3 w-3" aria-hidden="true" />
@@ -350,6 +405,7 @@ const ConversationTabBar = memo(function ConversationTabBar() {
 
       <button
         type="button"
+        disabled={busy}
         onClick={handleNewTab}
         data-testid="chat-tab-new-button"
         title="新建对话标签页"
@@ -360,7 +416,7 @@ const ConversationTabBar = memo(function ConversationTabBar() {
       </button>
     </div>
   );
-});
+}
 
 ConversationTabBar.displayName = 'ConversationTabBar';
 

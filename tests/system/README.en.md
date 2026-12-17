@@ -8,21 +8,28 @@
 
 During browser acceptance, verify sign-up, sign-in, password recovery, the model catalog (including the top `LLM` / `Reranker` tabs and external reranker configuration), document search, database actions, MCP examples, and the evaluation dashboard.
 
-## Chinese high-confusion RGB retrieval, reranking, and faithfulness
+## Decide what would justify a change
 
-Using the public Chinese RGB benchmark (`zh.json`), we indexed 9,738 high-confusion Chinese documents with BGE-M3 dense + BM25 sparse RRF fusion (50 candidates per route, top 50 fused). On 200 answerable queries (with `kimi-k3.1-pro` for grounded generation), we compared the default local `Qwen3-Reranker-0.6B` against cloud `qwen3.7-text-rerank`:
+Fix the questions, data version and expected results before changing one variable. Track failures separately for each task.
 
-| Reranker configuration | Retrieval (Top-50) | Reranking metrics | Latency & QA results |
-| --- | --- | --- | --- |
-| **Local default `Qwen3-Reranker-0.6B`** | Hit@50 **99.00%**<br>Recall@50 **91.41%** | Hit@5 **94.50%**<br>MRR@5 **0.7981**<br>nDCG@5 **0.6457** | Median ~1,100 ms; answered accuracy **97.86%** (overall **91.50%**), valid citation rate **100.00%**, faithfulness **95%+** (LLM judge **100%**) |
-| **Cloud `qwen3.7-text-rerank` API** | Hit@50 **99.00%**<br>Recall@50 **91.41%** | **Hit@10 98.50%** · Hit@5 **97.00%**<br>**MRR@10 0.8779** *(effective MRR ≈ 0.90 incl. unlabeled positives)*<br>**nDCG@10 0.8089** *(+15.3% over 0.6B)* | Median **655 ms** (0 local VRAM), preserving **100%** valid citations and **95%+** faithfulness |
+| Task | Check | Counterexamples |
+| --- | --- | --- |
+| Documents | Verify the version, passage and conclusion. | Superseded policies, exact thresholds and absent evidence. |
+| Database | Compare results and aggregates with reference SQL on the same snapshot. | Month boundaries, duplicate joins, nulls and unauthorized tables. |
+| Optional cross-source questions | Verify each source separately and check the inference. | A current policy may not apply to a historical order. |
 
-## Public FEVER 5k two-stage refusal defense
+## Two historical comparisons and their limits
 
-On a 5,000-document bounded Wikipedia subset from the public FEVER dev set covering 100 refusal (`NOT ENOUGH INFO`) and 200 answerable (`100 SUPPORTS + 100 REFUTES`) claims, we evaluated Stage-1 reranker abstention (`0.45`) combined with Stage-2 local multilingual NLI (`mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, FP32):
+Counts come from the [previous system notes](https://github.com/Aiden-ML/Vector-RAG/blob/fcb475a4d0526e06c1f9d656b2dfed63b012ca9a/tests/system/README.md). These runs were not repeated here. The table did not ship with complete per-question results, invoices or reproducible corpus snapshots. It cannot certify this build.
 
-| Evaluation dimension | Measured result |
-| --- | --- |
-| Hybrid retrieval + `Qwen3-Reranker-0.6B` (200 answerable) | Hit@10 **100.00%**, MRR@10 **1.0000**, nDCG@10 **1.0000**, median latency **1.12 s** |
-| Stage-1 threshold only (`VRAG_RERANK_ABSTENTION_THRESHOLD=0.45`) | Caught **95/100** out-of-corpus refusals, **0/200** false refusals |
-| Combined two-stage defense (`0.45` + `mDeBERTa-v3`, `min_conf=0.50`) | Refusal catch rate **98.00% (98/100)**, false refusal rate **2.00% (4/200)**, Supports **94/100**, Refutes **90/100**, 3-way accuracy **94.00% (282/300)** |
+**Cloud reranking.** On 200 Chinese RGB questions, BGE-M3 and BM25 produced a fused pool capped at 50. Local `Qwen3-Reranker-0.6B` and hosted `qwen3.7-text-rerank` had 189 and 194 top-five hits respectively. A net gain of five says nothing about individual regressions or additional correct answers. Compare rankings at the same cutoff.
+
+The cost difference is unknown. For the same workload and period, record billed units, retries, networking and allocated local compute. Divide the difference in total costs by the net gain in correct answers only when that gain is positive. Otherwise report costs and failures separately. Check whether queries and candidate text may leave the deployment.
+
+**Abstention.** In the bounded FEVER sample, a rerank threshold of 0.45 let through 5 of 100 insufficient-evidence questions and rejected 0 of 200 answerable ones. Adding a local three-way verifier changed these counts to 2 and 4. With equal penalties, binary decision errors rose from 5 to 6. On this mix, preventing three misses would have to outweigh four extra false refusals and the additional inference cost. Re-estimate prevalence and costs for the target domain and validate on held-out cases.
+
+Neither comparison measures SQL correctness, cross-source reasoning, production capacity or user satisfaction.
+
+## Local concurrency check
+
+One account cycled through four queries over six TLC files and 29 chunks. After warmup, 40 serial calls and ten batches of four concurrent calls each returned nonempty evidence on all requests. This internal search used stub embeddings, hybrid retrieval, 20 candidates, up to five results and parent context. Rewriting, graph search, reranking and tracing were off. It bypassed the browser, gateway, SQL and answer generation. Relevance and end-to-end capacity remain unmeasured.

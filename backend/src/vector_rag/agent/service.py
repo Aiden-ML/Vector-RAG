@@ -43,6 +43,7 @@ from ..rag.grounding import (
     GROUNDING_UNAVAILABLE_MESSAGE,
     resolve_grounding,
 )
+from .answer_stream import AnswerStream
 from .anthropic_transport import AnthropicMessagesTransport
 from .contracts import (
     VectorAgentBranchRequest,
@@ -67,6 +68,7 @@ from .contracts import (
     VectorPermissionModeSpec,
     VectorPlanStep,
     VectorResolvedInvocations,
+    VectorSessionPatch,
     VectorSQLReceipt,
 )
 from .invocations import SUBAGENT_MENTION_SPECS, parse_inline_invocations
@@ -198,6 +200,11 @@ VECTOR_AGENT_INSTRUCTIONS = [
     "Always cite knowledge-base facts inline with exact [ref:E1], [ref:E2] tags returned by vector_search_knowledge.",
     "Always cite live SQL results inline with exact [sql:Q1], [sql:Q2] tags returned by vector_query_database.",
     "Never fabricate evidence IDs, file paths, line numbers, or SQL results.",
+    "Evidence and SQL IDs reset each turn. Never reuse citations from history. Retrieve again "
+    "if needed. For a single metric, answer briefly with the current SQL receipt only. "
+    "Do not add unrelated background, extra metrics or a separate reference list.",
+    "For mixed questions state the sample filters explicitly. Keep the answer concise. "
+    "Cite policy and SQL results separately, using one directly relevant source per claim.",
     "If a SQL query fails or a search returns no hits, adjust your query once before concluding evidence is insufficient.",
     "Respond in the same language as the user.",
 ]
@@ -413,6 +420,7 @@ class VectorAgentService:
                     shown,
                     search=search_gap if not sql_refs and not checked else None,
                     sql_refs=tuple(sql_refs),
+                    sql_previews=ledger.sql_previews,
                 )
         except (TimeoutError, _TurnBudgetExceeded):
             ledger.warnings.append("grounding_unavailable")
@@ -536,6 +544,7 @@ class VectorAgentService:
             pre_hooks=pre_hooks or None,
             add_history_to_context=True,
             num_history_runs=6,
+            max_tool_calls_from_history=0 if strict_citations else None,
             enable_agentic_memory=enable_memory and not async_memory,
             add_memories_to_context=enable_memory,
             # 严格模式的校验依据是工具实际返回的原文摘录。
@@ -871,6 +880,7 @@ class VectorAgentService:
         effective_filters: VectorSearchFilters | None,
         ledger: VectorTurnLedger,
         phase: str = "standard",
+        project_id: str | None = None,
         execute_plan: bool = False,
         cleaned_message: str = "",
         plan_steps: list[VectorPlanStep] | None = None,
@@ -911,6 +921,8 @@ class VectorAgentService:
             "sql_receipts": [r.model_dump(mode="json") for r in ledger.sql_receipts],
         }
         sdata["run_contexts"] = run_contexts
+        if project_id:
+            sdata.setdefault("project_id", project_id)
         session.session_data = sdata
         await self.db.upsert_session(session)
 
@@ -1267,6 +1279,7 @@ class VectorAgentService:
                 if pending or plan_text is None:
                     await self._save_run_context(
                         user_id=user_id,
+                        project_id=request.project_id,
                         session_id=session_id,
                         run_id=run_id,
                         mode="plan",
@@ -1398,6 +1411,7 @@ class VectorAgentService:
                     exec_pending = self._extract_pending_approvals(out)
                     await self._save_run_context(
                         user_id=user_id,
+                        project_id=request.project_id,
                         session_id=session_id,
                         run_id=exec_run_id,
                         mode="plan",
@@ -1459,6 +1473,7 @@ class VectorAgentService:
                 )
                 await self._save_run_display(
                     user_id=user_id,
+                    project_id=request.project_id,
                     session_id=session_id,
                     run_id=getattr(out, "run_id", run_id),
                     user_message=request.message.strip(),
@@ -1583,6 +1598,7 @@ class VectorAgentService:
                         goal_pending = self._extract_pending_approvals(out)
                         await self._save_run_context(
                             user_id=user_id,
+                            project_id=request.project_id,
                             session_id=session_id,
                             run_id=run_id,
                             mode="goal",
@@ -1674,6 +1690,7 @@ class VectorAgentService:
                     plan_steps[-1].status = "in_progress"
                 await self._save_run_display(
                     user_id=user_id,
+                    project_id=request.project_id,
                     session_id=session_id,
                     run_id=run_id,
                     user_message=request.message.strip(),
@@ -1767,6 +1784,7 @@ class VectorAgentService:
                 pending = self._extract_pending_approvals(output)
                 await self._save_run_context(
                     user_id=user_id,
+                    project_id=request.project_id,
                     session_id=session_id,
                     run_id=paused_run_id,
                     mode=request.mode,
@@ -1824,6 +1842,7 @@ class VectorAgentService:
             final_run_id = getattr(output, "run_id", None)
             await self._save_run_display(
                 user_id=user_id,
+                project_id=request.project_id,
                 session_id=session_id,
                 run_id=final_run_id,
                 user_message=request.message.strip(),
@@ -1953,6 +1972,7 @@ class VectorAgentService:
                     emitted_steps += 1
 
                 chunks: list[str] = []
+                stream = AnswerStream(request, ledger)
                 run_id: str | None = None
                 usage = VectorTokenUsage()
                 paused_event: object | None = None
@@ -1969,12 +1989,16 @@ class VectorAgentService:
                             ev_name = getattr(event, "event", None)
                             if getattr(event, "run_id", None):
                                 run_id = event.run_id
+                            if request.stream_draft and stream.starts_thinking(event):
+                                yield _sse("thinking", {})
                             if ev_name == RunEvent.run_content.value:
                                 piece = getattr(event, "content", None)
                                 if isinstance(piece, str) and piece:
                                     chunks.append(piece)
-                                    if not request.strict_citations:
-                                        yield _sse("delta", {"text": piece})
+                                    if delta := stream.push(piece):
+                                        yield _sse("delta", {"text": delta})
+                                    if stream.previewing:
+                                        yield _sse("draft", {"text": stream.draft_piece(piece)})
                             elif ev_name in {
                                 RunEvent.tool_call_completed.value,
                                 RunEvent.tool_call_error.value,
@@ -1989,8 +2013,8 @@ class VectorAgentService:
                                 usage = _extract_usage(getattr(event, "metrics", None))
                                 if not chunks and isinstance(getattr(event, "content", None), str):
                                     chunks.append(event.content)
-                                    if not request.strict_citations:
-                                        yield _sse("delta", {"text": event.content})
+                                    if delta := stream.push(event.content):
+                                        yield _sse("delta", {"text": delta})
                             elif ev_name == RunEvent.run_paused.value:
                                 # 让 Agno 的异步生成器自然结束，否则暂停的运行会被保存为已取消。
                                 paused_event = event
@@ -2100,6 +2124,7 @@ class VectorAgentService:
                         user_id=user_id,
                         session_id=session_id,
                         run_id=paused_run_id,
+                        project_id=request.project_id,
                         mode=request.mode,
                         phase="standard",
                         permission_mode=request.permission_mode,
@@ -2142,10 +2167,13 @@ class VectorAgentService:
                     yield _sse("final", paused_response.model_dump(mode="json"))
                     return
 
+                draft = "".join(chunks)
+                if stream.previewing:
+                    yield _sse("verifying", {})
                 full_answer, grounding_usage = await self._ground_turn(
                     user_id,
                     cleaned_message,
-                    "".join(chunks),
+                    draft,
                     ledger,
                     strict_citations=request.strict_citations,
                     turn_budget=turn_budget,
@@ -2177,6 +2205,7 @@ class VectorAgentService:
                     user_id=user_id,
                     session_id=session_id,
                     run_id=run_id,
+                    project_id=request.project_id,
                     user_message=request.message.strip(),
                     answer=full_answer,
                     evidences=ledger.evidences,
@@ -2208,8 +2237,8 @@ class VectorAgentService:
                     response=final_response,
                     latency_ms=round(1000 * (perf_counter() - started)),
                 )
-                if request.strict_citations and full_answer:
-                    yield _sse("delta", {"text": full_answer})
+                if remaining := stream.finish(draft, full_answer):
+                    yield _sse("delta", {"text": remaining})
                 yield _sse("final", final_response.model_dump(mode="json"))
 
     async def continue_run(
@@ -2726,6 +2755,18 @@ class VectorAgentService:
                 )
                 return res
 
+    @staticmethod
+    def _chat_title(message: str) -> str:
+        """从首问提取短标题，避免为起名向外部模型再发送一次对话。"""
+        prompt = " ".join(message.split())
+        topic = re.sub(r"^(?:你好[，,！! ]*|请问|麻烦你|请你|请帮我|帮我|请)+", "", prompt)
+        if topic in {"介绍一下自己", "介绍下自己", "你是谁"}:
+            return "自我介绍"
+        topic = re.sub(r"^(?:查询一下|查一下|介绍一下|分析一下|看一下)", "", topic)
+        topic = re.sub(r"(?:是如何收取的|怎么收取|如何收取)[？?]?$", "收取规则", topic)
+        topic = re.split(r"[？?！!。；\n]", topic, maxsplit=1)[0].strip(" ，,：:")
+        return (topic or prompt)[:32]
+
     def _session_to_summary(self, item: object) -> VectorAgentSessionSummary:
         sdata = getattr(item, "session_data", None) or {}
         if not isinstance(sdata, dict):
@@ -2733,15 +2774,20 @@ class VectorAgentService:
         runs = getattr(item, "runs", None) or []
         title = sdata.get("session_name")
         if not title:
-            run_display = sdata.get("run_display")
-            if isinstance(run_display, dict):
-                first_turn = next(iter(run_display.values()), None)
-                if isinstance(first_turn, dict):
-                    first_message = first_turn.get("user_message")
-                    if isinstance(first_message, str):
-                        title = " ".join(first_message.split())[:80] or None
+            display = sdata.get("run_display") or {}
+            # PostgreSQL JSONB 不保留键顺序，以运行顺序定位首条提问。
+            for run in runs:
+                turn = display.get(getattr(run, "run_id", None))
+                if turn and turn.get("user_message"):
+                    title = self._chat_title(turn["user_message"])
+                    break
+            if not title and display:
+                title = self._chat_title(next(iter(display.values())).get("user_message", ""))
         return VectorAgentSessionSummary(
             session_id=item.session_id,
+            project_id=sdata.get("project_id"),
+            pinned=bool(sdata.get("pinned")),
+            archived=bool(sdata.get("archived")),
             title=title,
             parent_session_id=sdata.get("parent_session_id"),
             branched_from_run_id=sdata.get("branched_from_run_id"),
@@ -2761,6 +2807,7 @@ class VectorAgentService:
         answer: str,
         evidences: list[VectorEvidence],
         citations: list,
+        project_id: str | None = None,
     ) -> None:
         if not run_id:
             return
@@ -2784,6 +2831,10 @@ class VectorAgentService:
                 ],
             }
             sdata["run_display"] = run_display
+            if len(run_display) == 1 and not sdata.get("session_name"):
+                sdata["session_name"] = self._chat_title(user_message)
+            if project_id:
+                sdata.setdefault("project_id", project_id)
             session.session_data = sdata
             await self.db.upsert_session(session)
         except Exception:
@@ -2859,6 +2910,10 @@ class VectorAgentService:
                     )
                     emitted_user = True
                 elif role == "assistant" and isinstance(content, str) and content.strip():
+                    # 同一轮可能有多个工具调用草稿，历史只展示核验后的最终回答。
+                    if "answer" in disp and emitted_assistant:
+                        continue
+                    content = disp.get("answer", content)
                     messages.append(
                         VectorAgentSessionMessage(
                             role="assistant",
@@ -2991,7 +3046,7 @@ class VectorAgentService:
         orig_sdata = {
             k: v
             for k, v in (getattr(source, "session_data", None) or {}).items()
-            if k != "run_contexts"
+            if k not in {"run_contexts", "pinned", "archived"}
         }
         orig_title = orig_sdata.get("session_name") or f"Session {session_id[:8]}"
         new_sdata = {
@@ -3074,6 +3129,9 @@ class VectorAgentService:
             branches.append(
                 VectorAgentSessionSummary(
                     session_id=str(row["session_id"]),
+                    project_id=sdata.get("project_id"),
+                    pinned=bool(sdata.get("pinned")),
+                    archived=bool(sdata.get("archived")),
                     title=sdata.get("session_name"),
                     parent_session_id=sdata.get("parent_session_id"),
                     branched_from_run_id=sdata.get("branched_from_run_id"),
@@ -3084,6 +3142,26 @@ class VectorAgentService:
                 )
             )
         return branches
+
+    async def update_session(
+        self, user_id: str, session_id: str, patch: VectorSessionPatch
+    ) -> VectorAgentSessionSummary:
+        """与对话写入共用锁，保留消息、引用及项目归属。"""
+        async with locked_session(self._platform.engine, "agent_session", user_id, session_id):
+            item = await self.db.get_session(
+                session_id=session_id,
+                session_type=SessionType.AGENT,
+                user_id=user_id,
+                deserialize=True,
+            )
+            if item is None or item.user_id != user_id:
+                raise not_found()
+            changes = patch.model_dump(exclude_none=True)
+            if "title" in changes:
+                changes["session_name"] = changes.pop("title")
+            item.session_data = {**(item.session_data or {}), **changes}
+            await self.db.upsert_session(item)
+            return self._session_to_summary(item)
 
     async def delete_session(self, user_id: str, session_id: str) -> dict:
         async with locked_session(self._platform.engine, "agent_session", user_id, session_id):

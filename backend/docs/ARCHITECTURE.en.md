@@ -2,7 +2,14 @@
 
 English · [简体中文](ARCHITECTURE.md)
 
-Every document uploaded to Vector RAG moves through five stages before appearing in an answer: parsing and redaction, vector indexing, atomic publication, hybrid retrieval, and inline citation verification. The data platform tracks immutable originals, document versions, and lineage. The retrieval pipeline runs hybrid search and verifies visibility against PostgreSQL. Vector Agent combines retrieved passages with read-only SQL and external MCP tools in a single stateful turn, while the evaluation platform records full traces and replays versioned datasets against the same Agent pipeline.
+Chat exposes two independent tools. Document search needs a published version. Record lookup needs a connection and authorized tables. Each works independently.
+
+```text
+Browser → Web gateway → Vector API → Agent
+                                    ├─ Search → Qdrant → PostgreSQL visibility check → version citation
+                                    └─ SQL gateway → syntax and allowlist → read-only source → query evidence
+Upload → Worker → parse and index → publish active version
+```
 
 To trace how a single answer is produced, start with [Retrieval and answers](#retrieval-and-answers) and [Agent](#agent). To measure the effect of a model, retrieval, or prompt change, jump to [Internal regression and external metrics](#internal-regression-and-external-metrics).
 
@@ -14,7 +21,7 @@ To trace how a single answer is produced, start with [Retrieval and answers](#re
 | External databases | [`db_sync.py`](../src/vector_rag/db_sync.py) · [`sql_gateway.py`](../src/vector_rag/sql_gateway.py) | Run composite-watermark incremental sync with row lineage and enforce AST-validated read-only queries |
 | Hybrid retrieval | [`rag/`](../src/vector_rag/rag/) | Rewrite queries, fuse dense and BM25 candidates, verify PostgreSQL visibility, rerank, and check citations |
 | Agent runtime | [`agent/`](../src/vector_rag/agent/) | Manage sessions and long-term memory, orchestrate tools and subagents, and enforce permission tiers and workspace isolation |
-| Evaluation and telemetry | [`eval_center/`](../src/vector_rag/eval_center/) | Capture parent-child spans, export OTLP traces, score batch runs, and enforce version publication gates |
+| Evaluation | [eval_center](../src/vector_rag/eval_center/) | Recorded steps, OTLP export and batch scoring |
 | Evaluation API and worker | [`api_eval.py`](../src/vector_rag/api_eval.py) · [`worker.py`](../src/vector_rag/worker.py) | Serve the dashboard, freeze dataset samples, and process queued evaluation runs |
 
 ## Startup
@@ -32,8 +39,8 @@ To trace how a single answer is produced, start with [Retrieval and answers](#re
 
 ### Service coordination and runtime settings
 
-- **Evaluation deployment.** The web application calls Vector API for the dashboard. Run `alembic upgrade head` before starting the new API and worker. Back up PostgreSQL to preserve datasets and results.
-- **Assistant model routing.** The evaluation assistant keeps its conversations in the evaluation service while delegating model execution back to the Vector API using the account's shared model catalog. Provider API keys remain encrypted in Vector and are never exposed to the evaluation service.
+- **Evaluation**　The gateway proxies `/phoenix`. Phoenix stores native traces and experiments. Vector API and worker use PostgreSQL for separate regression jobs. Back up before running `alembic upgrade head`.
+- **Assistant**　Delegates to an account model. See [deployment boundaries](../../docs/environment.en.md) for shared Phoenix access.
 - **Connection lifecycle.** External database probes, read-only queries, and sync jobs open connections on demand and close them immediately afterward. Agent turns open only the selected or explicitly invoked MCP sessions for the duration of the turn. Long-lived MCP servers run as independent HTTP services; set `startup: false` in `librechat.yaml` to skip gateway startup probing.
 - **Health and metrics.** `/health/live` checks the API process. `/health/ready` and `/health` verify PostgreSQL and Qdrant connectivity and return HTTP 503 on failure. When `VRAG_METRICS_TOKEN` is set, Prometheus can scrape tenant-free job and version counters from `/metrics` with a Bearer token. Containerized services read `VRAG_CONTAINER_DATABASE_URL` and `VRAG_CONTAINER_QDRANT_URL`.
 - **Production authentication.** Production disables debug headers and requires `VRAG_JWT_SECRET`, `VRAG_JWT_ISSUER`, and `VRAG_JWT_AUDIENCE`. HS256 Bearer tokens must include `sub`, `exp`, `iss`, and `aud`, where `sub` contains up to 128 ASCII letters, digits, underscores, or hyphens. Development and test setups can explicitly enable `VRAG_ALLOW_DEBUG_HEADER=true` to accept `X-User-ID`; whenever a `Bearer` token is present, the API validates it unconditionally.
@@ -43,7 +50,7 @@ To trace how a single answer is produced, start with [Retrieval and answers](#re
 | Store | Contents |
 | --- | --- |
 | PostgreSQL 16 (`vector_rag`) | Sources, Fernet-encrypted database credentials, cached schemas, document versions, cleaning reports, parent and child chunk metadata, `staged_rows`, watermarks, job queue state, and SQL audit logs |
-| Qdrant (`vector_chunks`) | 1024-dimensional cosine dense vectors and BM25 sparse vectors, with metadata indexes for account, document, version and publication state |
+| Qdrant | Dense vectors and BM25. See [maintenance](../../docs/maintenance.en.md) for collection selection. |
 | Object store (`./data/originals`) | Immutable original files addressed by `{user_id}/{sha256}`; reversible directory encoding preserves case-sensitive user IDs on Windows |
 
 ### Versioning and consistency protocol
@@ -63,9 +70,9 @@ The retrieval pipeline in `src/vector_rag/rag/` runs four asynchronous stages fo
 1. **`VectorQueryRewriter`** optionally rewrites the user query through `VRAG_LLM_*`; if unconfigured or unreachable, it falls back to the original query and records a warning.
 2. **`VectorQdrantHybridRetriever`** serves dense, BM25, hybrid and hybrid-with-graph retrieval from one index. Qdrant applies account, publication and source filters. Graph retrieval follows visible relationships to existing chunks and merges them with document candidates using RRF.
 3. **`VectorVisibilityHydrator`** verifies every candidate against [`visible_chunk_ids`](../src/vector_rag/core/visibility.py) in PostgreSQL to drop deleted or superseded versions, then hydrates full `ParentChunk` text and locators in bulk.
-4. **`VectorReranker`** calls the local default `Qwen/Qwen3-Reranker-0.6B` endpoint unless the caller has saved an external reranker under `/v1/models/rerank`, in which case a request-scoped `use_rerank_override` routes that turn to the external service without affecting other accounts. Both OpenAI/Jina `/rerank` and Alibaba Cloud DashScope `/text-rerank` payloads are detected automatically. Graph candidates include the verified path and excerpts during scoring while preserving original chunks and citations. When `VRAG_RERANK_ABSTENTION_THRESHOLD` is set and the Top-1 rerank score falls below it, the search returns empty evidence with `below_rerank_threshold` so irrelevant passages never reach the generator.
+4. **Reranking** uses the account or server endpoint. Optional score cutoffs need calibration and can reject answerable questions.
 
-The default hybrid search fetches 50 candidates per route, fuses them with RRF, verifies visibility, and reranks up to 50 passages to return ten. Graph retrieval and query rewriting stay off by default. Generation and optional query rewriting prefer the account's default model and fall back to `VRAG_LLM_*`; for reasoning endpoints that require a fixed sampling temperature (such as `kimi-k3*`), the client normalizes `temperature` to `1.0`.
+[Request defaults](../src/vector_rag/rag/contracts.py) are `candidate_k=50`, `top_k=10` and `use_rerank=true`. Reranking depends on service configuration. Visibility checks, score cutoffs and available candidates may reduce the result count.
 
 With [local verification enabled](../../docs/environment.en.md#enable-local-fact-verification-after-reranking), regular and streaming answers share the [fact verification pipeline](../src/vector_rag/rag/facts.py). `FactModel` inspects `config.json` in the local directory and supports both standard 3-class NLI models (such as multilingual `mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, running passage-level classification with a `0.50` confidence floor followed by sentence-level evidence selection) and legacy Longformer checkpoints. Weights load lazily on first inference and never hit remote hubs at runtime.
 
@@ -113,7 +120,7 @@ Vector Agent (`src/vector_rag/agent/`) shares the main PostgreSQL instance and `
 
 The evaluation layer in `src/vector_rag/eval_center/` persists traces (`vector_traces`) and batch runs (`vector_eval_runs`) in PostgreSQL, streams live updates over SSE, and exports spans over OpenTelemetry:
 
-- **End-to-end spans and live SSE.** Every `/v1/rag/*` and `/v1/agent/*` turn records child spans from query rewrite, embedding, Qdrant retrieval, PostgreSQL visibility hydration, and reranking through generation, tool calls, and citation checks. It computes `citation_accuracy`, `context_coverage`, `retrieval_hit`, and `overall_score`, and pushes newly committed traces over `GET /v1/eval/telemetry/stream`.
+- **Traces**　Vector publishes events via `GET /v1/eval/telemetry/stream`. Phoenix receives recorded spans over OTLP with timestamps derived from server durations. Steps may be absent. Measure browser time to first token separately.
 - **External metrics relay.** When enabled, the relay sends durations, statuses, and counts. Graph requests add a graph-retrieval child span with candidate count and latency.
 - **Batch metrics and publication gates.** Batch runs compute retrieval ranking (`Recall@K`, `MRR`, `NDCG@K`), bilingual answer overlap (`EM`, `Token F1`, `ROUGE-L`), refusal and adversarial safety (`negative_rejection_rate`, `attack_success_rate`, `attack_defense_rate`), and optional LLM-judge scores (`faithfulness`, `answer_relevancy`, `context_precision`, `context_recall`). Runs execute synchronously or via the PostgreSQL worker queue, support A/B comparisons, and can gate `evaluating` document versions before publication.
 
@@ -152,6 +159,7 @@ All data-management endpoints use the `/v1/data` prefix. Error responses return 
 | `/sources`, `/sources/{id}` | Create, inspect, rename, or delete `file`, `code`, and `database` sources |
 | `POST /sources/{id}/documents` | Upload a file via multipart form with optional relative `path` and `deduplicate` flag |
 | `/documents`, `/documents/{id}/versions` | Paginate documents and versions, filtering by `source_id`, `source_type`, `status`, or `keyword` |
+| `GET /documents/{doc_id}/versions/{version}/original` | Read an authorized published original by version |
 | `/documents/{id}/versions/{version}/cleaning-report`, `/lineage`, `/parents/{parent_id}` | Read cleaning reports, lineage provenance, chunk locators, and authorized parent text |
 | `POST /documents/{id}/rebuild`, `DELETE /documents/{id}` | Rebuild a new version from the stored original or soft-delete the document |
 | `/jobs/{id}`, `POST /jobs/{id}/retry` | Poll job status or retry transient failures |

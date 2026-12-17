@@ -33,17 +33,17 @@ describe('showProjectChatsAtom', () => {
     localStorage.clear();
   });
 
-  it('keeps project chats out of Chats by default', () => {
-    expect(createStore().get(showProjectChatsAtom)).toBe(false);
+  it('lists project chats under Chats by default', () => {
+    expect(createStore().get(showProjectChatsAtom)).toBe(true);
   });
 
-  it('counts listing them as one change the menu badge and Reset own', () => {
+  it('counts hiding project chats and restores both lists on reset', () => {
     const store = createStore();
-    store.set(showProjectChatsAtom, true);
+    store.set(showProjectChatsAtom, false);
     expect(store.get(chatFilterCountAtom)).toBe(1);
 
     store.set(resetChatFiltersAtom);
-    expect(store.get(showProjectChatsAtom)).toBe(false);
+    expect(store.get(showProjectChatsAtom)).toBe(true);
     expect(store.get(chatFilterCountAtom)).toBe(0);
   });
 
@@ -61,10 +61,11 @@ describe('showProjectChatsAtom', () => {
 
   it('keeps the choice to list them across visits', () => {
     expect(onNextVisit(true)).toBe(true);
+    expect(onNextVisit(false)).toBe(false);
   });
 
   it('reads a stored value that is not a boolean as the default', () => {
-    expect(onNextVisit('yes')).toBe(false);
+    expect(onNextVisit('yes')).toBe(true);
   });
 });
 

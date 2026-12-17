@@ -56,7 +56,7 @@ export const chatFilterStatusAtom = atom<ChatFilterStatus>('active');
 /** Bookmark (tag) filter, OR-matched by the server. Session-scoped, like the status. */
 export const chatFilterTagsAtom = atom<string[]>([]);
 
-/** Ordering is a preference rather than a filter, so it is the one part that is kept. */
+/** Keep ordering and project visibility across visits. */
 const storedChatSortAtom = createStorageAtom<ChatSort>('chatListSort', DEFAULT_CHAT_SORT);
 
 export const chatSortAtom = atom(
@@ -66,13 +66,11 @@ export const chatSortAtom = atom(
   },
 );
 
-const storedShowProjectChatsAtom = createStorageAtom<boolean>('chatListShowProjectChats', false);
+const storedShowProjectChatsAtom = createStorageAtom<boolean>('chatListShowProjectChats', true);
 
-/** Whether chats filed in a project also list under Chats. Off by default, so a chat is
- *  shown once, under its project. A display preference, so it is kept like the sort;
- *  anything but an explicit `true` reads as the default. */
+/** List project chats in both places unless the user explicitly hides them under Chats. */
 export const showProjectChatsAtom = atom(
-  (get) => get(storedShowProjectChatsAtom) === true,
+  (get) => get(storedShowProjectChatsAtom) !== false,
   (_get, set, next: boolean) => {
     set(storedShowProjectChatsAtom, next);
   },
@@ -93,7 +91,7 @@ export const chatFilterCountAtom = atom((get) => {
   if (sort.field !== DEFAULT_CHAT_SORT.field || sort.direction !== DEFAULT_CHAT_SORT.direction) {
     count += 1;
   }
-  if (get(showProjectChatsAtom)) {
+  if (!get(showProjectChatsAtom)) {
     count += 1;
   }
   return count;
@@ -103,7 +101,7 @@ export const resetChatFiltersAtom = atom(null, (_get, set) => {
   set(chatFilterStatusAtom, 'active');
   set(chatFilterTagsAtom, []);
   set(storedChatSortAtom, DEFAULT_CHAT_SORT);
-  set(storedShowProjectChatsAtom, false);
+  set(storedShowProjectChatsAtom, true);
 });
 
 /**

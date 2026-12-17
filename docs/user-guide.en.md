@@ -6,21 +6,22 @@ On a fresh checkout, start with the [order walkthrough](../README.en.md#walk-thr
 
 ## Set up your account and models
 
-- **Chat models (LLM).** Open **Settings → Models** (defaulting to the **LLM** tab at the top). Built-in providers only need an API key to discover available models; custom OpenAI-compatible endpoints are also supported. Test the connection, then set a default model or switch models per conversation in the composer. The evaluation assistant shares the same account model catalog without altering your active chat selection.
-- **External rerankers (Reranker).** Switch to the **Reranker** tab at the top of **Settings → Models**. The server defaults to the lightweight local `Qwen3-Reranker-0.6B`, which runs comfortably on standard hardware. To connect a larger cloud reranker, choose **External Reranker API**: built-in providers (Alibaba Cloud DashScope and SiliconFlow) prefill the endpoint and protocol so you only enter an API key, auto-discover available rerank models (or type a custom model ID), run a connectivity check, and save. Choose **Custom Compatible Endpoint** when specifying a self-hosted URL and protocol, and revert to the local default at any time with one click.
+- **Chat models**　Open Settings → Models → LLM. Choose a provider or compatible endpoint, enter credentials, discover models and test the selection. The main chat picker changes the account default. The evaluation assistant shares the catalog and saves its selection separately.
+- **Reranking**　Test and save an account endpoint under Reranker. Reset restores server settings. Verify deployment, permission to send passages, pricing and latency.
 - **Account recovery.** Under **Settings → Account → Security**, configure either an authenticator app (TOTP) or three recovery questions. Password recovery verifies your configured method first (requiring two correct answers out of three for recovery questions) before opening the password-reset form.
+- **Chat history**　Use + to open another tab in the project. The sidebar menu pins, renames, archives or deletes a session. Restore it from the archived filter. Closing a tab keeps the record.
 
 ## Connect data sources and tools
 
-- **Policies, guides, and code (Knowledge bases).** Create a knowledge base in **Data Assets** and upload files. Once the background worker publishes the version (`published`), attach the knowledge base in chat (or mention it with `@kb`). Click inline citations to inspect the matched passage in context. If a newly uploaded file does not appear in search results, check its version status and background job in Data Assets.
+- **Documents**　Upload under Assets and attach the collection after publication. Check the final answer after verification, as drafts can change. Original links below the answer match document, version and chunk, with one link per version. Missing, deleted, unpublished or inaccessible originals cannot be opened.
 - **Live business records vs. indexed rows (Database connections).** Register a read-only database account, test connectivity, and allowlist the tables to expose:
-  - **Online read-only SQL** queries the live source table directly—use this for current record states, balances, or aggregations.
+  - **Online SQL**　Check the time window, filters and aggregation against the source at query time. `[sql:Q1]` refers to query evidence. Grant the database role read access only to the required views or tables.
   - **Incremental sync** imports selected rows into searchable vector assets that refresh whenever a sync job runs.
 - **Procedures and external integrations (Skills and MCP).** Enable a **Skill** (or invoke `/skill`) when the Agent should follow a structured workflow, and enable an **MCP server** (such as `/mcp:sap-demo` in the demo) to call external service tools. Whenever the active permission mode requires confirmation, inspect the requested tool name and arguments before approving execution. Try each capability with disposable fixtures in the [guided demo](../examples/README.en.md).
 
 ## Diagnose a turn and run regressions
 
-1. **Inspect a single trace.** Open **Evaluation Hub → Traces** and select the turn. Check retrieval spans to verify what evidence reached the model, tool spans to confirm SQL or MCP outputs, and generation spans to identify latency bottlenecks. After choosing a model, you can also ask the evaluation assistant to analyze traces in the active project.
-2. **Replay a versioned dataset.** Traces explain one turn; versioned datasets verify that changes hold across edge cases. Save representative prompts and expected answers to a dataset in Evaluation Hub, then follow the [regression guide](../examples/README.en.md#run-a-regression-through-vector) to replay the pinned dataset version through the Agent and compare per-example outputs and citation scores.
+1. Under Tracing, find the request by project and time. Inspect recorded steps and errors. Dashboards can hide empty panels. Missing cost does not imply free usage. Click the assistant button to toggle the panel.
+2. Review Phoenix samples and runs in Datasets & Experiments and check bindings and scores in Evaluators. For Worker regression, [create a Vector snapshot separately](../examples/README.en.md#run-a-regression-through-vector).
 
-Administrators permitted to manage external connections can save and test monitoring credentials in the dashboard (matching the region that issued the project keys). Once an operator enables the [external metrics relay](environment.en.md#enable-external-metrics-export), new runs export latency, status, and count metrics externally while keeping full prompt-and-answer traces inside Evaluation Hub.
+Administrators can configure Langfuse in settings. Check [relay and Phoenix access](environment.en.md) separately.

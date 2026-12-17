@@ -4,7 +4,7 @@ import asyncio
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 from pydantic import Field
 from sqlalchemy import func, select
 
@@ -190,7 +190,13 @@ async def list_documents(
     keyword: Annotated[str | None, Query(max_length=200)] = None,
 ):
     statement = (
-        select(Document, DocVersion.status, Source.kind)
+        select(
+            Document,
+            DocVersion.status,
+            Source.kind,
+            DocVersion.chunk_count,
+            DocVersion.published_at,
+        )
         .join(
             DocVersion,
             (Document.id == DocVersion.doc_id)
@@ -223,10 +229,12 @@ async def list_documents(
         items = [
             {
                 "status": state,
+                "chunk_count": chunks,
+                "published_at": published_at,
                 "source_type": _source_type(kind, document.file_path),
                 **fields(document, DOCUMENT_FIELDS),
             }
-            for document, state, kind in rows
+            for document, state, kind, chunks, published_at in rows
         ]
         return await page.response(session, statement, items)
 
@@ -253,6 +261,26 @@ async def list_versions(doc_id: UUID, user: User, runtime: Runtime, page: Paging
         return await page.response(
             session, statement, [fields(version, VERSION_FIELDS) for version in versions]
         )
+
+
+@router.get("/documents/{doc_id}/versions/{version}/original")
+async def read_original(doc_id: UUID, version: int, user: User, runtime: Runtime):
+    """仅读取当前账户已发布且未删除的引用版本，原件缺失时返回 404。"""
+    async with runtime.sessions() as session:
+        document = await get_document(session, user, doc_id)
+        entry = await get_version(session, user, doc_id, version)
+        if document.deleted_at or entry.status != "published":
+            raise not_found()
+        digest = entry.raw_sha256
+    try:
+        content = await asyncio.to_thread(runtime.objects.read, user, digest)
+    except FileNotFoundError as exc:
+        raise not_found() from exc
+    return Response(
+        content,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "private, no-store", "Content-Disposition": "attachment"},
+    )
 
 
 @router.get("/documents/{doc_id}/versions/{version}/cleaning-report")

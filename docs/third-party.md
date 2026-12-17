@@ -8,7 +8,7 @@ Vector RAG 的 Web 工作台与接入网关基于 LibreChat 二次开发，原�
 
 ## 基于 Phoenix 的评测服务
 
-Vector RAG 的 [Phoenix 评测服务](../backend/phoenix-evaluation)基于 Arize Phoenix 23.0.0 二次开发，加入了 Vector 的模型委托路由。上游基线为[提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)，[Elastic License 2.0](../backend/phoenix-evaluation/LICENSE) 和[知识产权声明](../backend/phoenix-evaluation/IP_NOTICE)随服务源码分发。默认部署通过 Vector 的 API 和 Worker 执行评测，可按配置接入 Phoenix 的数据集和实验。
+Vector RAG 的 [Phoenix 评测服务](../backend/phoenix-evaluation)基于 Arize Phoenix 23.0.0 二次开发，加入了 Vector 的模型委托路由。上游基线为[提交 `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa)，[Elastic License 2.0](../backend/phoenix-evaluation/LICENSE) 和[知识产权声明](../backend/phoenix-evaluation/IP_NOTICE)随服务源码分发。Compose 启动定制服务。[Web](../frontend/api/server/index.js) · [EvalHub](../frontend/client/src/components/EvalHub/) · [Vector Assistant](../backend/phoenix-evaluation/src/phoenix/server/vector_assistant.py)
 
 Langfuse 为可选的外部运行指标接收端。其余第三方运行库与精确锁定版本详见 `backend/uv.lock` 与 `frontend/package-lock.json`。
 

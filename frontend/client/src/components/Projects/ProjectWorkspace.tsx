@@ -42,6 +42,7 @@ import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import ProjectDeleteDialog from './ProjectDeleteDialog';
 import ProjectResources from './ProjectResources';
+import useVectorHistory, { projectHistory } from '~/hooks/Chat/useVectorHistory';
 import ProjectChatList from './ProjectChatList';
 import { clearMessagesCache } from '~/utils';
 import ProjectEditor from './ProjectEditor';
@@ -174,9 +175,14 @@ export default function ProjectWorkspace() {
     },
   );
 
-  const conversations = useMemo(
+  const history = useVectorHistory(Boolean(activeProjectId));
+  const nativeChats = useMemo(
     () => data?.pages.flatMap((page) => page.conversations) ?? [],
     [data?.pages],
+  );
+  const conversations = useMemo(
+    () => projectHistory(nativeChats, history.data, activeProjectId, sortBy),
+    [nativeChats, history.data, activeProjectId, sortBy],
   );
 
   const hasNextPage = useMemo(() => {
@@ -333,7 +339,9 @@ export default function ProjectWorkspace() {
           className="text-text-primary flex items-baseline gap-2 text-sm font-semibold"
         >
           {localize('com_ui_chats')}
-          <span className="text-text-secondary tabular-nums">{project.conversationCount}</span>
+          <span className="text-text-secondary tabular-nums">
+            {project.conversationCount + conversations.length - nativeChats.length}
+          </span>
         </h2>
         <DropdownPopup
           portal={true}
@@ -367,7 +375,7 @@ export default function ProjectWorkspace() {
       </div>
       <ProjectChatList
         conversations={conversations}
-        isLoading={isConversationsLoading}
+        isLoading={isConversationsLoading || (history.isFetching && !history.data)}
         isFetchingNextPage={isFetchingNextPage}
         hasNextPage={hasNextPage}
         sortBy={sortBy}

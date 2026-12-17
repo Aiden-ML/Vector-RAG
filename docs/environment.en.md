@@ -8,7 +8,7 @@
 - **Demo setup and backend tests:** Python 3.12.
 - **Frontend source build:** Node.js 24 and npm (use the `packageManager` version specified in `frontend/package.json`).
 
-To evaluate the stack quickly on a clean checkout, follow the [local demo quick start](../README.en.md#run-the-local-demo). The Compose `app` profile starts the web gateway, MongoDB, Vector API, background worker, PostgreSQL, and Qdrant. Evaluation runs inside Vector API and the worker. The gateway and API bind to loopback ports `3080` and `8000` by default.
+To evaluate the stack quickly on a clean checkout, follow the [local demo quick start](../README.en.md#run-the-local-demo). The Compose `app` profile starts the web gateway, MongoDB, Vector API, background worker, PostgreSQL, and Qdrant. Evaluation runs inside Vector API and the worker. The gateway and API bind to loopback ports `3080` and `8000` by default. Compose also starts the customized Phoenix service for the dashboard and assistant.
 
 ## Configure a standalone deployment
 
@@ -25,6 +25,8 @@ To evaluate the stack quickly on a clean checkout, follow the [local demo quick 
 4. Set `VRAG_ENVIRONMENT=production` and `VRAG_ALLOW_DEBUG_HEADER=false` in `backend/.env`.
 5. If you customize the PostgreSQL password, set `VRAG_POSTGRES_PASSWORD` and `VRAG_CONTAINER_DATABASE_URL` (with URL-encoded credentials) in the root `.env`.
 6. Start the stack: `docker compose --profile app up --build -d`.
+
+**Deployment boundary**　[Compose](../backend/compose.yaml) sets `PHOENIX_ENABLE_AUTH=false` for local use. The shared `/phoenix` proxy can expose questions, answers and tool excerpts. Assistant model authentication does not isolate dashboard data. Restrict the entire proxy and direct ports, separate trust domains and verify access denial before exposing the gateway.
 
 Behind a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin, route the web app and API through the same gateway, and keep database and vector store ports off public interfaces. Restrict `VRAG_EXTERNAL_DB_CIDRS` and `VRAG_WEB_ALLOWED_CIDRS` to required subnets. See [Maintenance and release](maintenance.en.md) for health checks and volume backups.
 
@@ -49,13 +51,15 @@ Behind a reverse proxy, set `VECTOR_PUBLIC_URL` to the public HTTPS origin, rout
 
 The gateway listens on port `3080` by default and serves the compiled frontend bundle directly. Run the [host browser check](../tests/delivery/README.en.md#browser-check-on-a-host-installation) to verify the installation end to end.
 
+Run [custom Phoenix](../backend/phoenix-evaluation/) separately for delegated model routing. For a single host use `PHOENIX_URL=http://127.0.0.1:6006` (Web), `PHOENIX_HOST_ROOT_PATH=/phoenix`, `VECTOR_ASSISTANT_MODEL_URL=http://127.0.0.1:8000/v1/eval/assistant-model` (Phoenix), `VRAG_PHOENIX_COLLECTOR_ENDPOINT=http://127.0.0.1:6006/v1/traces`, `VRAG_PHOENIX_API_URL=http://127.0.0.1:6006` (API / Worker).
+
 ## Run BGE-M3 hybrid retrieval locally
 
 Run `uv sync --extra bge-m3` from `backend`. Set `VRAG_BGE_M3_MODEL_PATH` to the directory containing `model.onnx`, `model.onnx.data`, and `tokenizer.json` from one export. Both the API and worker use dense_vecs and pair it with BM25. Migrate vector_chunks_m3 to vector_chunks_m3_bm25 before switching.
 
 For an existing knowledge base, stop the old API and worker, then run `uv run --extra bge-m3 vector-migrate-index` in `backend` with the new configuration before restarting either process. The migration encodes the previously indexed chunk text and retains the original collection. After the switch, new writes go to the new collection. Republish affected documents if you need semantic lookup for existing graph entities with the new encoder.
 
-Point `VRAG_RERANK_BASE_URL` and `VRAG_RERANK_API_KEY` to your running rerank endpoint. The default model is the lightweight local `Qwen/Qwen3-Reranker-0.6B`. The client automatically supports both OpenAI/Jina `/rerank` and Alibaba Cloud DashScope `/text-rerank` (e.g., `qwen3.7-text-rerank`). Signed-in users can also configure, discover, probe, and hot-swap external cloud rerankers per account under **Settings → Models → Reranker**, or reset to the local default with one click. Set `use_rerank` on searches that need it. Each API process allows one rerank request at a time by default (`VRAG_RERANK_CONCURRENCY` accepts 1 or 2). The local verifier supports general-purpose multilingual 3-class NLI models (such as `mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`) as well as Longformer checkpoints, and processes one request at a time.
+Reranking requires a running endpoint. The default `VRAG_RERANK_MODEL` only names a model. Measure resource use and remote charges under load. Configured concurrency limits do not measure throughput.
 
 Set `VRAG_RERANK_ABSTENTION_THRESHOLD` to a finite score to reject the whole result set when the best reranked passage falls below it. Equality passes. This check applies only to requests with reranking enabled. The default is off. A low score produces `below_rerank_threshold` and no evidence. A reranking outage returns HTTP 503. The separate request field `min_score` filters individual passages.
 
@@ -77,7 +81,7 @@ Each deployment supports one external metrics relay destination:
 - **Host installation:** Set `VRAG_LANGFUSE_RELAY_ENDPOINT=http://127.0.0.1:3080/internal/vector/langfuse/v1/traces` in `backend/.env`.
 - **Compose deployment:** Set `VRAG_CONTAINER_LANGFUSE_RELAY_ENDPOINT=http://web:3080/internal/vector/langfuse/v1/traces` in the root `.env` (populated automatically by `examples/configure.py`).
 
-Restart the API and worker, sign in as an administrator permitted to manage external connections, and save the project keys in the Evaluation Dashboard. The gateway exports run latencies, statuses, and counts over OpenTelemetry while omitting prompt and response text; complete traces remain in the internal evaluation service. The relay requires the shared `VRAG_JWT_SECRET` and is skipped in tenant-routed deployments.
+Restart the API and worker, configure Langfuse in administrator settings and verify duration, status and call counts on new requests.
 
 ## Key settings
 
@@ -88,8 +92,8 @@ Restart the API and worker, sign in as an administrator permitted to manage exte
 | `VRAG_JWT_SECRET` | Shared HS256 signing key between the web gateway and Vector API |
 | `VRAG_FERNET_KEY` | Fernet key encrypting external database DSNs and saved model API keys |
 | `VRAG_EMBEDDING_BASE_URL`, `VRAG_EMBEDDING_API_KEY`, `VRAG_EMBEDDING_MODEL` | OpenAI-compatible 1024-dimensional embedding provider settings |
-| `VRAG_RERANK_BASE_URL`, `VRAG_RERANK_API_KEY`, `VRAG_RERANK_MODEL` | Default server-side reranker settings (`Qwen/Qwen3-Reranker-0.6B` by default; supports OpenAI/Jina and DashScope protocols) |
-| `VRAG_RERANK_ABSTENTION_THRESHOLD` | Stage-1 reranker abstention threshold; abstains when Top-1 score falls below it (calibrated safe zone `0.35–0.50`, recommended `0.45`) |
+| `VRAG_RERANK_BASE_URL`, `VRAG_RERANK_API_KEY`, `VRAG_RERANK_MODEL` | Server reranker endpoint, credentials and model. Account settings can override them. |
+| `VRAG_RERANK_ABSTENTION_THRESHOLD` | Off by default. Calibrate the top-score cutoff per corpus when reranking. |
 | `VRAG_FACT_MODEL_PATH`, `VRAG_FACT_MODEL_DEVICE` | Local fact verifier folder and device (supports multilingual 3-class NLI models and Longformer checkpoints) |
 | `VRAG_EXTERNAL_DB_CIDRS`, `VRAG_WEB_ALLOWED_CIDRS` | Explicit subnet allowlists for external databases and Agent webpage fetches |
 
@@ -101,7 +105,7 @@ From `backend`, run `uv sync --locked --extra fact-verifier` (add `--extra bge-m
 
 `VRAG_FACT_MODEL_PATH` automatically detects two local model layouts from `config.json`:
 
-- **General-purpose multilingual 3-class NLI models (recommended for enterprise docs):** Point directly to a local directory containing `config.json`, `tokenizer.json`, and `model.safetensors` (for example `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`). No conversion script is required. Inference runs passage-level classification with a `0.50` confidence floor, then scores sentences only for non-abstention passages.
+- **General-purpose multilingual 3-class NLI models:** Point directly to a local directory containing `config.json`, `tokenizer.json`, and `model.safetensors` (for example `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`). No conversion script is required. Inference runs passage-level classification with a `0.50` confidence floor, then scores sentences only for non-abstention passages.
 - **Longformer joint checkpoints:** Convert a trusted checkpoint into safe tensors first:
 
 ```sh
