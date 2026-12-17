@@ -4,6 +4,7 @@ import { request } from 'librechat-data-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ProjectEditor from '~/components/Projects/ProjectEditor';
+import { vectorApi } from '~/services/vectorApi';
 
 type Page = { conversations: { conversationId: string; title: string }[]; nextCursor: null };
 
@@ -50,6 +51,7 @@ jest.mock('../dnd', () => ({
 
 const mockProjectsAccess = { current: { loaded: true, canUse: true, canCreate: true } };
 jest.mock('~/hooks', () => ({
+  useAuthContext: () => ({ isAuthenticated: true, user: { id: 'project-owner' } }),
   useProjectsAccess: () => mockProjectsAccess.current,
   useLocalize: () => (key: string) => key,
   useLocalStorage: () => [true, () => undefined],
@@ -103,6 +105,7 @@ describe('ProjectsSection closed projects', () => {
   let resolveChats: (page: Page) => void;
 
   beforeEach(() => {
+    jest.spyOn(vectorApi, 'listAgentSessions').mockResolvedValue([]);
     mockListChats.mockImplementation(
       () =>
         new Promise<Page>((resolve) => {
@@ -148,6 +151,36 @@ describe('ProjectsSection closed projects', () => {
     });
 
     expect(await screen.findByText('com_ui_no_project_chats')).toBeInTheDocument();
+  });
+
+  it('shows Vector sessions only under their own project and retains both IDs', async () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const session = {
+      session_id: id,
+      project_id: 'p1',
+      title: 'Project answer',
+      parent_session_id: null,
+      branched_from_run_id: null,
+      branched_from_run_index: null,
+      created_at: null,
+      updated_at: null,
+      run_count: 1,
+    };
+    jest
+      .mocked(vectorApi.listAgentSessions)
+      .mockResolvedValue([
+        session,
+        { ...session, session_id: id.replace('1', '2'), project_id: 'p2', title: 'Other chat' },
+      ]);
+    mockListChats.mockResolvedValue({ conversations: [], nextCursor: null });
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    expect(await screen.findByRole('link', { name: 'Project answer' })).toHaveAttribute(
+      'href',
+      `/chat?vectorSession=${id}&projectId=p1`,
+    );
+    expect(screen.queryByText('Other chat')).not.toBeInTheDocument();
+    expect(screen.queryByText('com_ui_no_project_chats')).not.toBeInTheDocument();
   });
 });
 
