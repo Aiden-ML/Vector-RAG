@@ -8,15 +8,20 @@
 | --- | --- | --- |
 | 1. 账户与安全恢复 | 访问 `http://127.0.0.1:3080` 注册并登录；在 **设置 → 账户 → 安全** 中配置 TOTP 验证器或三道密保问题，随后退出演练一次「忘记密码」流程。 | 正常进入工作台；找回密码时须先通过身份校验，校验成功后才会展示新密码设置页。 |
 | 2. 模型目录与流式对话 | 在 **设置 → 模型** 中添加 OpenAI 兼容服务（地址 `http://demo-model:18990/v1`，密钥 `vector-demo-model`），测试连通后将 `vector-demo-chat` 设为默认模型并发起一轮提问。 | 连通测试可列出内置模型，对话窗正常接收流式输出；如需验证真实推理质量可随时切换为自有模型服务。 |
-| 3. 知识库与引用核验 | 新建知识库并上传 [`order-policy.md`](fixtures/order-policy.md)，等待版本状态变为已发布。在对话中挂载该知识库并提问 `What approval is required for SO-1042?`。 | 检索命中 1,000 美元财务审批阈值条款，回答附带可点开核对原文的内联引用标签。 |
-| 4. 只读外部数据库 | 按下方说明接入样例 PostgreSQL，勾选白名单表 `public.orders`，探测表结构、触发一次增量同步，并执行 `SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042'`。 | 查询返回单条订单记录：状态为 `awaiting_approval`，金额为 `1200.00` 美元。 |
-| 5. Agent 与 Skill 编排 | 在 Vector Agent 中同时绑定上述知识库与数据库连接，启用内置 `sql-analytics` Skill，提问 `Look up SO-1042 in the database and find the approval policy.`。 | 单轮对话内依次完成查库与检索，界面完整展示工具执行步骤、SQL 查询凭证与制度引用。自定义 Skill 模板可参考 [`order-review`](skills/order-review/SKILL.md)。 |
+| 说明 | [演示模型](../backend/demo/demo_model_gateway.py)按关键词触发工具，并使用固定回复。第 3、4 步分别挂载一种来源，关闭 SAP。 | 核对实际工具结果。测试自然语言理解、流式生成和答案质量时换用真实模型。 |
+| 3. 知识库 | 上传并发布 [审批制度](fixtures/order-policy.md)，挂载知识库，发送 `Find the finance approval policy in the knowledge base.` | 检查检索结果是否包含超过 1,000 美元的条款。有有效引用时，从回答下方打开原文。 |
+| 4. 只读查询 | 按下文连接样例库，仅授权 `public.orders`，发送 `Look up SO-1042 in the database.` | 对照下方 SQL 检查金额 1200.00 美元和状态 `awaiting_approval`。在线查询无需同步。 |
+| 5. 可选跨源检查 | 用真实模型挂载两种来源，询问这笔订单是否超过审批门槛。参考 [Skill](skills/order-review/SKILL.md)。 | 分别核对金额和制度。任一证据缺失时，记录为未验证。 |
 | 6. SAP MCP 按需调用 | 新开一轮对话输入 `/mcp:sap-demo Look up SO-1042`（如需单独验证底层 MCP 协议可运行下方脚本）。 | 外部工具 `get_sales_order` 返回模拟订单状态与金额，且仅对合成数据具备只读访问权限。 |
-| 7. 轨迹追踪与实验看板 | 打开 **评测看板 → 追踪** 点开刚才那轮对话，逐级检查检索、工具与生成 Span；在「数据集与实验」中录入 `SO-1042` 问答样本并绑定评测器发起实验。 | 看板完整呈现应用调用瀑布图；配置有效评测器（模型裁判需有效模型凭据）后可产出量化评分。 |
-| 8. 评测助手委托调用 | 在评测看板选中目标项目并在共享模型选择器中选定模型；使用演示模型发送 `List evaluation tools` 查看工具调用事件，或用自有模型辅助诊断项目异常轨迹。 | 演示模型成功调用评测服务内置工具目录；公网检索能力取决于所选模型自身传输层是否支持联网。 |
-| 9. 外部监控指标中继 | 使用具备外部连接管理权限的账号登录，在评测看板填写外部监控区域与项目凭据，测试通过后新开一轮对话。 | 开启[外部指标导出](../docs/environment.md#启用外部指标导出)后，外部监控端收到运行耗时与调用计数，完整问答轨迹保留在内部评测看板。 |
+| 7. 链路追踪 | 在评测看板选择 `vector-rag` 项目，按时间定位请求。 | 核对实际步骤与错误。评测器需另查绑定对象与逐条得分。 |
+| 8. 评测助手 | 在看板展开助手，选模型后发送问题，再次点击助手按钮。 | 检查能否收到回复和收起侧栏。 |
+| 9. 可选监控 | 管理员在设置中配置 Langfuse，按[环境说明](../docs/environment.md)启用中继。 | 检查新请求的耗时与调用计数。 |
 
 ## 连接样例数据库
+
+```sql
+SELECT order_id, status, amount_usd FROM public.orders WHERE order_id = 'SO-1042';
+```
 
 容器网络内的样例库地址为 `demo-orders:5432/vector_orders`，只读账号为 `vector_example_read`（密码见 [`orders.sql`](fixtures/orders.sql)）。`demo-orders` 容器启动时会将自签名 TLS 证书输出至 `backend/external-db-certs/demo-orders.crt`，`examples/configure.py` 生成的配置会自动为 API 与 Worker 容器注入 `PGSSLROOTCERT`。若使用的是早期生成的环境文件，可在 `backend/.env` 中补加 `PGSSLROOTCERT=/etc/vector/external-db-certs/demo-orders.crt` 并重建 `demo-orders` 容器。
 
@@ -57,7 +62,7 @@ uv run python ../examples/check_sap_mcp.py
 
 ## 通过 Vector 执行回归评测
 
-1. 打开「评测看板 → 数据集与实验」。填写问题、参考答案与预期召回文件路径，再保存数据集。
-2. 选择该数据集并发起评测。Vector Worker 会从固定样本执行实验，把评分和轨迹保存在 PostgreSQL。
-3. 对同一 RAG 数据集分别关闭和启用图检索，在「实验对比」中核对 Recall@K、排序指标和 p95 延迟。
-4. 自动化调用可使用鉴权接口 `POST /v1/eval/datasets`、`POST /v1/eval/datasets/{id}/runs` 和 `GET /v1/eval/runs/{eval_id}`。基准组传 `use_graph: false`，图检索组传 `use_graph: true`。
+Phoenix 页面中的数据集和实验由 Phoenix 管理。以下流程使用 Vector 鉴权接口，不能直接套用 Phoenix 数据集 ID。
+1. 用 `POST /v1/eval/datasets` 保存问题与参考答案快照。
+2. 用 `POST /v1/eval/datasets/{dataset_id}/runs` 提交任务，确认 Worker 在运行。
+3. 用 `GET /v1/eval/runs/{eval_id}` 查看结果。保持样本和语料版本一致，逐题核对新增错误和改善。

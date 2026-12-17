@@ -8,7 +8,7 @@ The backend uses Agno for Agent execution loops and Haystack for in-process docu
 
 ## Phoenix-based evaluation service
 
-The [Vector RAG Phoenix evaluation service](../backend/phoenix-evaluation) extends Arize Phoenix 23.0.0 with Vector's delegated model routing. The upstream baseline is [commit `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa). The source ships with the [Elastic License 2.0](../backend/phoenix-evaluation/LICENSE) and [IP notices](../backend/phoenix-evaluation/IP_NOTICE). The default deployment runs evaluations through Vector's API and worker, with optional integration for Phoenix datasets and experiments.
+The [Vector RAG Phoenix evaluation service](../backend/phoenix-evaluation) extends Arize Phoenix 23.0.0 with Vector's delegated model routing. The upstream baseline is [commit `c6430a4`](https://github.com/Arize-ai/phoenix/tree/c6430a4c5c862c5d5e2813394c3dce1c2c90ecaa). The source ships with the [Elastic License 2.0](../backend/phoenix-evaluation/LICENSE) and [IP notices](../backend/phoenix-evaluation/IP_NOTICE). Compose starts the customized service. [Web](../frontend/api/server/index.js) · [EvalHub](../frontend/client/src/components/EvalHub/) · [Vector Assistant](../backend/phoenix-evaluation/src/phoenix/server/vector_assistant.py)
 
 Langfuse is an optional external destination for operational run metrics. Exact versions for all remaining Python and Node packages are recorded in `backend/uv.lock` and `frontend/package-lock.json`.
 

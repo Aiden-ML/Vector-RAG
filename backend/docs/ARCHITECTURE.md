@@ -2,7 +2,14 @@
 
 [English](ARCHITECTURE.en.md) · 简体中文
 
-一份文档从上传到出现在最终回答中，依次经过解析脱敏、向量索引、版本发布、混合检索与引用核验五个阶段。数据中台维护不可变原件、文档版本与血缘；检索流水线负责双路召回与可见性过滤；Vector Agent 在同一回合内编排检索证据、只读 SQL 与外部 MCP 工具；评测中台记录全链路轨迹，并支持基于固定版本数据集重放完整问答链路。
+同一个聊天入口可以调用两类工具。查条款需要已发布的文档版本，查记录需要源库连接和表授权。只用其中一类时，无需准备另一类数据。
+
+```text
+浏览器 → Web 网关 → Vector API → Agent
+                              ├─ 文档检索 → Qdrant 候选 → PostgreSQL 可见性检查 → 版本引用
+                              └─ SQL 网关 → 语法和白名单检查 → 只读源库 → 查询凭证
+上传 → Worker → 解析与索引 → 发布活动版本
+```
 
 排查单次回答的生成过程时，建议先看[检索与问答](#检索与问答)和 [Agent 执行与工具](#agent-执行与工具)；评估模型或参数变更前后的效果差异时，可直接查看[内部回归与外部指标导出](#内部回归与外部指标导出)。
 
@@ -14,7 +21,7 @@
 | 外部库接入 | [`db_sync.py`](../src/vector_rag/db_sync.py) · [`sql_gateway.py`](../src/vector_rag/sql_gateway.py) | 维护复合水位增量同步与行级血缘，基于 AST 白名单校验并执行限流只读查询 |
 | 混合检索 | [`rag/`](../src/vector_rag/rag/) | 查询改写、稠密+稀疏混合召回、PostgreSQL 可见性二次核验、重排与引用校验 |
 | Agent 运行时 | [`agent/`](../src/vector_rag/agent/) | 会话与长期记忆管理、工具与子智能体编排、四档权限审批及沙箱文件隔离 |
-| 评测与遥测 | [`eval_center/`](../src/vector_rag/eval_center/) | 全链路 Span 采集、OTLP 导出、批量指标评分与版本发布质量门禁 |
+| 评测与遥测 | [eval_center](../src/vector_rag/eval_center/) | 记录可用步骤、导出 OTLP、执行批量评分 |
 | 评测 API 和 Worker | [`api_eval.py`](../src/vector_rag/api_eval.py) · [`worker.py`](../src/vector_rag/worker.py) | 提供看板接口、冻结数据集样本并执行队列里的评测实验 |
 
 ## 启动
@@ -32,8 +39,8 @@
 
 ### 服务协同与运行期配置
 
-- **评测部署**。看板直接调用 Vector API。启动新版 API 和 Worker 前运行 `alembic upgrade head`，并备份保存了数据集与实验的 PostgreSQL。
-- **评测助手**。API 从当前账户的统一目录解析模型，只读取该账户选中的评测汇总。
+- **评测部署**　Web 网关代理 `/phoenix`。Phoenix 保存原生追踪和实验。Vector API 与 Worker 另用 PostgreSQL 保存回归任务，升级前备份并执行 `alembic upgrade head`。
+- **评测助手**　从账户目录委托模型。共享 Phoenix 服务的访问边界见[部署说明](../../docs/environment.md)。
 - **外部连接生命周期**：外部业务数据库在结构探测、查询或同步时按需建连，操作结束后立即释放。外部 MCP 服务同样仅在当轮对话选中或显式点名时打开会话，回合结束即关闭；需常驻运行的 MCP 服务应作为独立 HTTP 服务部署，并在 `librechat.yaml` 中设置 `startup: false` 以跳过网关启动期探测。
 - **健康检查与监控指标**：`/health/live` 检查 API 进程存活；`/health/ready` 与 `/health` 同时校验 PostgreSQL 与 Qdrant 集合连通性，任一依赖不可达时返回 HTTP 503。配置 `VRAG_METRICS_TOKEN` 后，Prometheus 可携带 Bearer Token 抓取 `/metrics`（输出不含租户标签的任务与版本状态计数）。容器内连接串通过 `VRAG_CONTAINER_DATABASE_URL` 与 `VRAG_CONTAINER_QDRANT_URL` 覆盖。
 - **生产鉴权**：生产环境默认禁用调试头，要求配置 `VRAG_JWT_SECRET`、`VRAG_JWT_ISSUER` 与 `VRAG_JWT_AUDIENCE`。API 校验 HS256 Bearer JWT 中的 `sub`、`exp`、`iss` 与 `aud` 声明，`sub` 仅允许最多 128 位的字母、数字、下划线或连字符。仅在开发或测试环境显式开启 `VRAG_ALLOW_DEBUG_HEADER=true` 时才接受 `X-User-ID`（一旦请求携带了 `Authorization: Bearer` 头，API 始终强制验证 JWT）。
@@ -43,7 +50,7 @@
 | 存储介质 | 存放内容 |
 | --- | --- |
 | PostgreSQL 16（`vector_rag`） | 数据源、外部库加密连接串与缓存 Schema、文档版本、清洗报告、父子块元数据、`staged_rows`、增量水位、任务队列状态与 SQL 审计记录 |
-| Qdrant（`vector_chunks`） | 1024 维 Cosine 稠密向量与 BM25 稀疏向量。对元数据中的账户、文档、版本和发布状态建索引 |
+| Qdrant | 稠密向量与 BM25，集合随嵌入配置选择，见[维护说明](../../docs/maintenance.md) |
 | 本地对象存储（`./data/originals`） | 按 `{user_id}/{sha256}` 寻址的不可变原件；Windows 文件系统下对含大写字母的用户 ID 采用可逆编码目录，保持大小写租户隔离 |
 
 ### 版本推进与一致性协议
@@ -63,9 +70,9 @@
 1. **查询改写（`VectorQueryRewriter`）**：可选调用当前模型 对原始提问做检索改写；未配置模型或上游调用失败时自动回退至原查询并记录 `warnings`。
 2. **召回（`VectorQdrantHybridRetriever`）**：同一索引支持稠密、BM25、混合和混合加图检索。查询组件下推账户、发布状态和来源过滤。图召回沿当前有效关系查找既有切片，再用 RRF 与文档候选合并。
 3. **可见性二次核验与父块回填（`VectorVisibilityHydrator`）**：调用 [`visibility.py`](../src/vector_rag/core/visibility.py) 的 `visible_chunk_ids` 回查 PostgreSQL 当前活动已发布版本，剔除软删除或版本切换在途的陈旧候选，并批量回填 `ParentChunk` 完整上下文与行列/页码定位。
-4. **精排与拒答门槛（`VectorReranker`）**：默认调用服务端配置的本地 `Qwen/Qwen3-Reranker-0.6B`；若当前账户在 `/v1/models/rerank` 下保存了外部重排端点，检索阶段会在单次请求内通过 `use_rerank_override` 切换至该端点，退出请求后自动恢复默认，不影响其他账户。客户端同时支持 OpenAI / Jina 兼容的 `/rerank` 协议与阿里云百炼 DashScope 原生 `/text-rerank` 协议。图候选会把核验后的关系路径与原文一并送入重排，返回时保留原有切片和引用。配置了 `VRAG_RERANK_ABSTENTION_THRESHOLD` 时，若 Top-1 精排分低于阈值，整组检索结果直接转为 `insufficient_evidence` 并附带 `below_rerank_threshold`，避免把无关文档送给生成模型。
+4. **精排**　使用账户或服务端配置的端点。拒答阈值需单独启用和校准，可能造成误拒。
 
-默认从 BGE-M3 稠密索引和 BM25 各取 50 条，按 RRF 融合保留 50 条。过滤不可见版本后，精排返回前 10 条。默认关闭图检索与查询改写。生成和可选的查询改写优先使用账户默认模型，未设置时回落到服务端的 `VRAG_LLM_*`；针对只接受固定采样温度的模型（如 `kimi-k3*`），客户端会自动将 `temperature` 规整为 `1.0`。
+检索[请求默认值](../src/vector_rag/rag/contracts.py)为 `candidate_k=50`、`top_k=10`、`use_rerank=true`。是否执行精排还取决于服务配置。实际返回数受可见性、阈值和候选数限制。
 
 [启用本地事实核验](../../docs/environment.md#在精排后启用本地事实核验)后，`/v1/rag/answer` 与流式问答共用[事实核验流程](../src/vector_rag/rag/facts.py)。`FactModel` 根据本地目录的 `config.json` 自动识别模型形态：既可直接加载标准三分类 NLI 模型（如支持中英文的 `mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`，先做篇章级三分类与 `0.50` 置信度底线过滤，再对非拒答文档逐句打分抽原句），也兼容原有的 Longformer 联合分类检查点。模型在首次推理时按需加载，运行期间不访问远端仓库。
 
@@ -113,7 +120,7 @@ Vector Agent 位于 `src/vector_rag/agent/`，与主服务共用同一个 Postgr
 
 评测与可观测模块位于 `src/vector_rag/eval_center/`，在 PostgreSQL 的 `vector_traces` 与 `vector_eval_runs` 表中持久化运行轨迹和评测记录，同时支持 SSE 实时流推送与 OpenTelemetry 标准协议导出：
 
-- **全链路自动埋点与实时推送**：`/v1/rag/*` 与 `/v1/agent/*` 的同步及流式请求均自动记录父子 Span（覆盖查询改写、向量化、Qdrant 召回、PG 可见性核验、重排、模型生成、工具调用与引用校验），计算 `citation_accuracy`、`context_coverage`、`retrieval_hit` 与 `overall_score`，写入 `vector_traces` 并通过 `GET /v1/eval/telemetry/stream` 向监控看板实时推送新增轨迹。
+- **轨迹**　Vector 可通过 `GET /v1/eval/telemetry/stream` 推送记录。Phoenix 通过 OTLP 接收已采集的步骤，按服务端耗时重建时间轴。部分步骤可能缺失，浏览器首字延迟需另外测量。
 - **外部指标中继**。启用后导出耗时、状态和计数。图检索增加记录候选数与耗时的子 Span。
 - **多维批量评测与版本发布门禁**：内置检索排序指标（`Recall@K`、`MRR`、`NDCG@K`）、中英文生成对齐指标（`EM`、`Token F1`、`ROUGE-L`）、安全与可信度指标（无证据拒答率 `negative_rejection_rate`、对抗注入攻击成功率 `attack_success_rate` 与防御率 `attack_defense_rate`）以及可选的模型裁判打分（`faithfulness`、`answer_relevancy`、`context_precision`、`context_recall`）。支持同步执行或交由 PostgreSQL 异步队列批量运行，提供两次实验的指标与延迟 A/B 对比，并可通过质量门禁接口决定 `evaluating` 候选文档版本是自动发布上线还是驳回清理。
 
@@ -135,7 +142,7 @@ Vector Agent 位于 `src/vector_rag/agent/`，与主服务共用同一个 Postgr
 
 在知识库召回测试中选择「混合 + 图召回」，或向 API 传入 `mode=hybrid_graph`。检索优先匹配业务编号和唯一别名，再尝试从已有相似切片定位起点。同名实体无法区分时回到文档检索。PostgreSQL 按权限和活动版本校验每一跳，最多查两跳。请求启用 `use_rerank` 且已配置精排服务时，逐跳用现有精排器对候选关系排序。结果经 `graph_path` 返回证据链，复用原有 Qdrant 切片和向量。
 
-具备管理权限的账户可在评测看板配置外部监控连接。启用[外部指标导出](../../docs/environment.md#启用外部指标导出)后，网关通过 OpenTelemetry 中继上报运行耗时、状态与调用计数（不含用户输入与回答正文）；包含问答原文的完整轨迹仍在内部评测看板查看。
+具备管理权限的账户可在设置中配置外部监控连接。启用[外部指标导出](../../docs/environment.md#启用外部指标导出)后，网关通过 OpenTelemetry 中继上报运行耗时、状态与调用计数（不含用户输入与回答正文）；包含问答原文的完整轨迹仍在内部评测看板查看。
 
 ## 数据中台与 RAG 交接契约
 
@@ -152,6 +159,7 @@ Vector Agent 位于 `src/vector_rag/agent/`，与主服务共用同一个 Postgr
 | --- | --- |
 | `/sources`、`/sources/{id}` | 创建、查询、重命名或删除数据源（类型支持 `file`、`code`、`database`） |
 | `POST /sources/{id}/documents` | Multipart 上传文件，支持可选相对路径 `path` 与精确去重 `deduplicate`，返回文档、版本号与任务 ID |
+| `GET /documents/{doc_id}/versions/{version}/original` | 按账户与发布状态读取指定版本的原件 |
 | `/documents`、`/documents/{id}/versions` | 分页查询文档与版本列表（支持按 `source_id`、`source_type`、`status`、`keyword` 过滤） |
 | `/documents/{id}/versions/{version}/cleaning-report`、`/lineage`、`/parents/{parent_id}` | 查询版本清洗报告、数据血缘、块定位及当前账户有权访问的父块正文 |
 | `POST /documents/{id}/rebuild`、`DELETE /documents/{id}` | 基于已存原件重建新版本，或软删除文档并异步清理向量 |
